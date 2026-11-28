@@ -373,21 +373,16 @@ export function createDeliveryTask(services: OrchestrationServices) {
           const requestId = `batty-report:${task.id}`;
           // Helpers completing during a parent tool round must arbitrate report
           // admission with join registration on the same transaction line.
-          let handled = false;
           if (!task.input.runId) {
             await runtime.commit(async (tx) => {
               const doc = await tx.doc(OrchestrationDoc);
-              if ((await tx.doc(DeliveryRecord, String(task.id), {})).join !== undefined) {
-                handled = true;
-                return;
-              }
-              const existing = await tx.submissionByRequest(targetId, requestId);
-              if (existing) {
-                handled = true;
-                return;
-              }
+              if ((await tx.doc(DeliveryRecord, String(task.id), {})).join !== undefined) return;
+              if (await tx.submissionByRequest(targetId, requestId)) return;
               const live = await tx.doc(LiveDoc, targetId);
-              if (!live.run) return;
+              if (!live.run) {
+                await target.submit(tx, { type: "input", content, whenBusy: "steer", requestId });
+                return;
+              }
               const submission = await tx.createSubmission({
                 conversationId: targetId,
                 type: "input",
@@ -400,10 +395,8 @@ export function createDeliveryTask(services: OrchestrationServices) {
                   doc.joinParents?.[String(targetId)] === live.run.inputs[0] ? "followUp" : "steer",
                 content,
               });
-              handled = true;
             }, ctx);
-          }
-          if (task.input.runId && task.input.delivery === "direct" && !failed) {
+          } else if (task.input.delivery === "direct" && !failed) {
             // Append without submit: even passive submissions wake a busy conversation.
             // The receipt and entry commit together, making retries duplicate-free.
             await runtime.commit(async (tx) => {
@@ -441,27 +434,8 @@ export function createDeliveryTask(services: OrchestrationServices) {
               });
               receipt.directDelivered = true;
             }, ctx);
-            handled = true;
-          }
-          if (!handled) {
-            const submission = await target.submit(
-              {
-                type: "input",
-                content,
-                // Cron finals wait for the next main turn; subagent results
-                // steer their parent. Idle recipients start a regular turn.
-                whenBusy: task.input.runId ? "followUp" : "steer",
-                requestId,
-              },
-              ctx,
-            );
-            // An idle parent can become busy between the commit and submit.
-            // A joined parent is still held in its tool round until this task ends.
-            if (
-              !task.input.runId &&
-              (await runtime.snapshot(DeliveryRecord, String(task.id), ctx))?.join !== undefined
-            )
-              await submission.abort(ctx);
+          } else {
+            await target.submit({ type: "input", content, whenBusy: "followUp", requestId }, ctx);
           }
         }
         await runtime.commit(async (tx) => {

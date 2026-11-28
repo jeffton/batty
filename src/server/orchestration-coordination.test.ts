@@ -151,38 +151,48 @@ test.each(["run", "resume"])("project cron can %s across workspaces", async (act
   }
 });
 
-test("await remains limited to direct children", async () => {
-  const { faux, open, orchestration } = await fixture(10_000);
-  const { harness, main } = await open();
-  faux.setResponses([
-    call({ action: "run", prompt: "first reader", workspaceId: "other" }),
-    done(),
-    done(),
-  ]);
-  await (await main.submit({ type: "input", content: "launch first" }, context)).wait(context);
-  await until(async () => (await orchestration.listRunning()).length === 0);
-  await main.waitForIdle(context);
-  faux.setResponses([
-    call({ action: "run", prompt: "second reader", workspaceId: "test" }),
-    done(),
-    done(),
-  ]);
-  await (await main.submit({ type: "input", content: "launch second" }, context)).wait(context);
-  await until(async () => (await orchestration.listRunning()).length === 0);
-  await main.waitForIdle(context);
-  const workers = Object.values((await orchestrationHistory(harness)).workers);
-  const worker = workers.find((candidate) => candidate.prompt === "first reader")!;
-  const unrelated = workers.find((candidate) => candidate.prompt === "second reader")!;
-  faux.setResponses([call({ action: "await", sessionId: String(unrelated.id) }), done()]);
-  const conversation = (await harness.conversation(worker.id, context))!;
-  await (
-    await conversation.submit({ type: "input", content: "attempt invalid await" }, context)
-  ).wait(context);
-  await until(async () => (await orchestration.listRunning()).length === 0);
-  const messages = (await conversation.context(context)).messages;
-  const result = messages.findLast(
-    (message) => message.role === "toolResult" && message.toolName === "subagent",
-  )!;
-  expect(result.role === "toolResult" && result.isError).toBe(true);
-  expect(JSON.stringify(result.content)).toContain("Await requires a child of this session");
-});
+test.each(["single", "group"] as const)(
+  "%s await remains limited to direct children",
+  async (mode) => {
+    const { faux, open, orchestration } = await fixture(10_000);
+    const { harness, main } = await open();
+    faux.setResponses([
+      call({ action: "run", prompt: "first reader", workspaceId: "other" }),
+      done(),
+      done(),
+    ]);
+    await (await main.submit({ type: "input", content: "launch first" }, context)).wait(context);
+    await until(async () => (await orchestration.listRunning()).length === 0);
+    await main.waitForIdle(context);
+    faux.setResponses([
+      call({ action: "run", prompt: "second reader", workspaceId: "test" }),
+      done(),
+      done(),
+    ]);
+    await (await main.submit({ type: "input", content: "launch second" }, context)).wait(context);
+    await until(async () => (await orchestration.listRunning()).length === 0);
+    await main.waitForIdle(context);
+    const workers = Object.values((await orchestrationHistory(harness)).workers);
+    const worker = workers.find((candidate) => candidate.prompt === "first reader")!;
+    const unrelated = workers.find((candidate) => candidate.prompt === "second reader")!;
+    faux.setResponses([
+      call(
+        mode === "single"
+          ? { action: "await", sessionId: String(unrelated.id) }
+          : { action: "await", sessionIds: [String(unrelated.id)] },
+      ),
+      done(),
+    ]);
+    const conversation = (await harness.conversation(worker.id, context))!;
+    await (
+      await conversation.submit({ type: "input", content: "attempt invalid await" }, context)
+    ).wait(context);
+    await until(async () => (await orchestration.listRunning()).length === 0);
+    const messages = (await conversation.context(context)).messages;
+    const result = messages.findLast(
+      (message) => message.role === "toolResult" && message.toolName === "subagent",
+    )!;
+    expect(result.role === "toolResult" && result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("Await requires a child of this session");
+  },
+);

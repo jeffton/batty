@@ -1,6 +1,7 @@
 import { defineTask, type ConversationId } from "@earendil-works/pi-durable";
 import type { OrchestrationServices } from "./orchestration-state";
 import { WorkerDoc } from "./orchestration-state";
+import { remoteResultKey } from "./remote-await";
 
 /** A durable wait/continuation, not a worker runtime. Execution remains on the remote installation. */
 export function createRemoteJoin(services: OrchestrationServices) {
@@ -19,7 +20,7 @@ export function createRemoteJoin(services: OrchestrationServices) {
           // The continuation was submitted durably by join(); retain its submission in the parent's assignment.
           const submission = await tx.submissionByRequest(
             task.input.parentId,
-            `remote-result:${task.input.node}:${task.input.assignmentId}:${task.input.parentId}`,
+            remoteResultKey(task.input.node, task.input.assignmentId, task.input.parentId),
           );
           const completion = (await tx.doc(WorkerDoc, task.input.parentId)).completion;
           if (submission && completion && !completion.inputs.includes(submission.id))

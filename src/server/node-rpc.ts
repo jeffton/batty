@@ -116,6 +116,7 @@ export function createNodeRpcHandler(
           command.action,
         ) ||
         ("nodeId" in command && command.nodeId) ||
+        ("sessionIds" in command && command.sessionIds !== undefined) ||
         ("files" in command && command.files !== undefined) ||
         command.sessionId?.startsWith("remote:") ||
         (input.actor !== undefined &&
@@ -162,12 +163,14 @@ export function createNodeRpcHandler(
         );
         return { value: { ...reply, presentation } };
       }
-      const assignmentId =
-        command.action === "await"
-          ? (details as { assignmentId?: string } | undefined)?.assignmentId
-          : undefined;
+      const awaitDetails = details as NodeOutputs["node.command"]["details"];
       return {
-        value: { ...reply, ...(assignmentId !== undefined ? { details: { assignmentId } } : {}) },
+        value: {
+          ...reply,
+          ...(command.action === "await" && awaitDetails?.assignmentId
+            ? { details: awaitDetails }
+            : {}),
+        },
       };
     },
     { body: true },

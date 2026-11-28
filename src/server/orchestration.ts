@@ -118,7 +118,7 @@ export function createOrchestration(
   };
   const Delivery = createDeliveryTask(services);
   const workers = createWorkers(services, Delivery);
-  const { Anchor, AwaitChild, subagent } = workers;
+  const { Anchor, AwaitChild, AwaitGroup, subagent } = workers;
   const nodeCommands = createRemoteCommands(workers.command, () => ({ harness, main }));
   const RemoteJoin = createRemoteJoin(services);
   const scheduler = createCronScheduler(services, Delivery, workers, onError, networkAvailable);
@@ -140,7 +140,7 @@ export function createOrchestration(
   const extension = defineExtension({
     name: "batty-orchestration",
     tools: [subagent, cron],
-    tasks: [Anchor, AwaitChild, Delivery, nodeCommands.Command, RemoteJoin],
+    tasks: [Anchor, AwaitChild, AwaitGroup, Delivery, nodeCommands.Command, RemoteJoin],
     hooks: [...orchestrationHooks(services), presentationHook(services)],
   });
   return {

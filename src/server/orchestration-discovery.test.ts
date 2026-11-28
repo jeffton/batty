@@ -674,6 +674,12 @@ test("coordinator discovery filters and paginates remote mirrors after local his
     join: async () => {
       throw new Error("Unexpected remote join");
     },
+    awaitTarget: async () => {
+      throw new Error("Unexpected remote await target");
+    },
+    waitForAssignment: async () => {
+      throw new Error("Unexpected remote assignment wait");
+    },
     workspaces: async () => [],
   });
   await main.commit(async (tx) => {

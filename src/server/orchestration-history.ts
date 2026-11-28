@@ -10,6 +10,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { CronRun } from "./orchestration";
 import type { MessagePresentation } from "./message-presentation";
+import type { AwaitGroupRecord } from "./orchestration-await-group";
 
 export type WorkerRecord = {
   id: ConversationId;
@@ -40,6 +41,7 @@ export const DeliveryRecord = defineDocFamily<
   {
     call?: { workerId: string; taskId: TaskId<string> };
     join?: TaskId;
+    awaitGroup?: AwaitGroupRecord;
     joinConsumed?: boolean;
     joinPresentationTask?: TaskId;
     presentation?: MessagePresentation & Record<string, JsonValue>;

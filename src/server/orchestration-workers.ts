@@ -49,6 +49,7 @@ import {
   type AuthenticatedSteeringPeer,
 } from "./orchestration-state.js";
 import type { createDeliveryTask } from "./orchestration-delivery.js";
+import { createAwaitGroup } from "./orchestration-await-group";
 
 export type WorkerCommand = AttachmentSelection & {
   action:
@@ -64,6 +65,7 @@ export type WorkerCommand = AttachmentSelection & {
     | "workspaces";
   nodeId?: string;
   sessionId?: string;
+  sessionIds?: string[];
   limit?: number;
   cursor?: string;
   status?: "running" | "all";
@@ -108,6 +110,7 @@ export function createWorkers(
   services: OrchestrationServices,
   Delivery: ReturnType<typeof createDeliveryTask>,
 ) {
+  const { AwaitGroup, awaitGroup } = createAwaitGroup(services);
   // Tool-level coordination only: these rules are not an OS security boundary.
   async function workerScope(tx: Tx, id: ConversationId, mainId: ConversationId) {
     while (id !== mainId) {
@@ -432,7 +435,7 @@ export function createWorkers(
   const workerTool = {
     name: "subagent",
     description: [
-      "Run, await, queue, resume, steer, or stop workers. Start independent workers before awaiting them. Reuse the returned sessionId; workers can await only direct children.",
+      "Run, await, queue, resume, steer, or stop workers. Start independent workers before awaiting them. Await one with sessionId or all with sessionIds in one call; workers can await only direct children.",
       "workspaces discovers local and remote workspaces, models, and defaults. Use nodeId to start remotely. inspect reads the latest report or result without joining.",
       "Send input files on run, queue, resume, or steer as files: [{path: '…'}] or [{ref: 'file:…'}]. Limit: 32 files, 100 MiB total.",
       "Workers use report with prompt to update their parent without ending the assignment. Ordinary commentary stays local.",
@@ -462,6 +465,13 @@ export function createWorkers(
         }),
       ),
       sessionId: Type.Optional(Type.String()),
+      sessionIds: Type.Optional(
+        Type.Array(Type.String({ minLength: 1 }), {
+          minItems: 1,
+          description:
+            "Await only: resume once all listed local or remote sessions finish. Omit sessionId.",
+        }),
+      ),
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
       cursor: Type.Optional(Type.String()),
       status: Type.Optional(
@@ -497,6 +507,16 @@ export function createWorkers(
       await api.commit(async (tx) => {
         await coordinationScope(tx, api.conversationId);
       }, ctx);
+      if (args.sessionIds !== undefined) {
+        if (
+          args.action !== "await" ||
+          args.sessionId !== undefined ||
+          args.nodeId !== undefined ||
+          api.remoteAssignment
+        )
+          throw new Error("sessionIds is supported only on await, without sessionId or nodeId");
+        return awaitGroup(args.sessionIds, api, ctx);
+      }
       if (args.action === "workspaces") {
         if (!services.remoteWorkers) return reply("[]");
         return reply(JSON.stringify(await services.remoteWorkers.workspaces(args.nodeId)));
@@ -746,16 +766,29 @@ export function createWorkers(
           } as JsonValue,
         };
       }
-      if (args.action === "await")
+      if (args.action === "await") {
+        const assignmentId = api.remoteAssignment
+          ? await api.memo("batty.remote-await-target", worker!.active!, ctx)
+          : worker!.active!;
+        const assignment =
+          assignmentId === worker!.active ? active : await api.getTask(assignmentId, ctx);
+        const origin = (assignment?.input as DeliveryInput | undefined)?.remoteAssignment;
+        const pending = assignment !== undefined && assignment.state.status !== "terminal";
         return {
           ...reply(
-            running
+            pending
               ? `Awaiting subagent. Session ID: ${workerId}`
               : `Subagent finished. Session ID: ${workerId}`,
           ),
-          details: { assignmentId: String(worker!.active) },
-          ...(running ? { control: { terminate: true as const } } : {}),
+          details: {
+            assignmentId: String(assignmentId),
+            ...(origin && origin.grantId === api.remoteAssignment?.grantId
+              ? { originRequestId: origin.requestId }
+              : {}),
+          },
+          ...(pending ? { control: { terminate: true as const } } : {}),
         };
+      }
       if (args.action === "stop") {
         // Capture the whole current delivery chain, not only its queued tail.
         // The memo keeps a replay from stopping later resumed work.
@@ -925,6 +958,7 @@ export function createWorkers(
     },
     Anchor,
     AwaitChild,
+    AwaitGroup,
     createWorker,
     subagent,
     stopWorker,

@@ -235,7 +235,12 @@ test("remote reports and results persist only selected files; inspect and await 
     sessionId: id,
   });
   expect(text(done)).toContain("Subagent finished");
-  expect(done.details).toEqual({ assignmentId });
+  expect(done.details).toEqual({ assignmentId, originRequestId: "report-start" });
+  const otherGrant = await orchestration.nodeCommand("other-grant", "await-other-grant", {
+    action: "await",
+    sessionId: id,
+  });
+  expect(otherGrant.details).toEqual({ assignmentId });
   const completed = await inspect("completed-after-await");
   expect(JSON.parse(text(completed))).toMatchObject({
     status: "completed",

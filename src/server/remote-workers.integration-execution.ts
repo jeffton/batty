@@ -22,6 +22,90 @@ import {
 } from "./remote-workers.integration-fixtures";
 
 export function registerRemoteWorkerExecutionTests() {
+  test("codemode awaits one mixed local and remote group across native peer completions", async () => {
+    const directory = await mkdtemp(join(storageRoot, "batty-mixed-await-"));
+    const local = await openInstance(directory, "a");
+    const remote = await openInstance(directory, "b");
+    const localGate = Promise.withResolvers<void>();
+    const remoteGate = Promise.withResolvers<void>();
+    try {
+      await connect(local, remote);
+      remote.faux.setResponses([
+        async () => {
+          await remoteGate.promise;
+          throw new Error("remote group fixture failure");
+        },
+      ]);
+      let localId = "";
+      let remoteId = "";
+      const call = (args: Parameters<typeof fauxToolCall>[1]) =>
+        fauxAssistantMessage([fauxToolCall("subagent", args)], { stopReason: "toolUse" });
+      local.faux.setResponses(
+        Array.from({ length: 16 }, () => async (request) => {
+          const last = request.messages.findLast((message) => message.role !== "system")!;
+          const text = JSON.stringify(last.content);
+          if (last.role === "user" && text.includes("start mixed group"))
+            return call({ action: "run", prompt: "mixed local member", workspaceId: "work" });
+          if (last.role === "user" && text.includes("mixed local member")) {
+            await localGate.promise;
+            return fauxAssistantMessage([fauxText("mixed local final")]);
+          }
+          if (last.role === "toolResult" && text.includes("Started. Session ID:")) {
+            if (!localId) {
+              localId = /Session ID: (\d+)/.exec(text)![1]!;
+              return call({
+                action: "run",
+                nodeId: remote.id,
+                prompt: "mixed remote member",
+                workspaceId: "work",
+              });
+            }
+            remoteId = /Session ID: (remote:[\w-]+:\d+)/.exec(text)![1]!;
+            return fauxAssistantMessage(
+              [
+                fauxToolCall("codemode", {
+                  code: `return await tools.subagent({action: "await", sessionIds: ${JSON.stringify([remoteId, localId])}});`,
+                }),
+              ],
+              { stopReason: "toolUse" },
+            );
+          }
+          return fauxAssistantMessage([fauxText("main processed both results")]);
+        }),
+      );
+      await (
+        await local.runtime.main.submit({ type: "input", content: "start mixed group" }, context)
+      ).wait(context);
+      expect(await transcript(local.runtime)).toContain(
+        `Awaiting all subagents: ${remoteId}, ${localId}`,
+      );
+      await eventually(
+        async () => remote.nativeCalls.includes("node.assignment"),
+        "pinned remote status fetch",
+      );
+      localGate.resolve();
+      remoteGate.resolve();
+      await eventually(
+        async () => (await transcript(local.runtime)).includes("main processed both results"),
+        "mixed group completion",
+      );
+      await local.runtime.main.waitForIdle(context);
+      const history = await transcript(local.runtime);
+      expect(history.match(/\[subagent await group result\]/g)).toHaveLength(1);
+      expect(history).not.toContain(`[subagent ${remoteId} result]`);
+      expect(history).not.toContain(`[subagent ${localId} result]`);
+      expect(history).toContain(`Subagent failed. Session ID: ${remoteId}`);
+      expect(history).toContain("remote group fixture failure");
+      expect(history).toContain(`Subagent completed. Session ID: ${localId}`);
+      expect(history).toContain("mixed local final");
+    } finally {
+      localGate.resolve();
+      remoteGate.resolve();
+      await Promise.all([local.close(), remote.close()]);
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30000);
+
   test("bidirectional peers discover independently started workers without claiming them in Tasks", async () => {
     const directory = await mkdtemp(join(storageRoot, "batty-peer-task-ownership-"));
     const instances: Awaited<ReturnType<typeof openInstance>>[] = [];

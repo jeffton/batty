@@ -31,7 +31,16 @@ function fixture() {
   const receiver = {
     changes,
     assignment,
-    runtime: { harness: { conversation: vi.fn().mockResolvedValue({ submit }) } },
+    waitForAssignment: RemoteWorkers.prototype.waitForAssignment,
+    runtime: {
+      harness: {
+        conversation: vi.fn().mockResolvedValue({
+          commit: async (change: (tx: unknown) => Promise<void>) =>
+            change({ doc: async () => ({}) }),
+          submit: (_tx: unknown, submission: unknown) => submit(submission),
+        }),
+      },
+    },
   } as unknown as RemoteWorkers;
   const controller = new AbortController();
   return {
@@ -201,7 +210,7 @@ test.each(
           text: `${status === "running" ? "Awaiting subagent" : "Subagent finished"}. Session ID: 12`,
         },
       ],
-      details: { assignmentId: "34" },
+      details: { assignmentId: "34", originRequestId: "owned" },
     });
     const assignment = vi.fn().mockResolvedValue({ status: "completed", text: "child finished" });
     const commit = vi.fn().mockResolvedValue(undefined);
@@ -219,9 +228,9 @@ test.each(
     } as unknown as WorkerCommandContext;
     const assignments = [
       // Neither another parent's child nor this parent's same-ID child on a different peer qualifies.
-      { node: "mac", session: "12", parentId: 3 },
-      { node: "other-peer", session: "12", parentId },
-      { node: "mac", session: "13", parentId },
+      { node: "mac", session: "12", parentId: 3, requestId: "unrelated" },
+      { node: "other-peer", session: "12", parentId, requestId: "other-peer" },
+      { node: "mac", session: "13", parentId, requestId: "other-session" },
     ];
     const receiver = {
       index: { assignments },
@@ -245,7 +254,7 @@ test.each(
     expect(assignment).not.toHaveBeenCalled();
     expect(commit).not.toHaveBeenCalled();
 
-    assignments.push({ node: "mac", session: "12", parentId });
+    assignments.push({ node: "mac", session: "12", parentId, requestId: "owned" });
     const result = await command();
     expect(nodeRequest).toHaveBeenCalledExactlyOnceWith(
       { id: "mac" },
@@ -264,6 +273,51 @@ test.each(
     }
   },
 );
+
+test("group registration only dispatches remote lookups for an owned child with a stable per-member request", async () => {
+  const response = (originRequestId: string) => ({
+    output: [{ text: "Awaiting subagent. Session ID: 12" }],
+    details: { assignmentId: "34", originRequestId },
+  });
+  const mutation = vi
+    .fn()
+    .mockResolvedValueOnce(response("new-parent"))
+    .mockResolvedValueOnce(response("original"));
+  const receiver = {
+    index: {
+      assignments: [
+        { node: "mac", session: "12", parentId: 2, requestId: "original" },
+        { node: "mac", session: "12", parentId: 3, requestId: "new-parent" },
+      ],
+    },
+    connection: vi.fn().mockReturnValue({ id: "mac" }),
+    nodeRequest: mutation,
+  } as unknown as RemoteWorkers;
+  const lookup = (id: string, caller: number) =>
+    RemoteWorkers.prototype.awaitTarget.call(
+      receiver,
+      id,
+      false,
+      { taskId: 7, conversationId: caller } as WorkerCommandContext,
+      context,
+    );
+  await expect(lookup("remote:mac:12", 4)).rejects.toThrow("Await requires a remote child");
+  await expect(lookup("remote:other:12", 2)).rejects.toThrow("Await requires a remote child");
+  expect(mutation).not.toHaveBeenCalled();
+  await expect(lookup("remote:mac:12", 2)).rejects.toThrow("Await requires a remote child");
+  await expect(lookup("remote:mac:12", 2)).resolves.toEqual({
+    node: "mac",
+    assignmentId: "34",
+    sessionId: "remote:mac:12",
+    owned: true,
+  });
+  expect(mutation).toHaveBeenCalledWith(
+    { id: "mac" },
+    "node.command",
+    { requestId: "tool:2:7:remote:mac:12", command: { action: "await", sessionId: "12" } },
+    { signal: undefined },
+  );
+});
 
 test("already aborted wait does not fetch or retain listeners", async () => {
   const state = fixture();

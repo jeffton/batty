@@ -12,7 +12,10 @@ import type {
 
 export type NodeCommandInput = {
   requestId: string;
-  command: Omit<WorkerCommand, "files" | "nodeId" | "action" | "artifactRefs" | "browserId"> & {
+  command: Omit<
+    WorkerCommand,
+    "files" | "nodeId" | "sessionIds" | "action" | "artifactRefs" | "browserId"
+  > & {
     action: Exclude<WorkerCommand["action"], "report" | "workspaces">;
   };
   files?: WorkerFileMetadata[];
@@ -68,7 +71,7 @@ export interface NodeOutputs {
   "node.unpair": { ok: true };
   "node.command": {
     output?: JsonValue;
-    details?: { assignmentId: string };
+    details?: { assignmentId: string; originRequestId?: string };
     control?: JsonValue;
     isError?: boolean;
     presentation?: NodePresentation;

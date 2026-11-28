@@ -44,6 +44,13 @@ import {
   type RemoteMirror as Mirror,
 } from "./remote-transcript-projection";
 import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
+import type { RemoteAwaitTarget } from "./orchestration-await-group";
+import {
+  remoteAssignmentFailure,
+  remoteResultKey,
+  submitRemoteResult,
+  waitForRemoteAssignment,
+} from "./remote-await";
 import { storeSentFiles } from "./send-files";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 
@@ -67,6 +74,20 @@ type Assignment = {
   grantId?: string;
 };
 type LocalIndex = { assignments: Assignment[]; origins: Record<string, string> };
+
+function ownsAssignment(
+  assignments: Assignment[],
+  node: string,
+  parentId: ConversationId,
+  origin?: string,
+) {
+  return (
+    origin !== undefined &&
+    assignments.some(
+      (item) => item.node === node && item.parentId === parentId && item.requestId === origin,
+    )
+  );
+}
 type NodeDiscovery = NodeOutputs["node.discovery"] & { nodeId: string; label: string };
 type NodeDiscoveryError = { nodeId: string; label: string; error: string };
 
@@ -636,10 +657,11 @@ export class RemoteWorkers {
         await this.write("assignments.json", this.index);
       });
     }
-    if (action === "await") {
-      const state = await api.snapshot(OrchestrationDoc, context);
+    const childOnly =
+      action === "await" &&
+      api.conversationId !== (await api.snapshot(OrchestrationDoc, context))?.mainId;
+    if (childOnly) {
       if (
-        api.conversationId !== state?.mainId &&
         !this.index.assignments.some(
           (item) =>
             item.node === node &&
@@ -676,6 +698,16 @@ export class RemoteWorkers {
           .join("\n")
       : String(result.output ?? "");
     if (result.isError) throw new Error(text);
+    if (
+      childOnly &&
+      !ownsAssignment(
+        this.index.assignments,
+        node,
+        api.conversationId,
+        result.details?.originRequestId,
+      )
+    )
+      throw new Error("Await requires a remote child of this session");
     const session = /Session ID: (\d+)/.exec(text)?.[1];
     if (session) {
       const assignment = this.index.assignments.find(
@@ -767,86 +799,97 @@ export class RemoteWorkers {
     }
     return { output: [{ type: "text" as const, text: output }] };
   }
-  private async assignment(node: string, assignmentId: string, signal?: AbortSignal) {
+  async awaitTarget(sessionId: string, isMain: boolean, api: WorkerCommandContext, ctx: Context) {
+    const parsed = parseRemoteSession(sessionId);
+    if (!parsed) throw new Error(`Invalid remote session ID: ${sessionId}`);
+    const { node, session } = parsed;
+    if (
+      !isMain &&
+      !this.index.assignments.some(
+        (item) =>
+          item.node === node && item.session === session && item.parentId === api.conversationId,
+      )
+    )
+      throw new Error(`Await requires a remote child of this session: ${sessionId}`);
     const result = await this.nodeRequest(
+      this.connection(node),
+      "node.command",
+      {
+        requestId: `tool:${api.conversationId}:${api.taskId}:${sessionId}`,
+        command: { action: "await", sessionId: session },
+      },
+      { signal: ctx.abortSignal },
+    );
+    const text = (result.output as Array<{ text: string }>).map((part) => part.text).join("\n");
+    if (result.isError) throw new Error(text);
+    const owned = ownsAssignment(
+      this.index.assignments,
+      node,
+      api.conversationId,
+      result.details?.originRequestId,
+    );
+    if (!isMain && !owned)
+      throw new Error(`Await requires a remote child of this session: ${sessionId}`);
+    const target: RemoteAwaitTarget = {
+      node,
+      assignmentId: result.details!.assignmentId,
+      sessionId,
+      owned: isMain || owned,
+    };
+    if (!text.startsWith("Awaiting")) {
+      try {
+        const assignment = await this.assignment(node, target.assignmentId, ctx.abortSignal);
+        if (assignment.status !== "running") target.settled = assignment;
+      } catch (error) {
+        ctx.abortSignal?.throwIfAborted();
+        // A transport failure leaves the pinned result for the durable background wait.
+        const failure = remoteAssignmentFailure(error);
+        if (failure) target.settled = failure;
+      }
+    }
+    return target;
+  }
+  private async assignment(node: string, assignmentId: string, signal?: AbortSignal) {
+    const { presentation: original, ...result } = await this.nodeRequest(
       this.connection(node),
       "node.assignment",
       { assignmentId },
       { signal },
     );
-    return { ...result, presentation: await this.importPresentation(node, result.presentation) };
+    const presentation = await this.importPresentation(node, original);
+    return { ...result, ...(presentation ? { presentation } : {}) };
+  }
+  waitForAssignment(
+    { node, assignmentId }: Pick<RemoteAwaitTarget, "node" | "assignmentId">,
+    signal?: AbortSignal,
+  ) {
+    return waitForRemoteAssignment(
+      this.changes,
+      node,
+      () => this.assignment(node, assignmentId, signal),
+      signal,
+    );
   }
   async join(
     input: { node: string; session: string; assignmentId: string; parentId: ConversationId },
     signal: AbortSignal,
   ) {
-    // Subscribe before checking status so a completion during the fetch cannot be missed.
-    // Catalog snapshots also arrive after reconnect, including unchanged worker summaries.
-    let dirty = true;
-    let wake: (() => void) | undefined;
-    const changed = (node: string) => {
-      if (node !== input.node) return;
-      dirty = true;
-      wake?.();
-    };
-    const aborted = () => wake?.();
-    this.changes.on("catalog", changed);
-    signal.addEventListener("abort", aborted);
-    try {
-      for (;;) {
-        signal.throwIfAborted();
-        dirty = false;
-        let result: NodeOutputs["node.assignment"];
-        try {
-          result = await this.assignment(input.node, input.assignmentId, signal);
-        } catch (error) {
-          signal.throwIfAborted();
-          if (
-            error instanceof RpcError &&
-            ["UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "BAD_INPUT"].includes(error.code)
-          )
-            result = { status: "failed", text: String(error) };
-          else {
-            console.error(`Remote ${input.node} await reconnect`, error);
-            // The triggering snapshot may be the last commit. Reconnect the catalog
-            // for a fresh snapshot rather than waiting forever or polling status.
-            this.changes.emit("catalog-refresh", input.node);
-            result = { status: "running" };
-          }
-        }
-        signal.throwIfAborted();
-        if (result.status !== "running") {
-          const parent = await this.runtime.harness.conversation(input.parentId, context);
-          await parent!.submit(
-            {
-              type: "input",
-              whenBusy: "steer",
-              requestId: `remote-result:${input.node}:${input.assignmentId}:${input.parentId}`,
-              content: encodeRuntimeNotice({
-                kind: "subagent",
-                text: `[subagent ${remoteSessionId(input.node, input.session)} result]\n${describePresentation(result.text ?? result.status, result.presentation)}`,
-                data: {
-                  subagent: { sessionId: remoteSessionId(input.node, input.session) },
-                  ...(result.presentation ? { runtimePresentation: result.presentation } : {}),
-                },
-              }),
-            },
-            context,
-          );
-          return;
-        }
-        signal.throwIfAborted();
-        if (!dirty) {
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-          });
-          wake = undefined;
-        }
-      }
-    } finally {
-      this.changes.off("catalog", changed);
-      signal.removeEventListener("abort", aborted);
-    }
+    const result = await this.waitForAssignment(input, signal);
+    const parent = (await this.runtime.harness.conversation(input.parentId, context))!;
+    signal.throwIfAborted();
+    const sessionId = remoteSessionId(input.node, input.session);
+    await submitRemoteResult(
+      parent,
+      remoteResultKey(input.node, input.assignmentId, input.parentId),
+      encodeRuntimeNotice({
+        kind: "subagent",
+        text: `[subagent ${sessionId} result]\n${describePresentation(result.text ?? result.status, result.presentation)}`,
+        data: {
+          subagent: { sessionId },
+          ...(result.presentation ? { runtimePresentation: result.presentation } : {}),
+        },
+      }),
+    );
   }
   private async deliver(mirror: Mirror, message: UiMessage) {
     if (
@@ -873,25 +916,32 @@ export class RemoteWorkers {
     );
     if (!parent) throw new Error("Remote assignment parent is missing");
     const sessionId = remoteSessionId(mirror.node, mirror.session);
-    await parent.submit(
-      {
-        type: "input",
-        whenBusy: "steer",
-        requestId:
-          message.customType === "batty.remote-result"
-            ? `remote-result:${mirror.node}:${data.assignmentId}:${assignment.parentId}`
-            : `remote:${mirror.node}:${mirror.session}:${message.id}`,
-        content: encodeRuntimeNotice({
-          kind: "subagent",
-          text: `[subagent ${sessionId} ${message.customType === "batty.remote-report" ? "report" : "result"}]\n${describePresentation(data.text, data.presentation)}`,
-          data: {
-            subagent: { sessionId },
-            ...(data.presentation ? { runtimePresentation: data.presentation } : {}),
-          },
-        }),
+    const isReport = message.customType === "batty.remote-report";
+    const content = encodeRuntimeNotice({
+      kind: "subagent",
+      text: `[subagent ${sessionId} ${isReport ? "report" : "result"}]\n${describePresentation(data.text, data.presentation)}`,
+      data: {
+        subagent: { sessionId },
+        ...(data.presentation ? { runtimePresentation: data.presentation } : {}),
       },
-      context,
-    );
+    });
+    if (isReport) {
+      await parent.submit(
+        {
+          type: "input",
+          whenBusy: "steer",
+          requestId: `remote:${mirror.node}:${mirror.session}:${message.id}`,
+          content,
+        },
+        context,
+      );
+    } else {
+      await submitRemoteResult(
+        parent,
+        remoteResultKey(mirror.node, data.assignmentId, parent.id),
+        content,
+      );
+    }
   }
   private async importMessage(node: string, message: NodeMessage): Promise<UiMessage> {
     if (message.role === "assistant") {

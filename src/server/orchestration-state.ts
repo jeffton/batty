@@ -171,6 +171,16 @@ export type DeliveryInput = {
   workspaceId?: string;
 };
 export interface RemoteWorkerService {
+  awaitTarget(
+    sessionId: string,
+    isMain: boolean,
+    api: import("./orchestration-workers").WorkerCommandContext,
+    context: Context,
+  ): Promise<import("./orchestration-await-group").RemoteAwaitTarget>;
+  waitForAssignment(
+    target: import("./orchestration-await-group").RemoteAwaitTarget,
+    signal?: AbortSignal,
+  ): Promise<{ status: string; text?: string; presentation?: MessagePresentation }>;
   join(
     input: { node: string; session: string; assignmentId: string; parentId: ConversationId },
     signal: AbortSignal,

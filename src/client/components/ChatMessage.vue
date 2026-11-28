@@ -254,14 +254,17 @@ const noticePresentation = computed(() =>
 
 const attachedFiles = computed<SentFileDescriptor[]>(() => {
   if (props.message.role === "assistant") return props.message.sentFiles ?? [];
-  if (isRuntimeNotice.value && props.message.role === "custom" && props.message.data?.inputFiles)
-    return props.message.data.inputFiles as SentFileDescriptor[];
-  return noticePresentation.value?.sentFiles ?? [];
+  const selected = noticePresentation.value?.sentFiles ?? [];
+  if (!isRuntimeNotice.value || props.message.role !== "custom") return selected;
+  const inputs = (props.message.data?.inputFiles as SentFileDescriptor[] | undefined) ?? [];
+  return [...new Map([...inputs, ...selected].map((file) => [file.id, file])).values()];
 });
 const sharedSites = computed<SiteAttachmentDescriptor[]>(() =>
   props.message.role === "assistant"
     ? (props.message.sites ?? [])
-    : (noticePresentation.value?.sites ?? []),
+    : props.message.role === "user"
+      ? (props.message.sites ?? [])
+      : (noticePresentation.value?.sites ?? []),
 );
 const fileChanges = computed(() =>
   props.message.role === "assistant"
@@ -594,6 +597,11 @@ async function copyAssistantMarkdown(): Promise<void> {
           :allow-session-popovers="props.allowSessionPopovers"
         />
       </template>
+      <SharedSitesList
+        v-if="sharedSites.length"
+        :sites="sharedSites"
+        :id-prefix="props.message.id"
+      />
     </div>
   </article>
 </template>

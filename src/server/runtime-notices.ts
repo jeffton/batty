@@ -1,6 +1,8 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Context, Message } from "@earendil-works/pi-ai";
 import type { ContextView } from "@earendil-works/pi-durable";
+import { readAttachmentText } from "@/shared/message-attachments";
+import { describePresentation, type PresentedUserText } from "./message-presentation";
 
 export const BATTY_RUNTIME_NOTICE_CUSTOM_TYPE = "batty-runtime-notice";
 export const STEERING_NOTICE_PREFIX = "Steering message from the calling agent:\n\n";
@@ -80,9 +82,18 @@ export function projectRuntimeNoticeRequest(request: Context): Context {
   return {
     ...request,
     messages: request.messages.map((message) => {
-      if (message.role === "assistant" && "battyPresentation" in message) {
-        const { battyPresentation: _, ...modelMessage } = message;
-        return modelMessage;
+      if (message.role === "assistant") {
+        const { battyPresentation: _, ...modelMessage } = message as typeof message & {
+          battyPresentation?: unknown;
+        };
+        return {
+          ...modelMessage,
+          content: modelMessage.content
+            .map((part) =>
+              part.type === "text" ? { ...part, text: readAttachmentText(part.text).text } : part,
+            )
+            .filter((part) => part.type !== "text" || part.text),
+        };
       }
       if (message.role !== "user") return message;
       return {
@@ -90,9 +101,22 @@ export function projectRuntimeNoticeRequest(request: Context): Context {
         content:
           typeof message.content === "string"
             ? modelNoticeText(message.content)
-            : message.content.map((block) =>
-                block.type === "text" ? { ...block, text: modelNoticeText(block.text) } : block,
-              ),
+            : message.content.map((block) => {
+                if (block.type !== "text") return block;
+                const { battyPresentation, ...text } = block as PresentedUserText;
+                return {
+                  ...text,
+                  text: battyPresentation
+                    ? describePresentation(
+                        text.text ||
+                          (battyPresentation.sites?.some((site) => site.kind === "browser")
+                            ? "A live browser is attached."
+                            : ""),
+                        battyPresentation,
+                      )
+                    : modelNoticeText(text.text),
+                };
+              }),
       };
     }),
   };

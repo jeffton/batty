@@ -106,13 +106,14 @@ test.each(["assistant", "direct"] as const)(
         }
         return fauxAssistantMessage([
           fauxText(withAttachments("cron finished", { artifactRefs: [siteRef] })),
+          fauxText("Cron extra prose."),
         ]);
       }),
     );
     const job = await orchestration.addJob({
       title: "Scheduled test task",
       workspaceId: "test",
-      prompt: "artifact outer",
+      prompt: withAttachments("artifact outer", { artifactRefs: [siteRef] }),
       delivery,
       schedule: { kind: "at", in: "1h" },
     });
@@ -152,7 +153,7 @@ test.each(["assistant", "direct"] as const)(
     expect(notices).toHaveLength(1);
     expect(notices[0]!.data?.runtimePresentation).toEqual({ sites: [site] });
     expect(notices[0]!.data?.directDelivery).toEqual(
-      delivery === "direct" ? { text: "cron finished" } : undefined,
+      delivery === "direct" ? { text: "cron finished\n\nCron extra prose." } : undefined,
     );
     if (delivery === "assistant") {
       expect(reportModelInput).toContain(siteRef);
@@ -161,7 +162,11 @@ test.each(["assistant", "direct"] as const)(
     const visible = entryMessages(entries).filter((message) => message.role === "assistant");
     expect(visible).toHaveLength(1);
     expect(visible[0]).toMatchObject({
-      blocks: [fauxText(delivery === "direct" ? "cron finished" : "report acknowledged")],
+      blocks: [
+        fauxText(
+          delivery === "direct" ? "cron finished\n\nCron extra prose." : "report acknowledged",
+        ),
+      ],
     });
     expect(visible[0]!.sites).toEqual(delivery === "direct" ? [site] : undefined);
     expect(visible[0]!.sentFiles).toBeUndefined();

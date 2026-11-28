@@ -58,7 +58,7 @@ Settings use `/api/settings/mcp`; connection status and actions use `/api/mcp`. 
 
 ## Response attachments
 
-Files and sites attach only when explicitly selected on the same response using the hidden `<batty-attachments>` metadata line; nothing is queued for a later response. Intermediate reports select files with `artifactRefs`. Diffs and live-browser attachments stay on their original messages; a live browser can be selected in chat/report by `browserId` in the current workspace. See [artifact selection and delivery](artifacts.md).
+Files and sites attach only to the message that explicitly selects them with `<batty-attachments>`. Worker reports can also select them with the `artifactRefs` tool argument. Diffs and live-browser attachments stay on their original messages; a live browser can be selected in chat/report by `browserId` in the current workspace. See [artifact selection and delivery](artifacts.md).
 
 ## Browser lifecycle
 

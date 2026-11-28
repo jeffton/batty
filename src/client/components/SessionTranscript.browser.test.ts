@@ -6,6 +6,7 @@ import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
+import { markerTransportFixture } from "../test/marker-transport-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 declare global {
@@ -27,6 +28,10 @@ beforeAll(async () => {
         {
           name: "reconnect-fixture",
           configureServer(server) {
+            server.middlewares.use("/fixture-marker-transport.json", async (_request, response) => {
+              response.setHeader("content-type", "application/json");
+              response.end(JSON.stringify(await markerTransportFixture()));
+            });
             server.middlewares.use("/fixture-video.mp4", async (_request, response) => {
               response.setHeader("content-type", "video/mp4");
               response.end(await readFile("src/client/test/assets/commentary.mp4"));
@@ -167,6 +172,45 @@ test.each(iphoneSafeAreaLayouts)(
     }
   },
 );
+
+test("split selection markers never flash and cards stay local to their messages across reload", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 1000 } });
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", (error) => console.error(error.message));
+  const visible = (text: string) => page.locator("article").filter({ hasText: text });
+  try {
+    await page.goto(url);
+    await state(page, "markers-stream");
+    await visible("Streaming another block").waitFor();
+    expect(await page.locator(".attached-files__card").count()).toBe(0);
+    expect(await page.locator("#app").innerText()).not.toMatch(/batty-atta|artifactRefs/);
+    await state(page, "markers-commentary");
+    const commentary = visible("Before the commentary marker");
+    await commentary.getByText("Timelapse.mp4", { exact: true }).waitFor();
+    expect(await commentary.innerText()).toContain("After the commentary marker");
+    expect(await commentary.locator(".attached-files__card").count()).toBe(1);
+    await state(page, "markers-final");
+    const final = visible("Before the final marker");
+    await final.getByText("Frame.svg", { exact: true }).waitFor();
+    await expect
+      .poll(() => page.evaluate(() => window.__cacheRestored, undefined, undefined, false))
+      .toBe(true);
+    await page.goto(`${url}?attachments=reload`);
+    await final.getByText("Frame.svg", { exact: true }).waitFor();
+    expect(await final.innerText()).toContain("After the final marker");
+    expect(await commentary.locator(".attached-files__card").count()).toBe(1);
+    expect(await final.locator(".attached-files__card").count()).toBe(1);
+    await state(page, "always");
+    await visible("Worker selected existing data")
+      .getByText("Worker.svg", { exact: true })
+      .waitFor();
+    await visible("Cron selected existing data").getByText("Cron.svg", { exact: true }).waitFor();
+    expect(await page.locator(".attached-files__card").count()).toBe(4);
+    expect(await page.locator("#app").innerText()).not.toMatch(/batty-atta|artifactRefs/);
+  } finally {
+    await page.close();
+  }
+});
 
 for (const width of [390]) {
   test(`commentary artifacts render immediately, survive a later final and cache reload at ${width}px`, async () => {

@@ -23,6 +23,8 @@ import {
 } from "@earendil-works/pi-durable";
 
 import { NO_REPLY_SENTINEL } from "../shared/agent-notification.js";
+import { readAttachmentText } from "@/shared/message-attachments";
+import { presentInputNotice } from "./worker-message-attachments";
 
 import {
   buildCronRuntimeNotice,
@@ -33,6 +35,7 @@ import {
 
 import {
   describePresentation,
+  selectMessageAttachments,
   type MessagePresentation,
   type PresentedAssistant,
 } from "./message-presentation.js";
@@ -242,24 +245,36 @@ export function createDeliveryTask(services: OrchestrationServices) {
           }, ctx);
         }
         const child = (await runtime.conversation(task.input.childId, ctx))!;
-        const content = await encodeWorkerNotice(
-          deliveryNotice(task.input),
-          task.input.files ?? [],
-        );
+        const content = admitted ? undefined : await prepareInput();
         await runtime.commit(async (tx) => {
           // Open the assignment only when its original prompt is admitted. A
           // steering request during preparation must never start a bare turn.
           const metadata = await tx.doc(WorkerDoc, task.input.childId);
           metadata.completion ??= { owner: task.id, inputs: [], waits: {} };
-          submissionId = await child.submit(tx, {
-            type: "input",
-            content,
-            requestId: `batty-deliver:${task.id}`,
-            whenBusy: "followUp",
-          });
+          const requestId = `batty-deliver:${task.id}`;
+          const existing = await tx.submissionByRequest(task.input.childId, requestId);
+          submissionId =
+            existing?.id ??
+            (await child.submit(tx, {
+              type: "input",
+              content: content!,
+              requestId,
+              whenBusy: "followUp",
+            }));
           if (!metadata.completion.inputs.includes(submissionId))
             metadata.completion.inputs.push(submissionId);
         }, ctx);
+        async function prepareInput() {
+          let notice = deliveryNotice(task.input);
+          if (task.input.runId) {
+            const parsed = readAttachmentText(notice.text);
+            const presentation = await selectMessageAttachments(parsed, (selection) =>
+              services.resolvePresentation(task.input.childId, selection),
+            );
+            notice = presentInputNotice({ ...notice, text: parsed.text }, presentation);
+          }
+          return encodeWorkerNotice(notice, task.input.files ?? []);
+        }
         const original = await (await services.harness.submission(submissionId!, ctx))!.wait(ctx);
         let settled = original;
         // An await tool ends only the model turn, not this assignment. Join
@@ -300,7 +315,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
             presentation = message?.battyPresentation;
             text =
               message?.role === "assistant"
-                ? message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("")
+                ? message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n")
                 : "";
             if (task.input.report) {
               send = !worker!.reported.includes(settled.answer);

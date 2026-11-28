@@ -108,6 +108,37 @@
       const always = ref(false);
       const mirroredSteering = ref();
       document.addEventListener("fixture-state", async ({ detail }) => {
+        if (detail.startsWith("markers-")) {
+          const { active, commentary, done } = await (
+            await fetch("/fixture-marker-transport.json")
+          ).json();
+          const streaming = detail === "markers-stream";
+          const complete = detail === "markers-final";
+          const messages = streaming ? [] : complete ? [commentary, ...done] : [commentary];
+          session.value = {
+            ...session.value,
+            id: "marker-transport",
+            sessionId: "marker-transport",
+            availableThinkingLevels: ["off"],
+            streamId: "marker-transport",
+            revision: streaming ? 1 : complete ? 3 : 2,
+            totalMessageCount: messages.length,
+            messages,
+            isStreaming: !complete,
+            activeAssistant: streaming ? active : undefined,
+          };
+          if (complete) {
+            await saveMainCache(
+              {
+                authenticated: true,
+                cacheScope: "marker-transport",
+                cacheExpiresAt: Date.now() + 60000,
+              },
+              session.value,
+            );
+            window.__cacheRestored = true;
+          }
+        }
         if (detail === "awaited-changes") {
           const messages = [
             user,

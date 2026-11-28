@@ -36,7 +36,13 @@ import {
   encodeRuntimeNotice,
 } from "./runtime-notices.js";
 
-import { describePresentation, type AttachmentSelection } from "./message-presentation.js";
+import {
+  describePresentation,
+  selectMessageAttachments,
+  type AttachmentSelection,
+} from "./message-presentation.js";
+import { readAttachmentText } from "@/shared/message-attachments";
+import { presentInputNotice, selectWorkerInput } from "./worker-message-attachments";
 
 import { ArchivedWorker, DeliveryRecord } from "./orchestration-history";
 
@@ -438,7 +444,7 @@ export function createWorkers(
       "Run, await, queue, resume, steer, or stop workers. Start independent workers before awaiting them. Await one with sessionId or all with sessionIds in one call; workers can await only direct children.",
       "workspaces discovers local and remote workspaces, models, and defaults. Use nodeId to start remotely. inspect reads the latest report or result without joining.",
       "Send input files on run, queue, resume, or steer as files: [{path: '…'}] or [{ref: 'file:…'}]. Limit: 32 files, 100 MiB total.",
-      "Workers use report with prompt to update their parent without ending the assignment. Ordinary commentary stays local.",
+      "Workers use report with prompt to update their parent without ending the assignment. Ordinary commentary stays local. Attachment markers in messages select existing refs; only files cross installations.",
     ].join(" "),
     replay: "safe" as const,
     parameters: Type.Object({
@@ -521,7 +527,17 @@ export function createWorkers(
         if (!services.remoteWorkers) return reply("[]");
         return reply(JSON.stringify(await services.remoteWorkers.workspaces(args.nodeId)));
       }
-      if (args.nodeId || args.sessionId?.startsWith("remote:")) {
+      const forPeer = Boolean(args.nodeId || args.sessionId?.startsWith("remote:"));
+      const resolve = (selection: AttachmentSelection) =>
+        services.resolvePresentation(api.conversationId, selection);
+      const selected = await selectWorkerInput(
+        args,
+        resolve,
+        forPeer,
+        Boolean(api.remoteAssignment),
+      );
+      args = selected.args;
+      if (forPeer) {
         if (api.remoteAssignment) throw new Error("Node commands cannot re-export remote workers");
         if (!services.remoteWorkers) throw new Error("Remote instances are not configured");
         return services.remoteWorkers.command(args, api, ctx);
@@ -540,7 +556,8 @@ export function createWorkers(
         if (!metadata?.isSubagent || metadata.parentId === undefined || !metadata.completion)
           throw new Error("Only an assigned subagent can report to its parent");
         const parentId = metadata.parentId;
-        const prompt = args.prompt;
+        const parsed = readAttachmentText(args.prompt);
+        const prompt = parsed.text;
         const assignmentId = metadata.completion.owner;
         const receiptKey = `progress-report:${api.taskId}`;
         const saved = await api.snapshot(DeliveryRecord, receiptKey, ctx);
@@ -548,7 +565,16 @@ export function createWorkers(
         const remote = (assignment?.input as DeliveryInput | undefined)?.remoteAssignment;
         let content = saved?.progressContent;
         if (content === undefined) {
-          const presentation = await services.resolvePresentation(api.conversationId, args);
+          const presentation = await selectMessageAttachments(
+            {
+              ...parsed,
+              selections: [
+                { artifactRefs: args.artifactRefs, browserId: args.browserId },
+                ...parsed.selections,
+              ],
+            },
+            resolve,
+          );
           content = await api.commit(async (tx) => {
             const receipt = await tx.doc(DeliveryRecord, receiptKey, {});
             if (receipt.progressContent !== undefined) return receipt.progressContent;
@@ -816,7 +842,10 @@ export function createWorkers(
           : []);
       if (args.action === "steer") {
         const content = await encodeWorkerNotice(
-          buildSubagentSteeringRuntimeNotice(args.prompt),
+          presentInputNotice(
+            buildSubagentSteeringRuntimeNotice(args.prompt),
+            selected.presentation,
+          ),
           files,
         );
         const child = (await api.conversation(worker!.id, ctx))!;
@@ -901,7 +930,10 @@ export function createWorkers(
             childId: child,
             mainId: doc.mainId!,
             prompt: args.prompt!,
-            notice: buildSubagentRuntimeNotice(0, args.prompt!),
+            notice: presentInputNotice(
+              buildSubagentRuntimeNotice(0, args.prompt!),
+              selected.presentation,
+            ),
             ...(args.action === "run" || args.action === "resume" || args.action === "queue"
               ? { transferAction: args.action }
               : {}),

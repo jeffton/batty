@@ -7,6 +7,7 @@ import { Runtime, context } from "./runtime";
 import { resolveSentFile } from "./send-files";
 import { preparePromptFiles } from "./uploads";
 import { ArtifactResolver } from "./artifact-resolver";
+import { withAttachments } from "./orchestration-test-fixture";
 import {
   test,
   storageRoot,
@@ -182,6 +183,13 @@ export function registerRemoteWorkerExecutionTests() {
           remote.config.baseUrl,
         );
         const selectedUploadRef = /artifactRef="([^"]+)"/.exec(upload.text)![1]!;
+        const outbound = await preparePromptFiles(
+          local.config.uploadsDir,
+          String(local.runtime.main.id),
+          [{ filename: "parent-exhibit.txt", data: Buffer.from("bytes from parent") }],
+          local.config.baseUrl,
+        );
+        const outboundRef = /artifactRef="([^"]+)"/.exec(outbound.text)![1]!;
         let bModelCalls = 0;
         remote.faux.setResponses([
           (request) => {
@@ -195,6 +203,10 @@ export function registerRemoteWorkerExecutionTests() {
             expect(getCurrentTools(request.messages).map((tool) => tool.name)).toEqual(
               expect.arrayContaining(["read", "bash", "import_files", "subagent"]),
             );
+            expect(JSON.stringify(request.messages)).toContain("parent-exhibit.txt");
+            expect(
+              JSON.stringify(request.messages.filter((message) => message.role === "user")),
+            ).not.toContain("<batty-attachments>");
             return fauxAssistantMessage([fauxToolCall("read", { path: "origin.txt" })], {
               stopReason: "toolUse",
             });
@@ -220,8 +232,9 @@ export function registerRemoteWorkerExecutionTests() {
               [
                 fauxToolCall("subagent", {
                   action: "report",
-                  prompt: "B progress with evidence",
-                  artifactRefs: [importedRef(request, "origin.txt"), selectedUploadRef],
+                  prompt: withAttachments("B progress with evidence", {
+                    artifactRefs: [importedRef(request, "origin.txt"), selectedUploadRef],
+                  }),
                 }),
               ],
               { stopReason: "toolUse" },
@@ -238,6 +251,7 @@ export function registerRemoteWorkerExecutionTests() {
           (request) =>
             fauxAssistantMessage([
               withSelectedFiles("B final complete", importedRef(request, "origin.txt")),
+              fauxText("B final second block"),
             ]),
         ]);
         let localStarted = false;
@@ -251,7 +265,10 @@ export function registerRemoteWorkerExecutionTests() {
                     action: "run",
                     nodeId: remote.id,
                     workspaceId: "work",
-                    prompt: "Read origin.txt, attach evidence, report progress and finish",
+                    prompt: withAttachments(
+                      "Read origin.txt, attach evidence, report progress and finish",
+                      { artifactRefs: [outboundRef] },
+                    ),
                   }),
                 ],
                 { stopReason: "toolUse" },
@@ -378,6 +395,13 @@ export function registerRemoteWorkerExecutionTests() {
         const delivered = await transcript(local.runtime);
         expect(delivered.match(/B progress with evidence/g)).toHaveLength(1);
         expect(delivered.match(/B final complete/g)).toHaveLength(1);
+        expect(delivered).toContain("B final second block");
+        expect(
+          (await local.runtime.messages("main")).messages
+            .filter((message) => message.role === "custom")
+            .map((message) => message.text)
+            .join("\n"),
+        ).not.toContain("<batty-attachments>");
         expect(remote.failedAssignmentRequests()).toBe(1);
         await eventually(async () => {
           const joins = await local.runtime.main.commit(
@@ -407,9 +431,10 @@ export function registerRemoteWorkerExecutionTests() {
         expect(copied).toBeDefined();
         expect([...new Set(filesIn(history).map((file) => file.name))].sort()).toEqual([
           "origin.txt",
+          "parent-exhibit.txt",
           "selected-input.txt",
         ]);
-        expect(remote.fileRequests).toHaveLength(2);
+        expect(remote.fileRequests).toHaveLength(3);
         expect(remote.fileRequests.every((url) => !/%2f/i.test(url))).toBe(true);
         expect(copied!.downloadUrl).toContain(`/api/sent-files/remote-${remote.id}/`);
         const segments = new URL(copied!.downloadUrl, local.url).pathname

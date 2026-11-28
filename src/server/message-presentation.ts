@@ -1,10 +1,12 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
 import type {
   AgentTurnFileChange,
   SentFileDescriptor,
   SiteAttachmentDescriptor,
 } from "@/shared/types";
 import { fileArtifactRef, siteArtifactRef } from "@/shared/artifacts";
+import { readAttachmentText, type AttachmentSelection } from "@/shared/message-attachments";
+export type { AttachmentSelection } from "@/shared/message-attachments";
 import type { ArtifactResolver } from "./artifact-resolver";
 import { decodeSiteAttachmentDescriptor } from "./site-attachments";
 
@@ -17,86 +19,101 @@ export interface MessagePresentation {
 }
 
 export type PresentedAssistant = AssistantMessage & { battyPresentation?: MessagePresentation };
+export type PresentedUserText = TextContent & { battyPresentation?: MessagePresentation };
 
-export interface AttachmentSelection {
-  artifactRefs?: string[];
-  browserId?: string;
-}
-
-const opener = "\n\n<batty-attachments>";
-const closer = "</batty-attachments>";
+type AttachmentMarkers = Pick<ReturnType<typeof readAttachmentText>, "selections" | "errors">;
+export type SelectionResolver = (selection: AttachmentSelection) => Promise<MessagePresentation>;
 
 export const ATTACHMENT_DELIVERY_INSTRUCTION = [
   "Get refs with import_files or sites action=create. Neither sends an attachment.",
-  'To attach to this answer (including cron/worker finals), append a blank line then: <batty-attachments>{"artifactRefs":["file:…","site:…"]}</batty-attachments>',
+  'Select attachments in any message, including commentary and finals, on a line of its own: <batty-attachments>{"artifactRefs":["file:…","site:…"]}</batty-attachments>',
   'For an intermediate report: subagent({action:"report",prompt:"…",artifactRefs:["file:…"]}).',
   "Either accepts browserId for a live browser in this workspace. Only selected files cross installations.",
 ].join("\n");
 
-function insideFence(text: string) {
-  let active: string | undefined;
-  for (const match of text.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gm)) {
-    const [, fence, info] = match;
-    if (!active) active = fence;
-    else if (fence!.startsWith(active) && !info!.trim()) active = undefined;
+export function extractMessageAttachments(message: AssistantMessage): AttachmentMarkers {
+  const markers: AttachmentMarkers = { selections: [], errors: [] };
+  message.content = message.content.flatMap<AssistantMessage["content"][number]>((part) => {
+    if (part.type !== "text") return [part];
+    const parsed = readAttachmentText(part.text);
+    markers.selections.push(...parsed.selections);
+    markers.errors.push(...parsed.errors);
+    return parsed.text === part.text || parsed.text.trim() ? [{ ...part, text: parsed.text }] : [];
+  });
+  return markers;
+}
+
+export async function resolveMessageAttachments(
+  { selections, errors }: AttachmentMarkers,
+  resolve: SelectionResolver,
+) {
+  const presentation: MessagePresentation = {};
+  const failures = [...errors];
+  const refs = new Set<string>();
+  const browsers = new Set<string>();
+  for (const { artifactRefs, browserId } of selections) {
+    try {
+      const selected = (artifactRefs ?? []).filter((ref) => !refs.has(ref));
+      if (!selected.length && (!browserId || browsers.has(browserId))) continue;
+      const resolved = await resolve({
+        ...(selected.length ? { artifactRefs: [...new Set(selected)] } : {}),
+        ...(browserId && !browsers.has(browserId) ? { browserId } : {}),
+      });
+      if (resolved.sentFiles?.length) (presentation.sentFiles ??= []).push(...resolved.sentFiles);
+      if (resolved.sites?.length) (presentation.sites ??= []).push(...resolved.sites);
+      selected.forEach((ref) => refs.add(ref));
+      if (browserId) browsers.add(browserId);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
   }
-  return active !== undefined;
+  return { presentation, failures };
 }
 
-function envelopeStart(text: string) {
-  const start = text.lastIndexOf(opener);
-  if (
-    start < 0 ||
-    text
-      .slice(start + opener.length)
-      .trimEnd()
-      .includes("\n")
-  )
-    return -1;
-  return insideFence(text.slice(0, start)) ? -1 : start;
+export async function selectMessageAttachments(
+  parsed: ReturnType<typeof readAttachmentText>,
+  resolve: SelectionResolver,
+) {
+  const { presentation, failures } = await resolveMessageAttachments(parsed, resolve);
+  if (failures.length) throw new Error(attachmentFailureText(failures));
+  return presentation;
 }
 
-export function attachmentText(text: string) {
-  const start = envelopeStart(text);
-  if (start !== -1) return text.slice(0, start);
-  for (let length = opener.length - 1; length >= 3; length--) {
-    if (!text.endsWith(opener.slice(0, length))) continue;
-    const body = text.slice(0, -length);
-    return insideFence(body) ? text : body;
-  }
-  return text;
+export function attachmentFailureText(failures: string[]) {
+  return [...new Set(failures)]
+    .map((failure) => `Attachment selection failed: ${failure}`)
+    .join("\n");
 }
 
-function parseSelection(metadata: string): AttachmentSelection {
-  if (!metadata.endsWith(closer)) throw new Error("Incomplete message attachment metadata");
-  let value: AttachmentSelection;
-  try {
-    value = JSON.parse(metadata.slice(0, -closer.length));
-  } catch {
-    throw new Error("Invalid message attachment JSON");
-  }
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).some((key) => key !== "artifactRefs" && key !== "browserId") ||
-    (value.artifactRefs !== undefined &&
-      (!Array.isArray(value.artifactRefs) ||
-        value.artifactRefs.some((ref) => typeof ref !== "string"))) ||
-    (value.browserId !== undefined && typeof value.browserId !== "string")
-  )
-    throw new Error("Invalid message attachment metadata");
-  return value;
+export function mergePresentation(
+  existing: MessagePresentation | undefined,
+  next: MessagePresentation,
+) {
+  const merged = { ...existing, ...next };
+  if (next.sentFiles?.length && existing?.sentFiles?.length)
+    merged.sentFiles = [
+      ...new Map(
+        [...existing.sentFiles, ...next.sentFiles].map((item) => [item.id, item]),
+      ).values(),
+    ];
+  if (next.sites?.length && existing?.sites?.length)
+    merged.sites = [
+      ...new Map([...existing.sites, ...next.sites].map((item) => [item.id, item])).values(),
+    ];
+  return merged;
 }
 
-export function extractSelection(message: AssistantMessage): AttachmentSelection | undefined {
-  const part = message.content.findLast((block) => block.type === "text");
-  if (!part) return undefined;
-  const start = envelopeStart(part.text);
-  if (start === -1) return undefined;
-  const metadata = part.text.slice(start + opener.length).trimEnd();
-  part.text = part.text.slice(0, start);
-  return parseSelection(metadata);
+export async function applyMessageAttachments(
+  message: PresentedAssistant,
+  resolve: SelectionResolver,
+) {
+  const markers = extractMessageAttachments(message);
+  if (!["stop", "toolUse", "length"].includes(message.stopReason)) return;
+  const { presentation, failures } = await resolveMessageAttachments(markers, resolve);
+  if (Object.keys(presentation).length)
+    message.battyPresentation = mergePresentation(message.battyPresentation, presentation);
+  if (failures.length)
+    message.content.push({ type: "text", text: `\n\n${attachmentFailureText(failures)}` });
 }
 
 export async function resolvePresentation(

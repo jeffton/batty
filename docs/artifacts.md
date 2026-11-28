@@ -4,13 +4,13 @@ The Sites button opens the most recently viewed local site, or the newest site i
 
 Files are available from their messages, including worker reports. Text files open in a read-only code view, with wrap and full download. Diffs and live browsers stay on messages.
 
-Use `import_files` or `sites` with `action: "create"` to get refs. To attach them to a reply, including a cron or worker final, append a blank line followed by:
+Use `import_files` or `sites` with `action: "create"` to get refs. To attach them to a message, place the selection on its own line. It works in user messages, agent assignments and reports, commentary, final replies, and scheduled messages.
 
 ```text
 <batty-attachments>{"artifactRefs":["file:<id>","site:<id>"]}</batty-attachments>
 ```
 
-For an intermediate report: `subagent({action: "report", prompt: "…", artifactRefs: ["file:<id>"]})`. Either accepts `browserId` for a live browser in the current workspace. Selection does not create a browser or extend its lifetime.
+In a worker report, the `artifactRefs` tool argument also selects attachments. A selection can include `browserId` for a live browser in the current workspace; it does not start a browser or extend its lifetime. Markers in code examples are displayed as text.
 
 Only selected files cross installations. File refs also work as explicit inputs to a worker assignment.
 

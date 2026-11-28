@@ -14,7 +14,11 @@ import {
   Harness,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { describePresentation, type MessagePresentation } from "./message-presentation";
+import {
+  describePresentation,
+  type MessagePresentation,
+  type PresentedUserText,
+} from "./message-presentation";
 import {
   decodeRuntimeNotice,
   encodeRuntimeNotice,
@@ -61,6 +65,29 @@ test("new report projection keeps refs and images while durable attachment bodie
   expect(projected.messages[0]).toEqual({ ...message, content: [{ type: "text", text }, image] });
   expect((projected.messages[0]!.content as unknown[])[1]).toBe(image);
   expect(decodeRuntimeNotice(message.content)?.data?.runtimePresentation).toEqual(artifacts);
+});
+
+test("a browser-only user input has model text without exposing the browser identity", () => {
+  const text: PresentedUserText = {
+    type: "text",
+    text: "",
+    battyPresentation: {
+      sites: [
+        {
+          id: "private-browser",
+          kind: "browser",
+          browserId: "private-browser-id",
+          name: "Browser",
+          url: "/private-browser",
+          public: false,
+        },
+      ],
+    },
+  };
+  expect(
+    projectRuntimeNoticeRequest({ messages: [{ role: "user", timestamp: 1, content: [text] }] })
+      .messages[0]?.content,
+  ).toEqual([{ type: "text", text: "A live browser is attached." }]);
 });
 
 test("repeated artifact reports do not trigger compaction but real model text does", async () => {

@@ -3,11 +3,7 @@ import { generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { DurableFileChange } from "./agent-turn-file-changes";
 import { WorkerDoc, type OrchestrationServices } from "./orchestration-state";
-import {
-  extractSelection,
-  type MessagePresentation,
-  type PresentedAssistant,
-} from "./message-presentation";
+import { applyMessageAttachments, type PresentedAssistant } from "./message-presentation";
 
 export function messageDiffs(entries: readonly EntryRecord[]) {
   const mutations = entries.flatMap((entry) =>
@@ -45,26 +41,9 @@ function isAnswer(message: AssistantMessage) {
 export function presentationHook(services: OrchestrationServices) {
   return hook(GenerationTask, {
     afterResponse: async (message: PresentedAssistant, api, ctx) => {
-      if (!["stop", "toolUse", "length"].includes(message.stopReason)) {
-        // Failed attempts never select anything.
-        try {
-          extractSelection(message);
-        } catch {
-          /* the provider failure already reports the error */
-        }
-        return;
-      }
-      let presentation: MessagePresentation = {};
-      try {
-        const selection = extractSelection(message);
-        if (selection)
-          presentation = await services.resolvePresentation(api.conversationId, selection);
-      } catch (error) {
-        message.content.push({
-          type: "text",
-          text: `\n\nAttachment selection failed: ${error instanceof Error ? error.message : String(error)}`,
-        });
-      }
+      await applyMessageAttachments(message, (selection) =>
+        services.resolvePresentation(api.conversationId, selection),
+      );
       if (isAnswer(message)) {
         const run = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run;
         const assignment = (await api.snapshot(WorkerDoc, api.conversationId, ctx))?.completion;
@@ -89,10 +68,10 @@ export function presentationHook(services: OrchestrationServices) {
             cursor = boundary < 0 ? page.next : undefined;
           } while (cursor);
           const fileChanges = messageDiffs(entries.reverse());
-          if (fileChanges.length) presentation.fileChanges = fileChanges;
+          if (fileChanges.length)
+            message.battyPresentation = { ...message.battyPresentation, fileChanges };
         }
       }
-      if (Object.keys(presentation).length) message.battyPresentation = presentation;
     },
   });
 }

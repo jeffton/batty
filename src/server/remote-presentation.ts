@@ -211,13 +211,15 @@ function nodeMessage(message: UiMessage | NodeMessage, fromWire: boolean): NodeM
   switch (message.role) {
     case "assistant":
       return nodeAssistant(message, fromWire ? "wire" : "local");
-    case "user":
+    case "user": {
+      const { sites: _sites, ...user } = message;
       return {
-        ...message,
+        ...user,
         blocks: nodeBlocks(message.blocks).map((block) =>
           block.type === "text" ? { ...block, text: stripFileMarkup(block.text) } : block,
         ),
       };
+    }
     case "toolResult":
       return {
         ...message,

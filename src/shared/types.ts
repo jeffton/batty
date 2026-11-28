@@ -112,6 +112,7 @@ export type UiMessage =
       timestamp: number;
       clientMessageId?: string;
       blocks: UiContentBlock[];
+      sites?: SiteAttachmentDescriptor[];
     }
   | UiAssistantMessage
   | {

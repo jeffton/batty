@@ -34,7 +34,8 @@ import { enableCodemodeAdapters } from "./codemode-native";
 import { listWorkspaces, workspaceForCwd } from "./workspaces";
 import { normalizeMessage, normalizeBlocks } from "./pi-state";
 import { ArtifactResolver } from "./artifact-resolver";
-import { resolvePresentation } from "./message-presentation";
+import { resolvePresentation, type AttachmentSelection } from "./message-presentation";
+import { replayEntryAttachments } from "./message-attachment-replay";
 import {
   assertArtifactPresentationReady,
   markNewArtifactPresentationDatabase,
@@ -139,6 +140,10 @@ export class Runtime {
     readonly storage: Storage,
     readonly main: Conversation,
     readonly tools: Awaited<ReturnType<typeof createTools>>,
+    readonly resolveAttachments: (
+      conversationId: ConversationId,
+      selection: AttachmentSelection,
+    ) => ReturnType<typeof resolvePresentation>,
     readonly orchestration: ReturnType<typeof createOrchestration>,
     readonly memory: ReturnType<typeof createMemory>,
     readonly resources: ReturnType<typeof createResources>,
@@ -170,14 +175,15 @@ export class Runtime {
     const registry = createRegistry();
     const tools = await createTools(config);
     const artifactResolver = new ArtifactResolver(config);
+    const resolveAttachments = (conversationId: ConversationId, selection: AttachmentSelection) =>
+      resolvePresentation(artifactResolver, selection, async (id) => {
+        const conversation = (await harness.conversation(conversationId, context))!;
+        const cwd = (await conversation.agent(context)).cwd!;
+        const workspace = await workspaceForCwd(config, cwd);
+        return tools.browserService.messageBrowser(workspace.id, id);
+      });
     const orchestration = createOrchestration(config, networkAvailable, {
-      resolvePresentation: (conversationId, selection) =>
-        resolvePresentation(artifactResolver, selection, async (id) => {
-          const conversation = (await harness.conversation(conversationId, context))!;
-          const cwd = (await conversation.agent(context)).cwd!;
-          const workspace = await workspaceForCwd(config, cwd);
-          return tools.browserService.messageBrowser(workspace.id, id);
-        }),
+      resolvePresentation: resolveAttachments,
       resolveFileSource: (ref) => artifactResolver.resolveFileSource(ref),
     });
     const memory = createMemory(
@@ -272,6 +278,7 @@ export class Runtime {
       storage,
       main,
       tools,
+      resolveAttachments,
       orchestration,
       memory,
       resources,
@@ -487,7 +494,10 @@ export class Runtime {
     maximum?: number,
   ) {
     const page = await this.historyIndex.entries(conversationId, before, limit, after, maximum);
-    const messages = entryMessages(page.entries);
+    const entries = await replayEntryAttachments(page.entries, (selection) =>
+      this.resolveAttachments(conversationId, selection),
+    );
+    const messages = entryMessages(entries);
     await this.attachTransferSenders(conversationId, messages);
     return { messages, hasMoreMessages: page.hasMoreMessages, nextBefore: page.nextBefore };
   }

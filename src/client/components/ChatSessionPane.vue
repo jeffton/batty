@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readAttachmentText } from "@/shared/message-attachments";
 import LoadingIndicator from "@/client/components/LoadingIndicator.vue";
 import { computed, ref, watch } from "vue";
 import ChatHeader from "@/client/components/ChatHeader.vue";
@@ -103,7 +104,7 @@ function addOptimisticMessage(
     (item) => item.clientMessageId === clientMessageId,
   );
   if (existing) return existing.message.id;
-  const submittedText = text.trim();
+  const submittedText = readAttachmentText(text).text.trim();
   const submittedFileNames = files.map((file) => file.name);
   const attachmentLabel =
     submittedFileNames.length > 0 ? `Attached: ${submittedFileNames.join(", ")}` : "";

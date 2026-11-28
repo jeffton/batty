@@ -52,7 +52,7 @@ export class ArtifactResolver {
     if (/^[0-9a-f]{64}$/.test(id)) {
       for await (const { file, storedPath } of storedUploadedFiles(uploadsDir, baseUrl, id))
         return { file, storedPath };
-    } else {
+    } else if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) {
       for await (const { file, storedPath } of storedSentFiles(sentFilesDir, baseUrl, id))
         return { file, storedPath };
     }

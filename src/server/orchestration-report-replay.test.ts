@@ -5,7 +5,7 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { siteArtifactRef } from "@/shared/artifacts";
 import { decodeRuntimeNotice } from "./runtime-notices";
-import { fixture, until } from "./orchestration-test-fixture";
+import { fixture, until, withAttachments } from "./orchestration-test-fixture";
 import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
 
 test("report accepted before tool settlement is delivered once across restart", async () => {
@@ -45,7 +45,11 @@ test("report accepted before tool settlement is delivered once across restart", 
           execute: async (_, api, ctx) => {
             executions++;
             const result = await executeReport(
-              { action: "report", prompt: "durable progress", artifactRefs: [siteRef] },
+              {
+                action: "report",
+                prompt: withAttachments("durable progress", { artifactRefs: [siteRef] }),
+                artifactRefs: [siteRef],
+              },
               api,
               ctx,
             );

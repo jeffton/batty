@@ -1,9 +1,16 @@
 import { expect, test } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+  fauxAssistantMessage,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { attachmentText, extractSelection } from "./message-presentation";
+import { readAttachmentText } from "@/shared/message-attachments";
+import { extractMessageAttachments } from "./message-presentation";
+import { normalizeMessage } from "./pi-state";
 import { fixture, withAttachments } from "./orchestration-test-fixture";
 import type { SentFileDescriptor } from "@/shared/types";
 
@@ -19,20 +26,49 @@ const proof = {
 test("attachment envelopes are suppressed during streaming, even when the marker is split", () => {
   const signed = withAttachments("Done", { artifactRefs: ["file:proof"] });
   for (let length = "Done\n\n<".length; length <= signed.length; length++)
-    expect(attachmentText(signed.slice(0, length))).toBe("Done");
-  expect(attachmentText("Ordinary \n\nparagraph")).toBe("Ordinary \n\nparagraph");
+    expect(readAttachmentText(signed.slice(0, length), true).text).toBe("Done");
+  expect(readAttachmentText("Ordinary \n\nparagraph", true).text).toBe("Ordinary \n\nparagraph");
+
+  const streamed = normalizeMessage(
+    fauxAssistantMessage([
+      fauxText(signed),
+      fauxThinking("reasoning between visible blocks"),
+      fauxText("Still streaming\n\n<batty-attach"),
+    ]),
+    0,
+    { streamingAssistant: true },
+  );
+  expect(streamed).toMatchObject({
+    blocks: [
+      fauxText("Done"),
+      fauxThinking("reasoning between visible blocks"),
+      fauxText("Still streaming"),
+    ],
+  });
 });
 
-test("literal metadata examples and earlier assistant text are not interpreted as selections", () => {
+test("literal code examples are not interpreted as selections", () => {
   const example = withAttachments("Example:", { artifactRefs: ["file:proof"] });
   const fenced = `Example:\n\n\`\`\`text\n${example}\n\`\`\`\n\nMore instructions.`;
   const exampleMessage = fauxAssistantMessage(fenced);
-  expect(extractSelection(exampleMessage)).toBeUndefined();
+  expect(extractMessageAttachments(exampleMessage).selections).toEqual([]);
   expect(exampleMessage.content).toEqual([fauxText(fenced)]);
-  expect(attachmentText(fenced)).toBe(fenced);
-  const prose = fauxAssistantMessage([fauxText(example), fauxText("After the example")]);
-  expect(extractSelection(prose)).toBeUndefined();
-  expect(prose.content).toEqual([fauxText(example), fauxText("After the example")]);
+  expect(readAttachmentText(fenced, true).text).toBe(fenced);
+  const inline = "Here is the syntax: `" + example.split("\n\n")[1] + "`";
+  expect(readAttachmentText(inline)).toEqual({ text: inline, selections: [], errors: [] });
+  const quoted = example.replace(/^<batty/m, "> <batty");
+  expect(readAttachmentText(quoted).text).toBe(quoted);
+  const incomplete = 'before\n\n<batty-attachments>{"artifactRefs": [\n\nafter';
+  expect(readAttachmentText(incomplete)).toEqual({
+    text: "before\n\nafter",
+    selections: [],
+    errors: ["Incomplete message attachment metadata"],
+  });
+  expect(readAttachmentText(example + " prose after the tag")).toEqual({
+    text: "Example:\n\nprose after the tag",
+    selections: [],
+    errors: ["Message attachment metadata must be on its own line"],
+  });
 });
 
 test("persisted interim and final assistant messages carry only their own selections", async () => {
@@ -64,6 +100,11 @@ test("persisted interim and final assistant messages carry only their own select
     fauxAssistantMessage(
       [
         fauxText(withAttachments("Interim text", { artifactRefs: ["file:proof"] })),
+        fauxThinking("Thought between prose blocks"),
+        fauxText(
+          withAttachments("More interim prose", { artifactRefs: ["file:proof"] }) +
+            "\n\nStill the same commentary",
+        ),
         fauxToolCall("work", {}),
       ],
       { stopReason: "toolUse" },
@@ -85,6 +126,8 @@ test("persisted interim and final assistant messages carry only their own select
     battyPresentation: { sentFiles: [proof] },
     content: [
       { type: "text", text: "Interim text" },
+      fauxThinking("Thought between prose blocks"),
+      { type: "text", text: "More interim prose\n\nStill the same commentary" },
       { type: "toolCall", name: "work" },
     ],
   });

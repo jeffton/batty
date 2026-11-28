@@ -10,6 +10,13 @@ import type {
 import type { OwnerRpcServices } from "./owner-rpc";
 import { Runtime, context } from "./runtime";
 import { retainInput } from "./input-receipts";
+import { readAttachmentText } from "@/shared/message-attachments";
+import {
+  attachmentFailureText,
+  resolveMessageAttachments,
+  type PresentedUserText,
+} from "./message-presentation";
+import { decodeRuntimeNotice } from "./runtime-notices";
 import { preparePromptFiles, type UploadedFile } from "./uploads";
 import { parseRemoteSession } from "./remote-workers";
 import { observeSession } from "./session-observer";
@@ -183,9 +190,17 @@ export function createSessionOperations(
         badInput("Invalid prompt");
       if (input.correlationId && /^[a-f0-9-]{36}$/.test(input.correlationId))
         services.logSubmission?.(input.correlationId);
+      const parsed = readAttachmentText(input.text);
+      if (decodeRuntimeNotice(input.text) || decodeRuntimeNotice(parsed.text))
+        badInput("Reserved runtime notice");
+      const selected = await resolveMessageAttachments(parsed, (selection) =>
+        runtime.resolveAttachments(runtime.main.id, selection),
+      );
+      if (selected.failures.length) badInput(attachmentFailureText(selected.failures));
       const files = await promptFiles(input.files, rpc);
       rpc.signal.throwIfAborted();
-      if (!input.text.trim() && !files.length) badInput("Missing message");
+      const hasSelected = Object.keys(selected.presentation).length > 0;
+      if (!parsed.text.trim() && !files.length && !hasSelected) badInput("Missing message");
       const attachments = await preparePromptFiles(
         config.uploadsDir,
         String(runtime.main.id),
@@ -193,10 +208,12 @@ export function createSessionOperations(
         config.baseUrl,
       );
       const wasBusy = (await runtime.state("main", undefined, false)).isStreaming;
-      const content: UserMessage["content"] = [
-        { type: "text", text: [input.text, attachments.text].filter(Boolean).join("\n\n") },
-        ...attachments.images,
-      ];
+      const text: PresentedUserText = {
+        type: "text",
+        text: [parsed.text, attachments.text].filter(Boolean).join("\n\n"),
+        ...(hasSelected ? { battyPresentation: selected.presentation } : {}),
+      };
+      const content: UserMessage["content"] = [text, ...attachments.images];
       await runtime.useDefaultModel();
       rpc.signal.throwIfAborted();
       const submission = await runtime.main.submit(

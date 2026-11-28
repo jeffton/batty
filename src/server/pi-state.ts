@@ -12,7 +12,8 @@ import type {
 import { sanitizeTerminalBlocks, stripTerminalFormatting } from "./terminal-output";
 import { buildRuntimeNoticeMessage, decodeRuntimeNotice } from "./runtime-notices";
 import { decodeSiteAttachmentDescriptor } from "./site-attachments";
-import { attachmentText, type MessagePresentation } from "./message-presentation";
+import { readAttachmentText } from "@/shared/message-attachments";
+import type { MessagePresentation, PresentedUserText } from "./message-presentation";
 import { projectUiMetadata } from "./ui-artifact-projection";
 
 export type UiImageResolver = (image: {
@@ -296,7 +297,9 @@ export function normalizeMessage(
   }
 
   if (message.role === "user") {
-    const notice = decodeRuntimeNotice(message.content);
+    const first = Array.isArray(message.content) ? message.content[0] : undefined;
+    const presentation = (first as PresentedUserText | undefined)?.battyPresentation;
+    const notice = presentation ? undefined : decodeRuntimeNotice(message.content);
     if (notice) {
       const direct = notice.data?.directDelivery as { text: string } | undefined;
       if ((notice.kind === "cron" || notice.kind === "system") && direct) {
@@ -328,16 +331,21 @@ export function normalizeMessage(
       blocks: [
         ...normalizeUserBlocks(message.content, options),
         ...normalizeBattyAttachments(message),
+        ...(presentation?.sentFiles ?? []).map((file) => ({ type: "attachment" as const, file })),
       ],
+      ...(presentation?.sites?.length
+        ? { sites: presentation.sites.map(decodeSiteAttachmentDescriptor) }
+        : {}),
     };
   }
 
   if (message.role === "assistant") {
     const assistant = message as AssistantLikeMessage;
-    const blocks = normalizeBlocks(assistant.content, options);
-    const streamingText =
-      options.streamingAssistant && blocks.findLast((block) => block.type === "text");
-    if (streamingText) streamingText.text = attachmentText(streamingText.text);
+    const blocks = normalizeBlocks(assistant.content, options).flatMap<UiContentBlock>((block) => {
+      if (block.type !== "text") return [block];
+      const { text } = readAttachmentText(block.text, options.streamingAssistant);
+      return text === block.text || text.trim() ? [{ ...block, text }] : [];
+    });
     return {
       id: messageId("assistant", assistant.timestamp, index),
       role: "assistant",

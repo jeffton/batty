@@ -1,7 +1,8 @@
 import { hook, GenerationTask, LiveDoc, type EntryRecord } from "@earendil-works/pi-durable";
 import { generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { DurableFileChange } from "./agent-turn-file-changes";
-import type { OrchestrationServices } from "./orchestration-state";
+import { WorkerDoc, type OrchestrationServices } from "./orchestration-state";
 import {
   extractSelection,
   type MessagePresentation,
@@ -32,6 +33,15 @@ export function messageDiffs(entries: readonly EntryRecord[]) {
     }));
 }
 
+function isAnswer(message: AssistantMessage) {
+  return (
+    message.stopReason === "stop" ||
+    message.stopReason === "length" ||
+    (message.stopReason === "toolUse" &&
+      !message.content.some((block) => block.type === "toolCall"))
+  );
+}
+
 export function presentationHook(services: OrchestrationServices) {
   return hook(GenerationTask, {
     afterResponse: async (message: PresentedAssistant, api, ctx) => {
@@ -55,17 +65,30 @@ export function presentationHook(services: OrchestrationServices) {
           text: `\n\nAttachment selection failed: ${error instanceof Error ? error.message : String(error)}`,
         });
       }
-      if (message.stopReason !== "toolUse") {
-        const first = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run?.first;
+      if (isAnswer(message)) {
+        const run = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run;
+        const assignment = (await api.snapshot(WorkerDoc, api.conversationId, ctx))?.completion;
+        const original = assignment?.inputs[0];
+        // Await starts another model run, but leaves the worker's assignment open.
+        const submission =
+          original !== undefined && original !== run?.inputs[0]
+            ? await (await services.harness.submission(original, ctx))?.status(ctx)
+            : undefined;
+        const first = submission?.entry ?? run?.first;
         if (first !== undefined) {
           const entries: EntryRecord[] = [];
           let cursor;
           do {
             const page = await api.entries({ minEntryId: first }, 200, cursor, ctx);
-            entries.unshift(...[...page.items].reverse());
-            cursor = page.next;
+            const boundary = page.items.findIndex((entry) =>
+              entry.model?.some(
+                (candidate) => candidate.role === "assistant" && isAnswer(candidate),
+              ),
+            );
+            entries.push(...(boundary < 0 ? page.items : page.items.slice(0, boundary)));
+            cursor = boundary < 0 ? page.next : undefined;
           } while (cursor);
-          const fileChanges = messageDiffs(entries);
+          const fileChanges = messageDiffs(entries.reverse());
           if (fileChanges.length) presentation.fileChanges = fileChanges;
         }
       }

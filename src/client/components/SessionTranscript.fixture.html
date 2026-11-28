@@ -108,6 +108,42 @@
       const always = ref(false);
       const mirroredSteering = ref();
       document.addEventListener("fixture-state", async ({ detail }) => {
+        if (detail === "awaited-changes") {
+          const messages = [
+            user,
+            work,
+            notice,
+            {
+              ...final,
+              blocks: [{ type: "text", text: "Review done; edit complete." }],
+              fileChanges: [
+                {
+                  path: "notes.md",
+                  patch:
+                    "--- notes.md\n+++ notes.md\n@@ -1,1 +1,1 @@\n-original rule\n+reviewed rule\n",
+                },
+              ],
+            },
+          ].map((message, index) => ({ ...message, id: String(200 + index) }));
+          session.value = {
+            ...session.value,
+            messages,
+            availableThinkingLevels: ["off"],
+            streamId: "review-fixture",
+            revision: 1,
+            totalMessageCount: messages.length,
+            isStreaming: false,
+          };
+          await saveMainCache(
+            {
+              authenticated: true,
+              cacheScope: "review-fixture",
+              cacheExpiresAt: Date.now() + 60000,
+            },
+            session.value,
+          );
+          window.__cacheRestored = true;
+        }
         if (detail === "attachments") {
           session.value = {
             ...session.value,

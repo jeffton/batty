@@ -170,9 +170,10 @@ test.each(["assistant", "direct"] as const)(
   15000,
 );
 
-test.each([false, true] as const)(
-  "cron joins parallel children (late=%s) and finishes postprocessing before delivery",
-  async (late) => {
+test.each(["early", "late", "follow-up"] as const)(
+  "cron joins parallel children (%s) and finishes postprocessing before delivery",
+  async (mode) => {
+    const late = mode !== "early";
     const { faux, orchestration, open, registry } = await fixture();
     let releaseChild!: () => void;
     let releaseParent!: () => void;
@@ -217,13 +218,33 @@ test.each([false, true] as const)(
               }
               if (parent) processing = true;
               await (parent ? parentGate : childGate);
-              return { output: [{ type: "text", text: parent ? "processed" : "child ready" }] };
+              return {
+                output: [{ type: "text", text: parent ? "processed" : "child ready" }],
+                ...(parent
+                  ? {
+                      details: {
+                        battyFileChanges: [{ path: "a.ts", before: "middle\n", after: "after\n" }],
+                      },
+                    }
+                  : {}),
+              };
             },
+          }),
+          defineTool({
+            name: "edit_before_join",
+            description: "Edit the file before waiting for review",
+            parameters: Type.Object({}),
+            execute: async () => ({
+              output: [{ type: "text", text: "edited" }],
+              details: {
+                battyFileChanges: [{ path: "a.ts", before: "before\n", after: "middle\n" }],
+              },
+            }),
           }),
         ],
       }),
     );
-    const { harness, main } = await open();
+    let { harness, main } = await open();
     const call = (args: { action: string; sessionId: string }) =>
       fauxAssistantMessage([fauxToolCall("subagent", args)], { stopReason: "toolUse" });
     faux.setResponses(
@@ -231,6 +252,10 @@ test.each([false, true] as const)(
         const last = request.messages.findLast((m) => m.role !== "system")!;
         const text = JSON.stringify(last.content);
         if (last.role === "user" && text.includes("parallel cron"))
+          return fauxAssistantMessage([fauxToolCall("edit_before_join", {})], {
+            stopReason: "toolUse",
+          });
+        if (last.role === "toolResult" && last.toolName === "edit_before_join")
           return fauxAssistantMessage(
             [
               fauxToolCall("subagent", {
@@ -287,8 +312,12 @@ test.each([false, true] as const)(
           return fauxAssistantMessage([fauxToolCall("join_gate", { parent: true })], {
             stopReason: "toolUse",
           });
-        if (last.role === "toolResult" && text.includes("processed"))
+        if (last.role === "user" && text.includes("queued reply after the first answer"))
           return fauxAssistantMessage([fauxText("combined cron final")]);
+        if (last.role === "toolResult" && text.includes("processed"))
+          return fauxAssistantMessage([fauxText("combined cron final")], {
+            stopReason: mode === "follow-up" ? "toolUse" : "stop",
+          });
         return fauxAssistantMessage([fauxText("noted")]);
       }),
     );
@@ -337,6 +366,11 @@ test.each([false, true] as const)(
           (m) => m.role === "user" && JSON.stringify(m.content).includes("findings"),
         ),
       ).toHaveLength(late ? 2 : 1);
+      if (mode === "follow-up")
+        await parent.submit(
+          { type: "input", content: "queued reply after the first answer", whenBusy: "followUp" },
+          context,
+        );
     } finally {
       releaseChild();
       releaseParent();
@@ -345,7 +379,31 @@ test.each([false, true] as const)(
     }
     await until(async () => (await orchestration.listRunningCron()).length === 0);
     await main.waitForIdle(context);
-    expect((await orchestration.listRunLogs(job.id))[0]!.output).toBe("combined cron final");
+    const run = (await orchestration.listRunLogs(job.id))[0]!;
+    expect(run.output).toBe("combined cron final");
+    orchestration.close();
+    await harness.close(context);
+    ({ harness, main } = await open());
+    const parent = (await harness.conversation(Number(run.sessionId) as never, context))!;
+    const replies = entryMessages((await parent.context(context)).entries)
+      .filter((message) => message.role === "assistant")
+      .filter((message) =>
+        message.blocks.some(
+          (block) => block.type === "text" && block.text === "combined cron final",
+        ),
+      );
+    expect(replies[0]?.fileChanges).toEqual([
+      { path: "a.ts", patch: expect.stringContaining("-before\n+after\n") },
+    ]);
+    if (mode === "follow-up") {
+      expect(replies).toHaveLength(2);
+      expect(replies[1]?.fileChanges).toBeUndefined();
+    } else if (mode === "late") {
+      expect(replies).toHaveLength(1);
+      expect(await harness.snapshot(DeliveryRecord, String(run.taskId), context)).toMatchObject({
+        presentation: { fileChanges: replies[0]!.fileChanges },
+      });
+    }
     expect(
       (await main.context(context)).messages.filter(
         (m) => m.role === "user" && JSON.stringify(m.content).includes("combined cron final"),

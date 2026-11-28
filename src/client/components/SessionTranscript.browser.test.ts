@@ -131,6 +131,36 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("a completed review's View changes opens the native Pierre diff after reload", async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(url);
+    await state(page, "awaited-changes");
+    await page.waitForFunction(() => window.__cacheRestored);
+    for (const reload of [false, true]) {
+      if (reload) await page.goto(`${url}?attachments=reload`);
+      const reply = page
+        .locator(".message--assistant")
+        .filter({ hasText: "Review done; edit complete." });
+      await reply.getByRole("button", { name: "View changes 1" }).click();
+      const diff = page.locator(".agent-turn-diff-popover:popover-open");
+      await diff.getByText("Code changes", { exact: true }).waitFor();
+      const pierre = diff.locator(".agent-turn-diff-popover__viewer");
+      await pierre
+        .locator('[data-line-type="change-deletion"]')
+        .getByText("original rule")
+        .waitFor();
+      await pierre
+        .locator('[data-line-type="change-addition"]')
+        .getByText("reviewed rule")
+        .waitFor();
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 for (const width of [390]) {
   test(`commentary artifacts render immediately, survive a later final and cache reload at ${width}px`, async () => {
     const page = await browser.newPage({ viewport: { width, height: 900 } });

@@ -208,6 +208,7 @@ onBeforeUnmount(() => {
     :title="title"
     :style="viewStyle"
     class="browser-popover"
+    reserve-bottom-inset
     @toggle="onToggle"
   >
     <template #heading>

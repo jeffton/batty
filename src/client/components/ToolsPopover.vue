@@ -185,12 +185,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .tools-popover__pane {
   height: 100%;
+  padding-bottom: var(--full-popover-safe-bottom);
+  scroll-padding-bottom: var(--full-popover-safe-bottom);
   overflow-y: auto;
   background: var(--color-bg-app);
 }
 
 .tools-popover__mcp {
-  padding: 1rem;
+  padding: 1rem 1rem calc(1rem + var(--full-popover-safe-bottom));
 }
 
 .tools-popover__item {

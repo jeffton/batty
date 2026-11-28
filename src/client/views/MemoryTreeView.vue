@@ -162,7 +162,8 @@ onMounted(load);
   box-sizing: border-box;
   max-width: 900px;
   margin: 0 auto;
-  padding: 16px;
+  padding: 16px 16px calc(16px + var(--full-popover-safe-bottom, 0px));
+  scroll-padding-bottom: var(--full-popover-safe-bottom, 0px);
   overflow-y: auto;
 }
 header a,

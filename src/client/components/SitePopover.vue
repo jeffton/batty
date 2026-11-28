@@ -71,6 +71,7 @@ watch(frame, (element, _previous, onCleanup) => {
     :popover-id="props.popoverId"
     :title="props.site?.name ?? 'Sites'"
     :close-label="props.label ? 'Close sites' : 'Close site'"
+    reserve-bottom-inset
     role="dialog"
     :aria-label="props.label ?? props.site?.name"
     @toggle="handleToggle"

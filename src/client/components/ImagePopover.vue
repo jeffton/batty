@@ -155,6 +155,7 @@ function onToggle(event: Event): void {
   place-items: center;
   width: 100%;
   height: 100%;
+  padding-bottom: var(--full-popover-safe-bottom);
   overflow: hidden;
   touch-action: none;
   user-select: none;

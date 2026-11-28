@@ -123,6 +123,7 @@ onBeforeUnmount(cleanUp);
 .artifact-text__viewer {
   flex: 1;
   min-height: 0;
+  padding-bottom: var(--full-popover-safe-bottom);
   overflow: auto;
   overscroll-behavior: contain;
 }

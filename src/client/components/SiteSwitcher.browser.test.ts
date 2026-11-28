@@ -9,6 +9,7 @@ import type { SiteDescriptor } from "@/shared/types";
 import { RpcError } from "@/shared/rpc";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
+import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 
 const fixture = "src/client/components/SiteSwitcher.fixture.html";
 const baseUrl = "/nested/app";
@@ -415,6 +416,82 @@ test.each([
     }
   },
   30_000,
+);
+
+test.each(iphoneSafeAreaLayouts)(
+  "sites keep fixed controls above the home indicator in $orientation",
+  async (layout) => {
+    const { viewport, insets } = layout;
+    const page = await newIPhonePage(browser, layout);
+    try {
+      const sites = [descriptor("light", "Light site"), descriptor("dark", "Dark site")];
+      await siteFixture(page, sites, []);
+      await page.route("**/sites/*/?batty_preview=*", (route) => {
+        const dark = new URL(route.request().url()).pathname.endsWith("/dark/");
+        return route.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><style>
+            body { margin: 0; background: ${dark ? "#123456" : "#f4efd7"}; }
+            button { position: fixed; bottom: 0; left: 0; height: 44px; width: 100px; }
+          </style><button onclick="this.textContent='Activated'">Page action</button>`,
+        });
+      });
+      await page.goto(url);
+      await page.getByRole("button", { name: "Sites", exact: true }).tap();
+      const sheet = page.getByRole("dialog", { name: "Sites", exact: true });
+      const frame = sheet.locator("iframe");
+      const boundaries = async () =>
+        sheet.evaluate((element) => {
+          const sheet = element.getBoundingClientRect();
+          const frame = element.querySelector("iframe")!.getBoundingClientRect();
+          return [sheet.top, sheet.bottom, frame.left, frame.right, frame.bottom];
+        });
+      const readSiteAndStrip = async () => {
+        const png = await page.screenshot({
+          clip: {
+            x: Math.floor(viewport.width / 2),
+            y: viewport.height - insets.bottom - 1,
+            width: 1,
+            height: 2,
+          },
+        });
+        const rgb = [...(await sharp(png).removeAlpha().raw().toBuffer())];
+        return [rgb.slice(0, 3), rgb.slice(3)];
+      };
+      const clickPageAction = async () => {
+        const action = frame.contentFrame().getByRole("button", { name: "Page action" });
+        await action.waitFor();
+        const { bottom, height } = await action.evaluate((button) => ({
+          bottom: button.getBoundingClientRect().bottom,
+          height: innerHeight,
+        }));
+        expect(bottom).toBe(height);
+        expect(height).toBe(Math.round((await frame.boundingBox())!.height));
+        await action.tap();
+        await frame.contentFrame().getByRole("button", { name: "Activated" }).waitFor();
+      };
+      await clickPageAction();
+      expect(await boundaries()).toEqual([
+        insets.top + 15,
+        viewport.height,
+        insets.left,
+        viewport.width - insets.right,
+        viewport.height - insets.bottom,
+      ]);
+      const [lightSite, lightStrip] = await readSiteAndStrip();
+      await sheet.getByRole("button", { name: "Choose site", exact: true }).tap();
+      await page.getByRole("button", { name: "Dark site", exact: true }).tap();
+      await clickPageAction();
+      const [darkSite, darkStrip] = await readSiteAndStrip();
+      expect(lightSite).toEqual([244, 239, 215]);
+      expect(darkSite).toEqual([18, 52, 86]);
+      expect(lightStrip).toEqual(darkStrip);
+      expect(lightStrip).not.toEqual(lightSite);
+      expect(darkStrip).not.toEqual(darkSite);
+    } finally {
+      await page.close();
+    }
+  },
 );
 
 test.each(["dark", "light"] as const)(

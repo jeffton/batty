@@ -15,6 +15,7 @@ const props = withDefaults(
     title: string;
     subtitle?: string;
     closeLabel?: string;
+    reserveBottomInset?: boolean;
   }>(),
   {
     subtitle: undefined,
@@ -76,7 +77,11 @@ onBeforeUnmount(removeFromStack);
         <slot name="header-content" />
       </div>
     </header>
-    <div :id="`${props.popoverId}-body`" class="full-popover__body">
+    <div
+      :id="`${props.popoverId}-body`"
+      class="full-popover__body"
+      :class="{ 'full-popover__body--reserve-bottom': props.reserveBottomInset }"
+    >
       <slot />
     </div>
   </BasePopover>
@@ -84,6 +89,10 @@ onBeforeUnmount(removeFromStack);
 
 <style scoped>
 :global(.full-popover) {
+  --full-popover-safe-bottom: max(
+    0px,
+    calc(var(--safe-area-bottom) - var(--full-popover-viewport-bottom, 0px))
+  );
   inset: calc(
       var(--full-popover-viewport-top, 0px) + var(--safe-area-top) + 1rem +
         var(--full-popover-stack-offset)
@@ -172,7 +181,11 @@ onBeforeUnmount(removeFromStack);
 
 .full-popover__body {
   min-height: 0;
-  margin: 0 var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);
+  margin: 0 var(--safe-area-right) 0 var(--safe-area-left);
   overflow: hidden;
+}
+
+.full-popover__body--reserve-bottom {
+  margin-bottom: var(--full-popover-safe-bottom);
 }
 </style>

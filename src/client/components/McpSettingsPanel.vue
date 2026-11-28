@@ -694,7 +694,7 @@ onBeforeUnmount(() => {
   height: 100%;
   overflow: auto;
   overflow-wrap: anywhere;
-  padding: 1rem;
+  padding: 1rem 1rem calc(1rem + var(--full-popover-safe-bottom));
 }
 .mcp-settings__tools {
   margin: 0;

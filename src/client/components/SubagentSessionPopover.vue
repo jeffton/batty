@@ -310,5 +310,11 @@ onBeforeUnmount(() => {
 .subagent-session-popover__transcript :deep(.transcript) {
   padding-left: 1rem;
   padding-right: 1rem;
+  padding-bottom: calc(0.2rem + var(--full-popover-safe-bottom));
+  scroll-padding-bottom: var(--full-popover-safe-bottom);
+}
+
+.subagent-session-popover__transcript :deep(.transcript__jump-btn) {
+  bottom: calc(0.9rem + var(--full-popover-safe-bottom));
 }
 </style>

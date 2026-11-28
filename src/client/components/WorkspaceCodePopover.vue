@@ -333,6 +333,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--color-border-soft);
+  padding-bottom: var(--full-popover-safe-bottom);
   background: var(--color-bg-app);
   overflow: auto;
 }
@@ -361,6 +362,7 @@ onBeforeUnmount(() => {
 .workspace-code__viewer {
   flex: 1;
   min-height: 0;
+  padding-bottom: var(--full-popover-safe-bottom);
   overflow: auto;
   overscroll-behavior: contain;
 }

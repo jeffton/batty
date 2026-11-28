@@ -16,6 +16,7 @@ import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 let server: ViteDevServer;
@@ -138,6 +139,30 @@ afterAll(async () => {
   await backend.close();
   if (server) await closeBrowserFixtureServer(server);
   if (root) await removeTestBrowserRoot(root);
+});
+
+test("the remote viewport stays clear of the home indicator without a second inset above the keyboard", async () => {
+  const layout = iphoneSafeAreaLayouts[0];
+  const page = await newIPhonePage(browser, layout);
+  try {
+    await page.goto(url);
+    await page.getByRole("button", { name: "Open browser", exact: true }).tap();
+    const popover = page.locator(".browser-popover:popover-open");
+    const viewer = popover.locator(".cloud-browser");
+    const bottom = () => viewer.evaluate((el) => el.getBoundingClientRect().bottom);
+    expect(await bottom()).toBe(layout.viewport.height - layout.insets.bottom);
+    await page.addScriptTag({
+      content: `
+        Object.defineProperty(visualViewport, "height", { value: 460 });
+        visualViewport.dispatchEvent(new Event("resize"));
+      `,
+    });
+    await expect.poll(bottom).toBe(460);
+    await popover.getByRole("button", { name: "Close popover", exact: true }).tap();
+    await popover.waitFor({ state: "hidden" });
+  } finally {
+    await page.close();
+  }
 });
 
 test.each([390, 1100])(

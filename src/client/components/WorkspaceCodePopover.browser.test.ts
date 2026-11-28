@@ -13,6 +13,7 @@ import { chromium, type Browser, type BrowserContext } from "patchright";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { createBrowserFixtureServer, closeBrowserFixtureServer } from "../test/browser-fixture";
+import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import type { AppConfig } from "@/server/config";
 
 let root: string;
@@ -38,6 +39,10 @@ beforeAll(async () => {
   await fs.writeFile(path.join(root, "workspaces/other/other.txt"), "Other workspace");
   await fs.writeFile(path.join(project, "src/main.ts"), 'export const greeting = "Hej 🦾";\n');
   await fs.writeFile(path.join(project, "src/long.ts"), wrappedSource);
+  await fs.writeFile(
+    path.join(project, "many-lines.ts"),
+    `${"// Another line\n".repeat(100)}// Last line`,
+  );
   for (const folder of ["unopened/deeper", "another", "QuickNeedle-directory", ".git/objects"])
     await fs.mkdir(path.join(project, folder), { recursive: true });
   await fs.writeFile(
@@ -665,6 +670,35 @@ test("directory failures are visible and retryable, file failures do not leave s
     await page.close();
   }
 });
+
+test.each(iphoneSafeAreaLayouts)(
+  "source scrolls to a readable last line with the pane flush in $orientation",
+  async (layout) => {
+    const { viewport, insets } = layout;
+    const page = await newIPhonePage(browser, layout);
+    try {
+      await page.goto(url);
+      await page.getByRole("button", { name: "Browse code in Project" }).tap();
+      const code = page.getByRole("dialog", { name: "Code in Project" });
+      await code.getByRole("treeitem", { name: "many-lines.ts", exact: true }).tap();
+      const viewer = code.locator(".workspace-code__viewer");
+      await viewer.locator("[data-line]").filter({ hasText: "Another line" }).first().waitFor();
+      expect(await viewer.evaluate((el) => el.getBoundingClientRect().bottom)).toBe(
+        viewport.height,
+      );
+      await viewer.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      const lastLine = viewer.locator("[data-line]").filter({ hasText: "Last line" });
+      await lastLine.waitFor();
+      const { y, height } = (await lastLine.boundingBox())!;
+      expect(y).toBeGreaterThan(0);
+      expect(y + height).toBeLessThanOrEqual(viewport.height - insets.bottom);
+      await code.getByRole("button", { name: "Close code browser" }).tap();
+      await code.waitFor({ state: "hidden" });
+    } finally {
+      await page.close();
+    }
+  },
+);
 
 test("Chromium: mobile code browser supports keyboard folder navigation and source preview", async () => {
   const page = await newPage({

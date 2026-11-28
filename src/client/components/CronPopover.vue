@@ -217,6 +217,8 @@ onBeforeUnmount(() => {
 .cron-popover__pane {
   min-height: 0;
   flex: 1;
+  padding-bottom: var(--full-popover-safe-bottom);
+  scroll-padding-bottom: var(--full-popover-safe-bottom);
   overflow-y: auto;
 }
 .cron-popover__run {

@@ -13,6 +13,7 @@ import { registerCloudBrowserRoutes } from "./routes/cloud-browser";
 import { browserSessionDirectory } from "./browser-persistence";
 import * as webauthn from "./browser-webauthn";
 import { CloudBrowserStreams } from "./cloud-browser-stream";
+import { connectTestWebSocket } from "./test-websocket";
 
 function controlCloudDeadlines() {
   const original = globalThis.setTimeout;
@@ -117,8 +118,8 @@ test.each([false, true])(
         statusCode: expect.any(Number),
         message: expect.stringMatching(/timed out|session ended/),
       });
-      const pendingSocket = app.injectWS(`/api/cloud-browser/${id}/socket`, {
-        headers: { origin: "https://batty.example" },
+      const pendingSocket = connectTestWebSocket(app, `/api/cloud-browser/${id}/socket`, {
+        origin: "https://batty.example",
       });
       const rejectedSocket = expect(pendingSocket).rejects.toThrow(/410|504/);
       await vi.waitFor(() => expect(admission).toHaveBeenCalledTimes(2));
@@ -148,13 +149,12 @@ test.each([false, true])(
         const notification = new Promise<Buffer>((resolve) => {
           receive = resolve;
         });
-        const socket = await app.injectWS(
+        const socket = await connectTestWebSocket(
+          app,
           `/api/cloud-browser/${nextId}/socket`,
-          { headers: { origin: "https://batty.example" } },
-          {
-            onInit: (socket) => {
-              socket.once("message", receive);
-            },
+          { origin: "https://batty.example" },
+          (socket) => {
+            socket.once("message", receive);
           },
         );
         const message = await notification;

@@ -162,7 +162,7 @@ export function createCodemodeAdapters(
           },
           ctx,
         );
-        if (result.sleep !== undefined || result.wait !== undefined)
+        if (result.kind !== undefined)
           throw new Error(`Nested tool ${name} cannot park inside a codemode adapter`);
         if (
           tool.structuredOutputSchema &&

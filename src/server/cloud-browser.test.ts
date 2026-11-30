@@ -9,10 +9,12 @@ import path from "node:path";
 import http from "node:http";
 import { once, EventEmitter } from "node:events";
 import fastify from "fastify";
+import type WebSocket from "ws";
 import { BrowserService } from "./browser-service";
 import { createOwnerRpcHandler, type OwnerRpcServices } from "./owner-rpc";
 import type { Runtime } from "./runtime";
 import { registerCloudBrowserRoutes } from "./routes/cloud-browser";
+import { connectTestWebSocket } from "./test-websocket";
 
 vi.mock("./cloud-browser-stream", () => ({
   CloudBrowserStreams: class {
@@ -666,15 +668,15 @@ test("WebSocket scroll coalesces pending deltas and preserves its anchor without
     } as unknown as BrowserService,
     "https://batty.example",
   );
-  await app.ready();
-  const socket = await app.injectWS("/api/cloud-browser/id/socket", {
-    headers: { origin: "https://batty.example" },
-  });
-  const messages: Array<{ event: string; data: unknown }> = [];
-  socket.on("message", (data, binary) => {
-    if (!binary) messages.push(JSON.parse(data.toString()));
-  });
+  let socket: WebSocket | undefined;
   try {
+    socket = await connectTestWebSocket(app, "/api/cloud-browser/id/socket", {
+      origin: "https://batty.example",
+    });
+    const messages: Array<{ event: string; data: unknown }> = [];
+    socket.on("message", (data, binary) => {
+      if (!binary) messages.push(JSON.parse(data.toString()));
+    });
     const command = {
       action: "scroll",
       pageId: "p",
@@ -688,7 +690,9 @@ test("WebSocket scroll coalesces pending deltas and preserves its anchor without
     await expect.poll(() => scroll.mock.calls.length).toBe(1);
     socket.send(JSON.stringify({ ...command, x: 30, deltaY: 20 }));
     socket.send(JSON.stringify({ ...command, x: 30, deltaY: 30 }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const flushed = once(socket, "pong");
+    socket.ping();
+    await flushed;
     release();
     await expect.poll(() => scroll.mock.calls.length).toBe(2);
     expect(scroll.mock.calls[1]).toEqual(["id", { ...command, x: 30, deltaX: 2, deltaY: 50 }]);
@@ -706,7 +710,7 @@ test("WebSocket scroll coalesces pending deltas and preserves its anchor without
       .poll(() => messages.some((message) => message.event === "browser-error"))
       .toBe(true);
   } finally {
-    socket.terminate();
+    socket?.terminate();
     await close();
     await app.close();
   }
@@ -747,9 +751,12 @@ async function scrollSocketFixture(
     } as unknown as BrowserService,
     "https://batty.example",
   );
-  await app.ready();
-  const socket = await app.injectWS("/api/cloud-browser/id/socket", {
-    headers: { origin: "https://batty.example" },
+  const socket = await connectTestWebSocket(app, "/api/cloud-browser/id/socket", {
+    origin: "https://batty.example",
+  }).catch(async (error: unknown) => {
+    await closeStreams();
+    await app.close();
+    throw error;
   });
   const messages: Array<{ event: string; data: { requestId?: number; statusCode?: number } }> = [];
   socket.on("message", (data, binary) => {
@@ -891,8 +898,8 @@ test("a busy-agent touch rejection releases ownership before disconnect and a fr
     expect(active).toBe(false);
     f.socket.terminate();
     busy = false;
-    const next = await f.app.injectWS("/api/cloud-browser/id/socket", {
-      headers: { origin: "https://batty.example" },
+    const next = await connectTestWebSocket(f.app, "/api/cloud-browser/id/socket", {
+      origin: "https://batty.example",
     });
     next.send(JSON.stringify(command));
     await expect.poll(() => active).toBe(true);
@@ -956,14 +963,15 @@ test("live WebSocket viewers close at ten minutes to revalidate authentication",
     } as unknown as BrowserService,
     "https://batty.example",
   );
-  await app.ready();
-  vi.useFakeTimers();
-  const socket = await app.injectWS("/api/cloud-browser/id/socket", {
-    headers: { origin: "https://batty.example" },
-  });
-  const serverSocket = [...app.websocketServer.clients][0]!;
-  const closing = vi.spyOn(serverSocket, "close");
+  let socket: WebSocket | undefined;
   try {
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    vi.useFakeTimers();
+    socket = await connectTestWebSocket(app, "/api/cloud-browser/id/socket", {
+      origin: "https://batty.example",
+    });
+    const serverSocket = [...app.websocketServer.clients][0]!;
+    const closing = vi.spyOn(serverSocket, "close");
     for (let i = 0; i < 40; i++) {
       serverSocket.emit("pong");
       await vi.advanceTimersByTimeAsync(15_000);
@@ -971,7 +979,7 @@ test("live WebSocket viewers close at ten minutes to revalidate authentication",
     expect(closing).toHaveBeenCalledWith(1001, "Authentication revalidation");
   } finally {
     vi.useRealTimers();
-    socket.terminate();
+    socket?.terminate();
     await close();
     await app.close();
   }

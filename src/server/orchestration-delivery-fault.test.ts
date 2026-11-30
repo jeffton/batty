@@ -211,7 +211,7 @@ test.each(["running", "completed", "stop"])(
         const child = (await runtime.conversation(task.input.childId, ctx))!;
         let original: SubmissionId | undefined;
         await runtime.commit(async (tx) => {
-          const submission = await child.submit(tx, {
+          const submission = await child.admit(tx, {
             type: "input",
             content: "original assignment",
             whenBusy: "followUp",

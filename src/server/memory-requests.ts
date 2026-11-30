@@ -248,7 +248,7 @@ export function createMemoryRequests({
             !conversationPolicy(api.conversationId === main().id ? "assistant" : "worker")
               .nativeCompaction
           )
-            return { decline: true };
+            return { kind: "decline" };
           const pinned = await harness().snapshot(WorkerMemory, api.conversationId, context);
           if (pinned?.snapshot) {
             const candidate = await workerView(context, pinned.snapshot);

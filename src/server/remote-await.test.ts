@@ -37,7 +37,7 @@ function fixture() {
         conversation: vi.fn().mockResolvedValue({
           commit: async (change: (tx: unknown) => Promise<void>) =>
             change({ doc: async () => ({}) }),
-          submit: (_tx: unknown, submission: unknown) => submit(submission),
+          admit: (_tx: unknown, submission: unknown) => submit(submission),
         }),
       },
     },

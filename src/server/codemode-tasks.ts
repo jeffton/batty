@@ -257,7 +257,7 @@ export function createCodemodeTasks(
         await abortChildren(runtime, ctx);
       }
     }
-    if (result.sleep !== undefined || result.wait !== undefined)
+    if (result.kind !== undefined)
       throw new Error(`Nested tool ${tool.name} cannot park inside a legacy codemode task`);
     if (tool.structuredOutputSchema && !(result.isError && result.structuredOutput === undefined)) {
       const validator = Compile(tool.structuredOutputSchema);

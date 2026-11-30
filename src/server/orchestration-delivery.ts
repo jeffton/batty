@@ -255,7 +255,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
           const existing = await tx.submissionByRequest(task.input.childId, requestId);
           submissionId =
             existing?.id ??
-            (await child.submit(tx, {
+            (await child.admit(tx, {
               type: "input",
               content: content!,
               requestId,
@@ -395,7 +395,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
               if (await tx.submissionByRequest(targetId, requestId)) return;
               const live = await tx.doc(LiveDoc, targetId);
               if (!live.run) {
-                await target.submit(tx, { type: "input", content, whenBusy: "steer", requestId });
+                await target.admit(tx, { type: "input", content, whenBusy: "steer", requestId });
                 return;
               }
               const submission = await tx.createSubmission({

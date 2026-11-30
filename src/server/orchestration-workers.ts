@@ -260,7 +260,7 @@ export function createWorkers(
             !completion.retiring &&
             completion.waits[String(task.input.target)] === task.id
           ) {
-            const submission = await parent.submit(tx, {
+            const submission = await parent.admit(tx, {
               type: "input",
               content: encodeRuntimeNotice({
                 kind: "subagent",
@@ -868,7 +868,7 @@ export function createWorkers(
             (await tx.task(completion.owner))?.state.status === "terminal"
           )
             throw new Error("Cannot steer a finished subagent; use resume");
-          await child.submit(tx, {
+          await child.admit(tx, {
             type: "input",
             content,
             whenBusy: "steer",

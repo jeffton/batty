@@ -153,7 +153,7 @@ export function createAwaitGroup(services: OrchestrationServices) {
           const completion =
             owner === undefined ? undefined : (await tx.doc(WorkerDoc, parentId)).completion;
           if (owner === undefined || (completion?.owner === owner && !completion.retiring)) {
-            const submission = await parent.submit(tx, {
+            const submission = await parent.admit(tx, {
               type: "input",
               content: encodeRuntimeNotice({
                 kind: "subagent",

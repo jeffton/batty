@@ -1,3 +1,29 @@
+# Dependency review — 2026-11-30
+
+Checked 72 npm pins and maintained-major entries against the registry, including the catalogs, overrides, patched targets and pnpm. The 24-hour cutoff is November 29 at 09:00 UTC; exclusions are unchanged. pnpm 12.25.0/12.25.1 and brace-expansion 5.1.1/5.1.2 are on the release-age hold.
+
+| Package                                          | Update                                                |
+| ------------------------------------------------ | ----------------------------------------------------- |
+| Pi and Chord (eight packages)                    | 1.6.0 → 1.7.0                                         |
+| Fastify Static; Lucide Vue; Pierre Diffs         | 10.1.12 → 11.0.0; 1.77.0 → 1.84.0; 1.6.4 → 1.7.2      |
+| DOMPurify; Marked; Sharp                         | 3.4.18 → 3.5.0; 18.2.1 → 18.3.0; 0.35.5 → 0.35.6      |
+| unpdf; Virtua; Vue Router                        | 2.2.1 → 2.2.3; 0.55.0 → 0.56.0; 5.5.1 → 5.5.3         |
+| ws; Node types                                   | 8.23.0 → 8.23.1; 26.6.6 → 26.6.11                     |
+| Vite Plus; aliased Core; pnpm                    | 1.7.0 → 1.8.0; 8.3.8000 → 8.3.8001; 12.22.0 → 12.24.0 |
+| fast-uri 4; PostCSS; brace-expansion 5 overrides | 4.2.3 → 4.2.4; 8.5.33 → 8.5.34; 5.0.13 → 5.1.0        |
+
+**Pi Durable migration:** Transactional queue submissions use `admit`; codemode checks tagged park results, and the compaction hook returns a tagged decline. The existing context-projection and retention patch applies unchanged. Chord's v2 wire protocol is incompatible with v1 but is unused by Batty. A disposable SQLite smoke ran 1.6.0 → 1.7.0 → 1.6.0 across three processes: transcript and compaction head were preserved and parked tools and queued follow-ups completed exactly once in both directions. Schema and integrity checks passed. [Pi release](https://github.com/earendil-works/pi/releases/tag/v1.7.0) · [Durable changelog](https://github.com/earendil-works/pi/blob/v1.7.0/packages/durable/CHANGELOG.md) · [Chord changelog](https://github.com/earendil-works/pi/blob/v1.7.0/packages/chord/CHANGELOG.md).
+
+**WebSocket and static serving:** ws validates the exact version string. Successful handshake tests connect over loopback instead of Fastify's synthetic injector, which passes a number. Fastify Static defaults to ignoring dotfiles; Batty serves none. [ws](https://github.com/websockets/ws/releases/tag/8.23.1) · [Fastify Static](https://github.com/fastify/fastify-static/releases/tag/v11.0.0).
+
+Pierre Diffs changes low-level renderers that Batty does not use and clips very long lines by default. DOMPurify carries security fixes; Marked improves parsing, Sharp updates libvips, and unpdf keeps PDF polyfills local. Virtua's Vue implementation is unchanged. Vue Router fixes initial Node ESM navigation and removes an unused experimental type. The other override changes cover host validation, CSS parsing and a new default export; the existing overrides stay in force. [Lucide](https://github.com/lucide-icons/lucide/compare/1.77.0...1.84.0) · [Pierre](https://github.com/pierrecomputer/pierre/compare/diffs-v1.6.4...diffs-v1.7.2) · [DOMPurify](https://github.com/cure53/DOMPurify/releases/tag/3.5.0) · [Marked](https://github.com/markedjs/marked/releases/tag/v18.3.0) · [Sharp](https://sharp.pixelplumbing.com/changelog/v0.35.6/) · [unpdf](https://github.com/unjs/unpdf/compare/v2.2.1...v2.2.3) · [Virtua](https://github.com/inokawa/virtua/releases/tag/0.56.0) · [Vue Router](https://github.com/vuejs/router/compare/v5.5.1...v5.5.3) · [Node types](https://github.com/DefinitelyTyped/DefinitelyTyped/commits/master/types/node) · [fast-uri](https://github.com/fastify/fast-uri/releases/tag/v4.2.4) · [PostCSS](https://github.com/postcss/postcss/blob/8.5.34/CHANGELOG.md) · [brace-expansion](https://github.com/juliangruber/brace-expansion/compare/v5.0.13...v5.1.0).
+
+Vite Plus bundles Vitest 5.1.1 and updated tsrs diagnostics; the pnpm updates harden installation and preserve Batty's catalog and lockfile format. Vue/compiler 3.5.46, vue-tsc 3.3.14 and TypeScript 6.0.3 remain aligned: stock TypeScript 7.0.2 still requires a bridge. Workbox remains 7.4.1. [Vite Plus](https://github.com/voidzero-dev/vite-plus/releases/tag/v1.8.0) · [pnpm 12.23](https://pnpm.io/blog/releases/12.23.0) · [pnpm 12.24](https://pnpm.io/blog/releases/12.24.0) · [Vue bridge](https://github.com/vuejs/language-tools/pull/6129).
+
+Patchright 1.64.3 and Playwright Core 1.64.1 have identical manifests (Chromium r1248); standalone Playwright 1.65.1 has different revisions. Both isolated executables were prepared. Installed and running Chrome 158.0.8127.88 matches [Google Linux Stable](https://chromereleases.googleblog.com/2026/11/stable-channel-update-for-desktop_01734282054.html); no Chrome update or browser restart is needed. [Patchright provenance](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright/actions/runs/41527391957) · [Playwright](https://github.com/microsoft/playwright/releases/tag/v1.65.1).
+
+Validation on base `5d8c06a`: independent Sol review approved; frozen install, peer checks, production audit and Pi storage round trip passed. The parallel gate passed in 191 seconds: `pnpm check`, `pnpm test --maxWorkers=4` (246 files, 1,298 passed, 2 skipped), `pnpm build`, both deployment regression scripts, and packaged startup, offline and maintenance verification. The initial gate exposed the WebSocket injector mismatch; the focused workspace fixture also passed without a deadline change.
+
 # Dependency review — 2026-11-23
 
 Checked 72 npm pin and maintained-major entries, including both catalog entries, both patched-package targets and pnpm. The 24-hour cutoff is November 22 at 09:00 UTC; the configured exceptions are unchanged.

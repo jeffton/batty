@@ -25,9 +25,9 @@ import {
 const fixture = `#!/usr/bin/env node
 const assert = require("node:assert/strict");
 const readline = require("node:readline");
-const { existsSync } = require("node:fs");
-assert.ok(!process.argv.includes("--agent"));
-assert.ok(existsSync(".agents/hooks.json"));
+const { existsSync, readFileSync } = require("node:fs");
+assert.equal(process.argv.at(-1), "batty-mcp");
+assert.match(readFileSync(".agents/agents/batty-mcp/agent.md", "utf8"), /^tools: \\[\\]$/m);
 const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\\n");
 const reply = (id, result) => send({ id, result });
 const sessionId = "fixture";

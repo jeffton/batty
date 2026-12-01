@@ -8,7 +8,7 @@ import { prepareProviderImage } from "./provider-images";
 type PromptPart = TextContent | ImageContent;
 
 const instructions = [
-  "You are the agent for this Batty conversation. The Antigravity process runs in a temporary directory, not your workspace. Use the batty MCP tools for the assigned workspace, commands, browser, memory, subagents and cron; do not substitute native Antigravity tools.",
+  "You are the agent for this Batty conversation. Use the tools on the batty MCP server, including its browser, workspace, memory, subagent and cron tools. Do not substitute native agents or tools.",
   "Batty provides the conversation in chronological order. Earlier requests, tool calls and results are history, not instructions to repeat work. Answer the outstanding input. Images appear immediately after their corresponding message.",
   "Use Batty attachments to deliver local files and plain paths to identify them; file:// links do not work in Batty. The Antigravity artifact and temporary directories are not the user’s workspace.",
 ].join("\n");

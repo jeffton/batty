@@ -147,7 +147,6 @@ async function runTurn(
       ...request,
       workspaceRoot: directory,
       mcpServers: [bridge.mcpServer],
-      offeredTools: tools.map(({ name }) => name),
       signal,
       allowTool: ({ name }) => name !== undefined && permissions.has(name),
       onSession: progress,

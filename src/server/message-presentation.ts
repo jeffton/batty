@@ -25,9 +25,10 @@ type AttachmentMarkers = Pick<ReturnType<typeof readAttachmentText>, "selections
 export type SelectionResolver = (selection: AttachmentSelection) => Promise<MessagePresentation>;
 
 export const ATTACHMENT_DELIVERY_INSTRUCTION = [
-  "Get refs with import_files or sites action=create. Neither sends an attachment.",
-  'Select attachments in any message, including commentary and finals, on a line of its own: <batty-attachments>{"artifactRefs":["file:…","site:…"]}</batty-attachments>',
-  'For an intermediate report: subagent({action:"report",prompt:"…",artifactRefs:["file:…"]}).',
+  "Get refs with import_files or sites action=create, or from worker reports. Attachments are per-message and are never copied to your reply automatically.",
+  "When you present a file or site to the user, select its ref in that same reply, including commentary. Include only what you are delivering.",
+  'Put the selection on its own line: <batty-attachments>{"artifactRefs":["file:…","site:…"]}</batty-attachments>',
+  'For an intermediate worker report: subagent({action:"report",prompt:"…",artifactRefs:["file:…"]}).',
   "Either accepts browserId for a live browser in this workspace. Only selected files cross installations.",
 ].join("\n");
 
@@ -143,7 +144,7 @@ export function describePresentation(text: string, presentation?: MessagePresent
   const errors = presentation?.importErrors ?? [];
   return [
     text,
-    ...(refs.length ? ["Selected files and local sites:", ...refs] : []),
+    ...(refs.length ? ["Available attachment refs (not forwarded automatically):", ...refs] : []),
     ...(errors.length ? ["Remote file import failed:", ...errors] : []),
   ].join("\n");
 }

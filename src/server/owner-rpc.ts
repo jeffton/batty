@@ -12,6 +12,7 @@ import type { AppSettingsStatus, CronRunLog } from "../shared/types";
 import { isSubscriptionProvider } from "../shared/provider-auth";
 import { Runtime, context } from "./runtime";
 import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
+import { isAntigravityModel, presentedThinkingLevel } from "./antigravity-effort";
 import type { TranscriptImages } from "./transcript-images";
 import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
@@ -74,16 +75,30 @@ export function scheduleLabel(schedule: Schedule): string {
       ? `Every ${schedule.every}`
       : `${schedule.expression} (${schedule.timezone})`;
 }
+function cronModel(runtime: Runtime, job: CronJob | undefined) {
+  const { defaultProvider, defaultModel, defaultThinkingLevel } = runtime.config;
+  const model = job?.model ?? `${defaultProvider}/${defaultModel}`;
+  if (!isAntigravityModel(model))
+    return {
+      model,
+      thinkingLevel:
+        job?.thinkingLevel ?? presentedThinkingLevel(defaultProvider, defaultThinkingLevel),
+    };
+  const requested = job?.antigravityConfig ? job.thinkingLevel : undefined;
+  const inherited = job?.model
+    ? undefined
+    : presentedThinkingLevel(defaultProvider, defaultThinkingLevel);
+  return runtime.describeModel(model, requested ?? inherited);
+}
+
 function cronRunLog(runtime: Runtime, run: CronRun, jobs: CronJob[]): CronRunLog {
-  const config = runtime.config;
   const job = jobs.find((item) => item.id === run.jobId) ?? run.job;
   return {
     runId: run.id,
     jobId: run.jobId,
     workspaceId: run.workspaceId,
     title: run.job?.title ?? job?.title ?? "Cron run",
-    model: job?.model ?? `${config.defaultProvider}/${config.defaultModel}`,
-    thinkingLevel: job?.thinkingLevel ?? config.defaultThinkingLevel,
+    ...cronModel(runtime, job),
     scheduleLabel: job ? scheduleLabel(job.schedule) : "",
     startedAtMs: run.startedAt,
     sessionId: run.sessionId,
@@ -179,8 +194,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   add("workspace.cron.jobs", async ({ workspaceId }) =>
     (await runtime.orchestration.listJobs(workspaceId)).map((job) => ({
       ...job,
-      model: job.model ?? `${config.defaultProvider}/${config.defaultModel}`,
-      thinkingLevel: job.thinkingLevel ?? config.defaultThinkingLevel,
+      ...cronModel(runtime, job),
       scheduleLabel: scheduleLabel(job.schedule),
       state: { nextRunAtMs: job.nextAt },
     })),
@@ -238,13 +252,19 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     const slash = modelId.indexOf("/");
     if (slash < 1 || !modelId.slice(slash + 1).trim()) badInput("Model must be provider/modelId");
     const provider = modelId.slice(0, slash);
-    if (provider === ANTIGRAVITY && config.antigravityEnabled === false)
-      badInput(ANTIGRAVITY_DISABLED);
+    if (provider === ANTIGRAVITY) {
+      if (config.antigravityEnabled === false) badInput(ANTIGRAVITY_DISABLED);
+      try {
+        await runtime.validateAntigravityModel(modelId, thinkingLevel);
+      } catch (error) {
+        badInput((error as Error).message);
+      }
+    }
     const settings = await setDefaultModel(
       config.battyDir,
       provider,
       modelId.slice(slash + 1),
-      provider === ANTIGRAVITY ? "off" : thinkingLevel,
+      thinkingLevel,
     );
     Object.assign(config, {
       defaultProvider: settings.defaultProvider,

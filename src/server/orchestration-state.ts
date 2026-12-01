@@ -58,6 +58,7 @@ export type CronJob = {
   model?: string;
   thinkingLevel?: string;
   schedule: Schedule;
+  antigravityConfig?: true;
   nextAt?: number;
   retryAt?: number;
   createdAt: number;
@@ -128,6 +129,7 @@ export const WorkerDoc = defineDoc<{
 export interface OrchestrationConfig {
   resolvePresentation?: OrchestrationServices["resolvePresentation"];
   resolveFileSource?: OrchestrationServices["resolveFileSource"];
+  validateAntigravityModel?: OrchestrationServices["validateAntigravityModel"];
   config?: unknown;
   fileStorage?: import("./worker-files").WorkerFileStorage;
   workspaces?:
@@ -200,6 +202,7 @@ export interface OrchestrationServices {
     selection: AttachmentSelection,
   ): Promise<MessagePresentation>;
   resolveFileSource?(ref: string): Promise<{ name: string; path: string }>;
+  validateAntigravityModel?(modelId: string, effort: string | undefined): Promise<void>;
   readonly fileStorage?: import("./worker-files").WorkerFileStorage;
   readonly remoteWorkers?: RemoteWorkerService;
   readonly harness: Harness;

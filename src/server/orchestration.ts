@@ -48,7 +48,10 @@ const context = BACKGROUND_CONTEXT;
 export function createOrchestration(
   input: OrchestrationConfig | AppConfig = {},
   networkAvailable: () => Promise<boolean> = async () => true,
-  presentation?: Pick<OrchestrationConfig, "resolvePresentation" | "resolveFileSource">,
+  hostServices?: Pick<
+    OrchestrationConfig,
+    "resolvePresentation" | "resolveFileSource" | "validateAntigravityModel"
+  >,
 ) {
   const options: OrchestrationConfig =
     "workspacesRoots" in input
@@ -92,14 +95,16 @@ export function createOrchestration(
   };
   const services: OrchestrationServices = {
     resolvePresentation:
-      presentation?.resolvePresentation ??
+      hostServices?.resolvePresentation ??
       options.resolvePresentation ??
       (async (_conversation, selection) => {
         if (selection.artifactRefs?.length || selection.browserId)
           throw new Error("Attachment storage is not configured");
         return {};
       }),
-    resolveFileSource: presentation?.resolveFileSource ?? options.resolveFileSource,
+    resolveFileSource: hostServices?.resolveFileSource ?? options.resolveFileSource,
+    validateAntigravityModel:
+      hostServices?.validateAntigravityModel ?? options.validateAntigravityModel,
     fileStorage: options.fileStorage,
     get remoteWorkers() {
       return remoteWorkers;

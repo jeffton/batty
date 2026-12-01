@@ -9,6 +9,7 @@ export type KeeperRequest = {
   prompt: readonly AntigravityPromptBlock[];
   tools: readonly ExternalMcpTool[];
   modelId: string;
+  effort?: string;
   sessionId?: string;
   executable?: string;
 };

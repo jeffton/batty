@@ -5,7 +5,7 @@ import {
   type Cursor,
   type Harness,
 } from "@earendil-works/pi-durable";
-import { ANTIGRAVITY } from "./external-models";
+import { ANTIGRAVITY, antigravityThinkingLevel } from "./antigravity-effort";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
@@ -27,7 +27,11 @@ export async function enableWorkerMemory(harness: Harness, context: Context) {
   } while (cursor !== undefined);
 }
 
-export function modelChange(model?: string, effort?: string): AgentChange {
+export function modelChange(
+  model?: string,
+  effort?: string,
+  inheritedProvider?: string,
+): AgentChange {
   const change: AgentChange = {};
   if (model) {
     const slash = model.indexOf("/");
@@ -38,8 +42,13 @@ export function modelChange(model?: string, effort?: string): AgentChange {
       modelId: model.slice(slash + 1),
     };
   }
-  if (change.model?.provider === ANTIGRAVITY) return { ...change, thinkingLevel: "off" };
-  if (effort) {
+  if ((change.model?.provider ?? inheritedProvider) === ANTIGRAVITY) {
+    if (model || effort !== undefined)
+      return { ...change, thinkingLevel: antigravityThinkingLevel(effort) };
+  } else if (model && inheritedProvider === ANTIGRAVITY && effort === undefined) {
+    return { ...change, thinkingLevel: "off" };
+  }
+  if (effort !== undefined) {
     if (!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(effort))
       throw new Error(`Invalid thinking level: ${effort}`);
     (change as { thinkingLevel: ModelThinkingLevel }).thinkingLevel = effort as ModelThinkingLevel;

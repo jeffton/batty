@@ -30,6 +30,7 @@ import type {
   NodeMessage,
 } from "../shared/node-api";
 import type { Runtime } from "./runtime";
+import { presentedThinkingLevel } from "./antigravity-effort";
 import { listWorkspaces } from "./workspaces";
 import type { WorkerCommand, WorkerCommandContext } from "./orchestration-workers";
 import { stateDirPath } from "./options";
@@ -500,11 +501,18 @@ export class RemoteWorkers {
       listWorkspaces(this.runtime.config),
       this.runtime.listModels(),
     ]);
+    const selection = agent.model
+      ? this.runtime.describeModel(
+          `${agent.model.provider}/${agent.model.modelId}`,
+          presentedThinkingLevel(agent.model.provider, agent.thinkingLevel),
+        )
+      : undefined;
     return {
       label: "Local",
       workspaces,
       ...catalog,
-      defaultModel: agent.model && `${agent.model.provider}/${agent.model.modelId}`,
+      defaultModel: selection?.model,
+      defaultThinkingLevel: selection?.thinkingLevel,
     };
   }
   list() {

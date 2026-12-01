@@ -11,7 +11,8 @@ import sharp from "sharp";
 import WebSocket from "ws";
 import { RpcChannel } from "../src/shared/rpc/channel.ts";
 
-export const AGY = "antigravity/gemini-4-neon-high";
+export const AGY = "antigravity/gemini-4-neon";
+export const ORCHESTRATOR = "antigravity/gemini-pro-orchestrator";
 export const PI = "qa-stub/native-pi";
 const workspaceId = "qa-private-user";
 
@@ -320,7 +321,7 @@ export async function createFixture(repo, { keepBrowserAcrossRestart = false } =
     );
     const status = await call("settings.default-model", {
       modelId,
-      thinkingLevel: modelId === AGY ? "high" : "off",
+      thinkingLevel: modelId === AGY ? "high" : modelId === ORCHESTRATOR ? undefined : "off",
     });
     assert.equal(status.defaultModel, modelId.split("/")[1]);
   };

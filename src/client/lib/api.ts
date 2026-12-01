@@ -311,7 +311,7 @@ export function setMemoryLanguage(language: string) {
 export function setMemoryModel(modelId: string) {
   return value("settings.memory-model", { modelId });
 }
-export function setDefaultModel(modelId: string, thinkingLevel: string) {
+export function setDefaultModel(modelId: string, thinkingLevel?: string) {
   return value("settings.default-model", { modelId, thinkingLevel });
 }
 export function setAppearance(appearance: AppAppearance) {

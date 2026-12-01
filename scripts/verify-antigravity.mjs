@@ -5,7 +5,14 @@
 // --restart-probe=stream|tool|stop|loss runs one of those checks. long-tool and long-codemode also cross AGY’s default MCP timeout.
 // BATTY_AGY_KEEP_FIXTURE=1 retains owner-only logs/state for diagnosis.
 import assert from "node:assert/strict";
-import { createFixture, waitFor, text, AGY, PI } from "./verify-antigravity-fixture.mjs";
+import {
+  createFixture,
+  waitFor,
+  text,
+  AGY,
+  ORCHESTRATOR,
+  PI,
+} from "./verify-antigravity-fixture.mjs";
 import { verifyRestart } from "./verify-antigravity-restart.mjs";
 
 const probe = process.argv.find((arg) => arg.startsWith("--restart-probe="))?.split("=")[1];
@@ -143,7 +150,8 @@ async function verify() {
           assert.match(text(result.response), new RegExp(fixture.phrase));
           assert.match(text(result.response), new RegExp(fixture.piAnswer));
           assert.equal(result.response.provider, "antigravity");
-          assert.match(result.response.model, /gemini-4-neon-high/);
+          assert.equal(result.response.model, AGY.split("/")[1]);
+          assert.equal((await fixture.session()).thinkingLevel, "high");
           assertTool(result.messages, "memory_search");
           assertTool(result.messages, "memory_zoom");
           assert(
@@ -191,7 +199,7 @@ async function verify() {
           ].join(" "),
         ));
         assert.equal(result.response.provider, "antigravity");
-        assert.match(result.response.model, /gemini-4-neon-high/);
+        assert.equal(result.response.model, AGY.split("/")[1]);
         assertTool(result.messages, "browser");
         assertTool(result.messages, "import_files");
         const files = result.response.sentFiles ?? [];
@@ -265,7 +273,7 @@ async function verify() {
           const final = `QA-WORKER-DONE-${fixture.marker}`;
           const id = await fixture.submit(
             [
-              `Use Batty subagent run once, model ${AGY}.`,
+              `Use Batty subagent run once with model ${AGY} and effort high.`,
               `Its assignment: call Batty subagent report with prompt exactly ${report}, then use Batty bash once to run ${hold("/worker-await")}, then reply exactly ${final}.`,
               "Use Batty subagent await on that same session ID; don't use native agents or polling.",
               "Once the completed result arrives, reply with the exact worker final text followed by its numeric session ID.",
@@ -290,6 +298,7 @@ async function verify() {
           const workerMessages = await fixture.history(workerId);
           assertTool(result.messages, "subagent");
           assertTool(workerMessages, "subagent");
+          assert.equal((await fixture.session(workerId)).thinkingLevel, "high");
           assert(
             workerMessages.some(
               (message) =>
@@ -412,6 +421,18 @@ async function verify() {
           );
         },
       );
+
+      await stage("real AGY Orchestrator without effort", async () => {
+        await fixture.select(ORCHESTRATOR);
+        const token = `QA-ORCHESTRATOR-${fixture.marker}`;
+        const result = await turn(
+          "Orchestrator",
+          `Do not use tools. Reply exactly ${token}.`,
+          new RegExp(token),
+        );
+        assert.equal(result.response.model, ORCHESTRATOR.split("/")[1]);
+        assert.equal((await fixture.session()).thinkingLevel, "off");
+      });
 
       await stage("AGY to Pi preserves canonical history", async () => {
         await fixture.select(PI);

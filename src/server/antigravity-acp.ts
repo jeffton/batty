@@ -1,3 +1,8 @@
+import {
+  type AntigravitySession,
+  configureAntigravityTurn,
+  initializeAntigravity,
+} from "./antigravity-config";
 import { AntigravityTransport, createAntigravityWorkspace } from "./antigravity-transport";
 
 export type AntigravityPromptBlock =
@@ -46,6 +51,7 @@ export type AntigravityTurnOptions = {
   executable?: string;
   workspaceRoot?: string;
   modelId?: string;
+  effort?: string;
   sessionId?: string;
   mcpServers?: readonly AntigravityMcpServer[];
   signal?: AbortSignal;
@@ -164,34 +170,28 @@ async function runInWorkspace(options: AntigravityTurnOptions, cwd: string) {
   signal?.addEventListener("abort", cancel, { once: true });
   let result: AntigravityTurnResult;
   try {
-    const initialize = await transport.request<{
-      protocolVersion: number;
-      agentCapabilities: { promptCapabilities?: { image?: boolean } };
-    }>("initialize", { protocolVersion: 1, clientCapabilities: {} });
-    if (initialize.protocolVersion !== 1) {
-      throw new Error(`Unsupported Antigravity ACP version: ${initialize.protocolVersion}`);
-    }
+    const capabilities = await initializeAntigravity(transport);
     if (
       options.prompt.some(({ type }) => type === "image") &&
-      !initialize.agentCapabilities.promptCapabilities?.image
+      !capabilities.promptCapabilities?.image
     ) {
       throw new Error("Antigravity ACP does not support image prompts");
     }
 
     const workspace = { cwd, mcpServers };
-    const sessionId =
-      options.sessionId ??
-      (await transport.request<{ sessionId: string }>("session/new", workspace)).sessionId;
-    if (options.sessionId) {
-      // Unlike session/load, session/resume does not replay the old transcript.
-      await transport.request("session/resume", { ...workspace, sessionId });
-    }
+    const resume = (sessionId: string) =>
+      transport.request<AntigravitySession>("session/resume", { ...workspace, sessionId });
+    const session = options.sessionId
+      ? await resume(options.sessionId)
+      : await transport.request<AntigravitySession>("session/new", workspace);
+    const { sessionId } = session;
     await options.onSession?.(sessionId);
     signal?.throwIfAborted();
 
-    if (options.modelId !== undefined) {
-      await transport.request("session/set_model", { sessionId, modelId: options.modelId });
-    }
+    if (options.modelId !== undefined)
+      await configureAntigravityTurn(transport, session, options.modelId, options.effort, () =>
+        resume(sessionId),
+      );
     signal?.throwIfAborted();
     activeSession = sessionId;
     const promptResult = await transport.request<Omit<AntigravityTurnResult, "sessionId">>(

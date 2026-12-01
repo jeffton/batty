@@ -13,11 +13,15 @@ const DEFAULT_MODEL_POPOVER_ID = "settings-default-model-popover";
 const DEFAULT_MODEL_ANCHOR = "--settings-default-model-anchor";
 const defaultModelSaving = ref(false);
 const defaultModelError = ref("");
-const defaultModelId = computed(() =>
+const storedModelId = computed(() =>
   store.settings.defaultProvider && store.settings.defaultModel
     ? `${store.settings.defaultProvider}/${store.settings.defaultModel}`
     : undefined,
 );
+const savedVariant = computed(() =>
+  storedModelId.value ? store.antigravityAliases?.[storedModelId.value] : undefined,
+);
+const defaultModelId = computed(() => savedVariant.value?.id ?? storedModelId.value);
 const defaultModel = computed(() =>
   store.models.find((model) => model.id === defaultModelId.value),
 );
@@ -25,8 +29,13 @@ const unavailableDefault = computed(
   () => store.settings.defaultProvider === "antigravity" && !store.settings.antigravityEnabled,
 );
 const defaultThinkingOptions = computed(() => resolveModelThinkingOptions(defaultModel.value));
+const storedThinkingLevel = computed(
+  () => savedVariant.value?.thinkingLevel ?? store.settings.defaultThinkingLevel,
+);
 const defaultThinkingLevel = computed(() =>
-  normalizeModelThinkingLevel(defaultModel.value, store.settings.defaultThinkingLevel),
+  defaultModel.value?.agentOnly
+    ? (storedThinkingLevel.value ?? "")
+    : normalizeModelThinkingLevel(defaultModel.value, storedThinkingLevel.value),
 );
 const defaultModelLabel = computed(
   () =>
@@ -37,7 +46,9 @@ async function saveDefaultModel(modelId: string): Promise<void> {
   const model = store.models.find((candidate) => candidate.id === modelId);
   await saveDefaultModelConfig(
     modelId,
-    normalizeModelThinkingLevel(model, store.settings.defaultThinkingLevel),
+    model?.agentOnly
+      ? model.thinkingLevels.find((level) => level === storedThinkingLevel.value)
+      : normalizeModelThinkingLevel(model, storedThinkingLevel.value),
   );
 }
 
@@ -48,7 +59,7 @@ async function saveDefaultThinkingLevel(thinkingLevel: string): Promise<void> {
   await saveDefaultModelConfig(defaultModelId.value, thinkingLevel);
 }
 
-async function saveDefaultModelConfig(modelId: string, thinkingLevel: string): Promise<void> {
+async function saveDefaultModelConfig(modelId: string, thinkingLevel?: string): Promise<void> {
   defaultModelSaving.value = true;
   defaultModelError.value = "";
   try {
@@ -76,10 +87,10 @@ watch(
     <ModelConfigSelector
       :model-label="defaultModelLabel"
       :effort-label="
-        defaultModel?.agentOnly
-          ? undefined
-          : defaultThinkingOptions.length > 0
-            ? defaultThinkingLevel
+        defaultThinkingOptions.length > 0
+          ? defaultThinkingLevel
+          : defaultModel?.agentOnly
+            ? undefined
             : 'Effort unavailable'
       "
       aria-label="Choose main model and effort"

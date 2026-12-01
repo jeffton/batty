@@ -26,6 +26,7 @@ import {
 import { releaseFinishedKeepers } from "./antigravity-job";
 import { createExternalEngine } from "./external-engine";
 import { ANTIGRAVITY, AntigravityModels } from "./external-models";
+import { presentedThinkingLevel } from "./antigravity-effort";
 import { openDiffContentSqliteDatabase } from "./diff-content-sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -83,10 +84,8 @@ function defaultAgentModel(config: AppConfig) {
   };
   return {
     model,
-    thinkingLevel:
-      model.provider === ANTIGRAVITY
-        ? "off"
-        : ((config.defaultThinkingLevel ?? "medium") as ModelThinkingLevel),
+    thinkingLevel: (config.defaultThinkingLevel ??
+      (model.provider === ANTIGRAVITY ? "off" : "medium")) as ModelThinkingLevel,
   };
 }
 
@@ -138,7 +137,6 @@ export function entryMessages(entries: readonly EntryRecord[]): UiMessage[] {
 export class Runtime {
   remotes!: RemoteWorkers;
   readonly streamId = randomUUID();
-  private readonly antigravityModels = new AntigravityModels();
   private revision = 0;
   private readonly browserCleanup: ReturnType<typeof createBrowserCleanup>;
   private constructor(
@@ -158,6 +156,7 @@ export class Runtime {
     readonly providerAuth: ProviderAuthService,
     readonly providerUsage: ProviderUsageService,
     private readonly historyIndex: Awaited<ReturnType<typeof createHistoryIndex>>,
+    private readonly antigravityModels: AntigravityModels,
   ) {
     this.browserCleanup = createBrowserCleanup(tools.browserService, async () =>
       (await listWorkspaces(config)).map((workspace) => workspace.id),
@@ -190,9 +189,14 @@ export class Runtime {
         const workspace = await workspaceForCwd(config, cwd);
         return tools.browserService.messageBrowser(workspace.id, id);
       });
+    const antigravityModels = new AntigravityModels();
     const orchestration = createOrchestration(config, networkAvailable, {
       resolvePresentation: resolveAttachments,
       resolveFileSource: (ref) => artifactResolver.resolveFileSource(ref),
+      validateAntigravityModel: (id, effort) =>
+        config.antigravityEnabled === false
+          ? Promise.resolve()
+          : antigravityModels.validate(id, effort),
     });
     const memory = createMemory(
       {
@@ -301,6 +305,7 @@ export class Runtime {
         antigravityEnabled: config.antigravityEnabled !== false,
       }),
       historyIndex,
+      antigravityModels,
     );
     // bind() admits due cron jobs and can resume all persisted tasks. Install
     // their services and completion observers before that startup boundary.
@@ -348,6 +353,23 @@ export class Runtime {
     return { ...external, models: [...models, ...external.models] };
   }
 
+  configuredEffort() {
+    return presentedThinkingLevel(this.config.defaultProvider, this.config.defaultThinkingLevel);
+  }
+
+  validateAntigravityModel(id: string, level: string | undefined) {
+    return this.antigravityModels.validate(id, level);
+  }
+
+  describeModel(model: string, thinkingLevel: string | undefined) {
+    if (!model.startsWith(`${ANTIGRAVITY}/`)) return { model, thinkingLevel };
+    const variant = this.antigravityModels.snapshot().antigravityAliases?.[model];
+    return {
+      model: variant?.id ?? model,
+      thinkingLevel: variant?.thinkingLevel ?? thinkingLevel,
+    };
+  }
+
   nextRevision(): number {
     return ++this.revision;
   }
@@ -370,10 +392,18 @@ export class Runtime {
     const workspaces = await listWorkspaces(this.config);
     const workspace = workspaces.find((item) => item.path === agent.cwd);
     const model = agent.model && this.models.getModel(agent.model.provider, agent.model.modelId);
+    const selected = agent.model
+      ? this.describeModel(
+          `${agent.model.provider}/${agent.model.modelId}`,
+          presentedThinkingLevel(agent.model.provider, agent.thinkingLevel),
+        )
+      : undefined;
     const external =
       agent.model?.provider === ANTIGRAVITY
         ? { provider: ANTIGRAVITY, id: agent.model.modelId }
         : undefined;
+    const externalOption =
+      external && selected ? this.antigravityModels.option(selected.model) : undefined;
     const boundary = !includeHistory
       ? undefined
       : after !== undefined
@@ -462,10 +492,14 @@ export class Runtime {
       path: `durable:${conversation.id}`,
       workspaceId: workspace?.id ?? "batty2",
       cwd: agent.cwd ?? this.config.selfPath,
-      model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined,
-      modelLabel: external ? this.antigravityModels.label(external.id) : model?.name,
-      thinkingLevel: external ? "off" : agent.thinkingLevel,
-      availableThinkingLevels: external ? [] : model ? getSupportedThinkingLevels(model) : ["off"],
+      model: selected?.model,
+      modelLabel: external ? externalOption?.label.split(" · ", 1)[0] : model?.name,
+      thinkingLevel: selected?.thinkingLevel ?? "off",
+      availableThinkingLevels: external
+        ? (externalOption?.thinkingLevels ?? [])
+        : model
+          ? getSupportedThinkingLevels(model)
+          : ["off"],
       isStreaming: Boolean(live?.run),
       runFailure: failureLabel
         ? `${failureLabel}${failure?.detail ? `: ${failure.detail}` : ""}`

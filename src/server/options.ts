@@ -2,6 +2,7 @@ import { normalizeWorkingHours, type WorkingHours } from "@/shared/working-hours
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { ANTIGRAVITY, antigravityEffort, packAntigravityEffort } from "./antigravity-effort";
 import {
   APP_COLOR_OPTIONS,
   DEFAULT_APP_COLOR,
@@ -39,7 +40,7 @@ export interface StoredAppOptions {
   assistantWorkspaceId?: string;
   defaultProvider?: string;
   defaultModel?: string;
-  defaultThinkingLevel?: DefaultThinkingLevel;
+  defaultThinkingLevel?: string;
   baseUrl?: string;
   appTitle?: string;
   appColor?: AppColor;
@@ -64,7 +65,7 @@ export interface AppOptions {
   assistantWorkspaceId?: string;
   defaultProvider?: string;
   defaultModel?: string;
-  defaultThinkingLevel?: DefaultThinkingLevel;
+  defaultThinkingLevel?: string;
   baseUrl: AppBasePath;
   appTitle: string;
   appColor: AppColor;
@@ -208,7 +209,10 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     defaultModel: normalizeOptionalString(options?.defaultModel),
     memoryModel: options?.memoryModel ?? "openai-codex/gpt-6-luna",
     memoryLanguage: options?.memoryLanguage ?? "English",
-    defaultThinkingLevel: normalizeThinkingLevel(options?.defaultThinkingLevel),
+    defaultThinkingLevel:
+      options?.defaultProvider === ANTIGRAVITY
+        ? packAntigravityEffort(antigravityEffort(options.defaultThinkingLevel))
+        : normalizeThinkingLevel(options?.defaultThinkingLevel),
     baseUrl: normalizeBaseUrl(options?.baseUrl),
     appTitle: normalizeAppTitle(options?.appTitle),
     appColor: normalizeAppColor(options?.appColor),
@@ -312,13 +316,16 @@ export function setDefaultModel(
   projectRoot: string,
   defaultProvider: string,
   defaultModel: string,
-  defaultThinkingLevel: string,
+  defaultThinkingLevel?: string,
 ) {
   return updateAppOptions(projectRoot, (options) => ({
     ...options,
     defaultProvider: normalizeOptionalString(defaultProvider),
     defaultModel: normalizeOptionalString(defaultModel),
-    defaultThinkingLevel: normalizeThinkingLevel(defaultThinkingLevel),
+    defaultThinkingLevel:
+      defaultProvider === ANTIGRAVITY
+        ? packAntigravityEffort(defaultThinkingLevel)
+        : normalizeThinkingLevel(defaultThinkingLevel),
   }));
 }
 

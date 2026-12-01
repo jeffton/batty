@@ -7,7 +7,6 @@ import {
   DEFAULT_BROWSER_MAX_TABS,
   ensureOptionsFile,
   stateDirPath,
-  type DefaultThinkingLevel,
   type AppBasePath,
 } from "./options";
 
@@ -33,7 +32,7 @@ export interface AppConfig {
   defaultModel?: string;
   memoryModel: string;
   memoryLanguage: string;
-  defaultThinkingLevel?: DefaultThinkingLevel;
+  defaultThinkingLevel?: string;
   baseUrl: AppBasePath;
   appTitle: string;
   appColor: AppColor;

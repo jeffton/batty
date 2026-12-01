@@ -143,6 +143,73 @@ test("Antigravity usage is streamed independently of opening the shared popover"
   }
 });
 
+test("mobile Main model presents the saved AGY choice as a base model and separate effort", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  const provider = "antigravity";
+  const neon = `${provider}/gemini-4-neon`;
+  const orchestrator = `${provider}/gemini-pro-orchestrator`;
+  const requests: unknown[] = [];
+  try {
+    await fixtureOperation(server, page, "models.list", async () => ({
+      value: {
+        models: [
+          {
+            id: neon,
+            label: "Gemini 4 Neon · Antigravity CLI",
+            provider,
+            agentOnly: true,
+            supportsImages: true,
+            thinkingLevels: ["low", "medium", "high", "xhigh"],
+          },
+          {
+            id: orchestrator,
+            label: "Orchestrator (Carbon) · Antigravity CLI",
+            provider,
+            agentOnly: true,
+            supportsImages: true,
+            thinkingLevels: [],
+          },
+        ],
+        antigravityAliases: { "antigravity/old-variant": { id: neon, thinkingLevel: "high" } },
+      },
+    }));
+    await fixtureOperation(server, page, "settings.default-model", async (input) => {
+      requests.push(input);
+      const { modelId, thinkingLevel } = input as { modelId: string; thinkingLevel: string };
+      return {
+        value: {
+          antigravityEnabled: true,
+          defaultProvider: provider,
+          defaultModel: modelId.split("/")[1],
+          defaultThinkingLevel: thinkingLevel,
+        },
+      };
+    });
+    await page.goto(`${url}?agy-model`);
+    const main = page.getByRole("button", { name: "Choose main model and effort" });
+    await main.click();
+    const menu = page.locator("#settings-default-model-popover:popover-open");
+    await menu.getByRole("button", { name: "Gemini 4 Neon antigravity" }).waitFor();
+    expect(
+      (await menu.locator(".thinking-picker button").allTextContents()).map((label) =>
+        label.trim(),
+      ),
+    ).toEqual(["Low", "Medium", "High", "XHigh"]);
+    expect(await menu.locator(".thinking-picker .is-active").innerText()).toBe("High");
+    await menu.getByRole("button", { name: "XHigh", exact: true }).click();
+    await expect.poll(() => main.innerText()).toContain("xhigh");
+    await menu.getByRole("button", { name: "Orchestrator (Carbon) antigravity" }).click();
+    await expect.poll(() => menu.locator(".thinking-picker").count()).toBe(0);
+    expect(await main.innerText()).toBe("Orchestrator (Carbon)");
+    expect(requests).toEqual([
+      { modelId: neon, thinkingLevel: "xhigh" },
+      { modelId: orchestrator },
+    ]);
+  } finally {
+    await page.close();
+  }
+});
+
 test("Remote settings generates tokens and adds peers with URL and token in chromium", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
   const requests: Record<string, string>[] = [];

@@ -1,23 +1,37 @@
-import { execFile } from "node:child_process";
-import { homedir } from "node:os";
-import { promisify } from "node:util";
 import type { ModelCatalog } from "@/shared/types";
-import { antigravityEnvironment } from "./antigravity-transport";
+import {
+  type AntigravitySession,
+  effortOption,
+  initializeAntigravity,
+  modelOption,
+  setAntigravityOption,
+} from "./antigravity-config";
+import { AntigravityTransport, createAntigravityWorkspace } from "./antigravity-transport";
 
-export const ANTIGRAVITY = "antigravity";
+import { ANTIGRAVITY } from "./antigravity-effort";
+
+export { ANTIGRAVITY };
 export const ANTIGRAVITY_DISABLED = "Antigravity is disabled in Settings → Auth";
 
-const exec = promisify(execFile);
-
 export class AntigravityModels {
-  private labels = new Map<string, string>();
   private current: ModelCatalog = { models: [] };
   private pending?: Promise<ModelCatalog>;
 
   constructor(private readonly executable = "agy") {}
 
-  label(modelId: string): string | undefined {
-    return this.labels.get(modelId);
+  option(id: string) {
+    return this.current.models.find((model) => model.id === id);
+  }
+
+  async validate(id: string, level: string | undefined) {
+    if (!this.option(id)) await this.list();
+    const model = this.option(id);
+    if (!model)
+      throw new Error(
+        this.current.antigravityDiscoveryError ?? `Antigravity does not offer model ${id}`,
+      );
+    if (level !== undefined && !model.thinkingLevels.includes(level))
+      throw new Error(`Antigravity model ${id} does not offer effort ${level}`);
   }
 
   snapshot(): ModelCatalog {
@@ -34,49 +48,76 @@ export class AntigravityModels {
 
   private async discover(): Promise<ModelCatalog> {
     try {
-      const { stdout } = await exec(this.executable, ["models"], {
-        cwd: homedir(),
-        env: antigravityEnvironment(),
-        timeout: 10_000,
-      });
-      const entries = stdout.trim() ? stdout.trimEnd().split(/\r?\n/) : [];
-      const labels = new Map(
-        entries.map((line) => {
-          const [id, label, extra] = line.split("\t");
-          if (!id || !label || extra !== undefined)
-            throw new Error("Unexpected output from agy models");
-          return [id, label];
-        }),
-      );
-      this.labels = labels;
-      return {
-        models: [...labels].map(([id, label]) => ({
-          id: `${ANTIGRAVITY}/${id}`,
-          label: `${label} · Antigravity CLI`,
-          provider: ANTIGRAVITY,
-          thinkingLevels: [],
-          supportsImages: true,
-          agentOnly: true,
-        })),
-      };
+      return await discoverModels(this.executable);
     } catch (error) {
-      this.labels.clear();
-      const { code, stderr, killed } = error as {
-        code?: string | number;
-        stderr?: string;
-        killed?: boolean;
-      };
-      if (code === "ENOENT" || stderr?.includes("Please sign in to view available models"))
+      if (
+        (error as NodeJS.ErrnoException).code === "ENOENT" ||
+        (error instanceof Error &&
+          error.message === "Antigravity ACP (-32000): Authentication required")
+      )
         return { models: [] };
 
-      const reason = killed
-        ? "timed out"
-        : code === undefined
-          ? "unexpected output"
-          : `exit ${code}`;
+      const reason = error instanceof Error ? error.message : String(error);
       const antigravityDiscoveryError = `Antigravity model discovery failed: ${reason}`;
       console.warn(antigravityDiscoveryError);
       return { models: [], antigravityDiscoveryError };
+    }
+  }
+}
+
+async function discoverModels(executable: string): Promise<ModelCatalog> {
+  const workspace = await createAntigravityWorkspace();
+  const transport = new AntigravityTransport(workspace.cwd, executable, (message) => {
+    if (message.id !== undefined) transport.unsupported(message.id);
+  });
+  const timer = setTimeout(() => transport.fail(new Error("timed out")), 10_000).unref();
+  try {
+    const capabilities = await initializeAntigravity(transport);
+    const scope = { cwd: workspace.cwd, mcpServers: [] };
+    const session = await transport.request<AntigravitySession>("session/new", scope);
+    const { sessionId } = session;
+    const models = [];
+    const aliases: NonNullable<ModelCatalog["antigravityAliases"]> = {};
+    const model = modelOption(session);
+    for (const { value, name } of model.options) {
+      const selection = await setAntigravityOption(transport, sessionId, model, value);
+      if (modelOption(selection).currentValue !== value)
+        throw new Error(`Antigravity did not select model ${value}`);
+      const effort = effortOption(selection);
+      const id = `${ANTIGRAVITY}/${value}`;
+      models.push({
+        id,
+        label: `${name} · Antigravity CLI`,
+        provider: ANTIGRAVITY,
+        thinkingLevels: effort?.options.map(({ value }) => value) ?? [],
+        supportsImages: capabilities.promptCapabilities?.image === true,
+        agentOnly: true,
+      });
+      if (!session.models || !effort) continue;
+      for (const { value: thinkingLevel } of effort.options) {
+        await setAntigravityOption(transport, sessionId, effort, thinkingLevel);
+        const resumed = await transport.request<AntigravitySession>("session/resume", {
+          ...scope,
+          sessionId,
+        });
+        if (
+          modelOption(resumed).currentValue !== value ||
+          effortOption(resumed)?.currentValue !== thinkingLevel
+        )
+          throw new Error(`Antigravity did not retain effort ${thinkingLevel} for ${value}`);
+        const variant = resumed.models?.currentModelId;
+        if (variant && variant !== value)
+          aliases[`${ANTIGRAVITY}/${variant}`] = { id, thinkingLevel };
+      }
+    }
+    await transport.request("session/close", { sessionId });
+    return { models, antigravityAliases: aliases };
+  } finally {
+    clearTimeout(timer);
+    try {
+      await transport.close();
+    } finally {
+      await workspace.close();
     }
   }
 }

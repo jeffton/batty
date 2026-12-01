@@ -12,6 +12,7 @@ import { Runtime, context } from "./runtime";
 import { retainInput } from "./input-receipts";
 import { readAttachmentText } from "@/shared/message-attachments";
 import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
+import { presentedThinkingLevel } from "./antigravity-effort";
 import {
   attachmentFailureText,
   resolveMessageAttachments,
@@ -103,12 +104,18 @@ export function createSessionOperations(
       ...(await Promise.all(
         workers.map(async (worker) => {
           const agent = await (await runtime.conversation(worker.sessionId)).agent(context);
+          const selection = agent.model
+            ? runtime.describeModel(
+                `${agent.model.provider}/${agent.model.modelId}`,
+                presentedThinkingLevel(agent.model.provider, agent.thinkingLevel),
+              )
+            : undefined;
           return {
             ...worker,
             sessionPath: `durable:${worker.sessionId}`,
             parentSessionId: String(worker.parentId),
-            model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined,
-            thinkingLevel: agent.thinkingLevel,
+            ...selection,
+            thinkingLevel: selection?.thinkingLevel ?? "off",
             startedAtMs: worker.startedAtMs,
           };
         }),

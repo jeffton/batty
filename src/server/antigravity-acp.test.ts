@@ -27,7 +27,23 @@ const update = (kind, data) => send({
 const toolCall = { toolCallId: "tool-1", name: "mcp_batty_fixture_probe", status: "pending" };
 let promptId;
 let scenario;
-let selectedModel;
+let selectedModel = "fixed";
+let effort = "eco";
+const configOptions = () => [
+  {
+    id: "native-model", category: "model", type: "select", currentValue: selectedModel,
+    options: [{value: "partner", name: "Partner"}, {value: "fixed", name: "Fixed"}],
+  },
+  ...(["partner", "exact-old-id"].includes(selectedModel) ? [{
+    id: "native-effort", category: "thought_level", type: "select", currentValue: effort,
+    options: [{value: "eco", name: "Eco"}, {value: "xhigh", name: "Extra"}],
+  }] : []),
+];
+const session = () => ({
+  sessionId,
+  configOptions: configOptions(),
+  models: { availableModels: [{modelId: "exact-old-id"}] },
+});
 let resumed = false;
 let cancelRequested = false;
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
@@ -38,16 +54,25 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       return reply(id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } });
     case "session/new":
       assert.equal(params.cwd, process.cwd());
-      return reply(id, { sessionId });
+      return reply(id, session());
     case "session/resume":
       assert.equal(params.cwd, process.cwd());
       assert.equal(params.sessionId, sessionId);
-      assert.equal(params.mcpServers[0].name, "batty_fixture");
+      if (params.mcpServers.length) assert.equal(params.mcpServers[0].name, "batty_fixture");
       resumed = true;
-      return reply(id, { sessionId });
+      return reply(id, session());
+    case "session/set_config_option":
+      assert.equal(params.sessionId, sessionId);
+      if (params.configId === "native-model") selectedModel = params.value;
+      else {
+        assert.equal(params.configId, "native-effort");
+        assert.equal(selectedModel, "partner");
+        assert.equal(params.value, "xhigh");
+        effort = params.value;
+      }
+      return reply(id, { configOptions: configOptions() });
     case "session/set_model":
-      if (!params.modelId)
-        return send({ id, error: { code: -32602, message: "Invalid model ID" } });
+      assert.equal(params.modelId, "exact-old-id");
       selectedModel = params.modelId;
       return reply(id, {});
     case "session/prompt":
@@ -67,11 +92,13 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       }
       if (scenario === "resume") {
         assert.ok(resumed);
-        assert.equal(selectedModel, "fixture-partner-model-mid");
+        assert.equal(selectedModel, "partner");
+        assert.equal(effort, "xhigh");
         assert.deepEqual(params.prompt[1], { type: "image", mimeType: "image/png", data: "AQID" });
         update("usage_update", { used: 123, size: 1048576 });
         update("agent_thought_chunk", { content: { type: "text", text: "thinking" } });
       }
+      if (scenario === "legacy" || scenario === "fixed") assert.equal(selectedModel, scenario === "legacy" ? "exact-old-id" : "fixed");
       send({ id: "p1", method: "session/request_permission", params: {
         sessionId, toolCall: scenario === "deny" ? { ...toolCall, name: "run_command" } : toolCall, options: [
           { kind: "allow_once", optionId: "yes" },
@@ -125,7 +152,8 @@ test.skipIf(process.platform === "win32")(
       const result = await runAntigravityTurn({
         ...base,
         sessionId: "fixture-session",
-        modelId: "fixture-partner-model-mid",
+        modelId: "partner",
+        effort: "xhigh",
         mcpServers: [{ name: "batty_fixture", command: "fixture", args: [], env: [] }],
         prompt: [
           { type: "text", text: "resume" },
@@ -160,13 +188,36 @@ test.skipIf(process.platform === "win32")(
     }),
 );
 
-test.skipIf(process.platform === "win32")(
-  "does not start a prompt with the CLI default when explicit model selection fails",
-  () =>
+test.skipIf(process.platform === "win32").each([
+  ["unknown", undefined, "does not offer model unknown"],
+  ["fixed", "xhigh", "model fixed does not offer effort xhigh"],
+  ["partner", "unsupported", "model partner does not offer effort unsupported"],
+  ["exact-old-id", "xhigh", "Select an Antigravity base model"],
+])("does not start a prompt with a different model or effort (%s %s)", (modelId, effort, error) =>
+  withFixture(async (base) => {
+    await expect(
+      runAntigravityTurn({ ...base, modelId, effort, prompt: [{ type: "text", text: "deny" }] }),
+    ).rejects.toThrow(error!);
+  }),
+);
+
+test.skipIf(process.platform === "win32").each([
+  ["exact-old-id", "legacy", undefined],
+  ["exact-old-id", "legacy", "eco"],
+  ["fixed", "fixed", undefined],
+])(
+  "preserves exact existing variant IDs and works without effort (%s %s %s)",
+  (modelId, text, effort) =>
     withFixture(async (base) => {
-      await expect(
-        runAntigravityTurn({ ...base, modelId: "", prompt: [{ type: "text", text: "deny" }] }),
-      ).rejects.toThrow("Antigravity ACP (-32602): Invalid model ID");
+      const onText = vi.fn();
+      await runAntigravityTurn({
+        ...base,
+        modelId,
+        effort,
+        prompt: [{ type: "text", text }],
+        onText,
+      });
+      expect(onText).toHaveBeenCalledWith(text, "message");
     }),
 );
 

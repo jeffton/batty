@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ExternalTurnRequest, ExternalTurnRunner } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
 import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
+import { antigravityEffort } from "./antigravity-effort";
 import { externalPrompt } from "./external-prompt";
 import { projectRuntimeNoticeRequest } from "./runtime-notices";
 import { prepareProviderImage } from "./provider-images";
@@ -183,11 +184,13 @@ export function createExternalEngine(
         const messages = projectRuntimeNoticeRequest({ messages: [...turn.messages] }).messages;
         validateMemory(turn.conversationId, messages);
         const modelId = turn.model.modelId;
+        const effort = antigravityEffort(turn.thinkingLevel);
         const { prompt, sessionId, contextKey } = await externalPrompt(
           messages,
           turn.previousAnswer,
           modelId,
           turn.cwd,
+          effort,
         );
         const tools = turn.tools.map(({ name, description, parameters }) => ({
           name,
@@ -198,7 +201,7 @@ export function createExternalEngine(
         turn.signal.throwIfAborted();
         await startKeeper(
           directory,
-          { modelId, sessionId, prompt, tools },
+          { modelId, effort, sessionId, prompt, tools },
           contextKey,
           turn.taskId,
           enabled,

@@ -132,7 +132,10 @@ onBeforeUnmount(() => {
               <div class="cron-popover__run-prompt">{{ job.title }}</div>
               <div class="cron-popover__run-details">
                 <span>{{ workspaceLabel(job.workspaceId) }}</span>
-                <span>{{ job.model }} · {{ job.thinkingLevel }}</span>
+                <span
+                  >{{ job.model
+                  }}<template v-if="job.thinkingLevel"> · {{ job.thinkingLevel }}</template></span
+                >
                 <span
                   :title="
                     job.delivery === 'direct'

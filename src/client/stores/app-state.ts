@@ -7,6 +7,7 @@ import type {
   ProviderUsageUpdate,
   McpAuthAttempt,
   SessionState,
+  ModelCatalog,
   ModelOption,
   WorkspaceInfo,
 } from "@/shared/types";
@@ -41,6 +42,7 @@ export function createAppState() {
     } as AppSettingsStatus,
     models: [] as ModelOption[],
     antigravityDiscoveryError: undefined as string | undefined,
+    antigravityAliases: undefined as ModelCatalog["antigravityAliases"],
     workspaces: [] as WorkspaceInfo[],
     activeSession: undefined as SessionState | undefined,
     connectionState: "connecting" as ConnectionState,

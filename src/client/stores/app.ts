@@ -123,6 +123,7 @@ export const useAppStore = defineStore("app", {
             this.settings = cached.bootstrap.settings;
             this.models = cached.bootstrap.models;
             this.antigravityDiscoveryError = cached.bootstrap.antigravityDiscoveryError;
+            this.antigravityAliases = cached.bootstrap.antigravityAliases;
             this.workspaces = cached.bootstrap.workspaces;
             this.auth = cached.bootstrap.auth;
             this.providerAuth = cached.bootstrap.providerAuth;
@@ -169,6 +170,7 @@ export const useAppStore = defineStore("app", {
         this.settings = payload.settings;
         this.models = payload.models;
         this.antigravityDiscoveryError = payload.antigravityDiscoveryError;
+        this.antigravityAliases = payload.antigravityAliases;
         applyAppAppearance(this.settings.appearance);
         if (this.authenticated) {
           this.workspaces = payload.workspaces;

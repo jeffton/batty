@@ -413,6 +413,7 @@ export interface ModelOption {
 export interface ModelCatalog {
   models: ModelOption[];
   antigravityDiscoveryError?: string;
+  antigravityAliases?: Record<string, { id: string; thinkingLevel: string }>;
 }
 
 export interface AuthStatus {

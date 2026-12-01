@@ -30,6 +30,9 @@ export const providerSettingsActions = {
     this.antigravityDiscoveryError = this.settings.antigravityEnabled
       ? catalog.antigravityDiscoveryError
       : undefined;
+    this.antigravityAliases = this.settings.antigravityEnabled
+      ? catalog.antigravityAliases
+      : undefined;
   },
 
   async refreshProviderAuthStatus(this: AppActionContext): Promise<void> {
@@ -69,7 +72,7 @@ export const providerSettingsActions = {
   async setDefaultModel(
     this: AppActionContext,
     modelId: string,
-    thinkingLevel: string,
+    thinkingLevel?: string,
   ): Promise<void> {
     this.settings = await setDefaultModelRequest(modelId, thinkingLevel);
   },
@@ -94,6 +97,7 @@ export const providerSettingsActions = {
     if (!enabled) {
       this.models = this.models.filter((model) => model.provider !== "antigravity");
       this.antigravityDiscoveryError = undefined;
+      this.antigravityAliases = undefined;
     }
   },
 

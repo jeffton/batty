@@ -39,6 +39,14 @@ let promptId;
 let cancelWhen;
 let deadline;
 let parallel;
+const model = {
+  id: "model", category: "model", type: "select", currentValue: "fixture-model",
+  options: [{ value: "fixture-model", name: "Fixture model" }],
+};
+const effort = {
+  id: "thought_level", category: "thought_level", type: "select", currentValue: "default",
+  options: [{ value: "test-effort", name: "Test effort" }],
+};
 const mcp = (message) => fetch(mcpUrl, {
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -71,11 +79,18 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       return reply(id, { protocolVersion: 1, agentCapabilities: {} });
     case "session/new":
       mcpUrl = params.mcpServers[0].url;
-      return reply(id, { sessionId });
-    case "session/set_model":
-      assert.equal(params.modelId, "fixture-model");
-      return reply(id, {});
+      return reply(id, { sessionId, configOptions: [model, effort] });
+    case "session/set_config_option":
+      assert.equal(params.sessionId, sessionId);
+      if (params.configId === "model") assert.equal(params.value, "fixture-model");
+      else {
+        assert.equal(params.configId, "thought_level");
+        assert.equal(params.value, "test-effort");
+        effort.currentValue = params.value;
+      }
+      return reply(id, { configOptions: [model, effort] });
     case "session/prompt":
+      assert.equal(effort.currentValue, "test-effort");
       promptId = id;
       deadline = params.prompt[0].text === "deadline";
       cancelWhen = deadline || params.prompt[0].text === "cancel" ? params.prompt[1].text : undefined;
@@ -148,6 +163,7 @@ async function withKeeper(
     ],
     executable,
     modelId: "fixture-model",
+    effort: "test-effort",
     tools: [{ name: "fixture", description: "", inputSchema: { type: "object" } }],
   };
   child.stdin.end(JSON.stringify(request));

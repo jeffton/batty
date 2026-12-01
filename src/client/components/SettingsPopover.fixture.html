@@ -53,6 +53,12 @@
       store.settings.memoryThinkingLevel = "high";
       store.settings.defaultModel = "model";
       store.settings.defaultProvider = "fixture";
+      if (new URLSearchParams(location.search).has("agy-model")) {
+        store.settings.antigravityEnabled = true;
+        store.settings.defaultProvider = "antigravity";
+        store.settings.defaultModel = "old-variant";
+        store.settings.defaultThinkingLevel = "off";
+      }
       store.getBattyAgentsFile = async () => "Global instructions";
       store.setBattyAgentsFile = async (content) => content;
       store.providerAuth = {

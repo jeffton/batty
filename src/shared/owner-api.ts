@@ -65,7 +65,7 @@ export interface OwnerInputs {
   "settings.brave-search": { apiKey: string };
   "settings.antigravity": { enabled: boolean };
   "settings.appearance": { title: string; color: import("./appearance").AppColor };
-  "settings.default-model": { modelId: string; thinkingLevel: string };
+  "settings.default-model": { modelId: string; thinkingLevel?: string };
   "settings.memory-language": { language: string };
   "settings.memory-model": { modelId: string };
   "settings.push-title": { title: string };

@@ -52,12 +52,15 @@ export async function externalPrompt(
   previous: ExternalAssistantMessage | undefined,
   modelId: string,
   cwd: string,
+  effort?: string,
 ) {
   const system = getCurrentSystemPrompt(messages);
   const history = messages.filter((message) => message.role !== "system");
   // The OptChat hook puts the admitted main or worker memory packet first.
   const contextKey = createHash("sha256")
-    .update(JSON.stringify([instructions, system, history[0]?.content]))
+    .update(
+      JSON.stringify([instructions, system, history[0]?.content, ...(effort ? [effort] : [])]),
+    )
     .digest("hex");
   const last = history.findLastIndex((message) => message.role === "assistant");
   const anchor = history[last] as ExternalAssistantMessage | undefined;

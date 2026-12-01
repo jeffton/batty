@@ -6,6 +6,7 @@ import {
 } from "./worker-files.js";
 import { workerTools } from "./orchestration-worker-config.js";
 import { modelChange } from "./orchestration-worker-config.js";
+import { ANTIGRAVITY } from "./antigravity-effort";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 
@@ -505,7 +506,8 @@ export function createWorkers(
       ),
       effort: Type.Optional(
         Type.String({
-          description: "Pi thinking level; Antigravity embeds effort in its model ID.",
+          description:
+            "Select a supported effort from the model's thinkingLevels; omit for Antigravity models without one.",
         }),
       ),
       workspaceId: Type.Optional(Type.String()),
@@ -896,7 +898,19 @@ export function createWorkers(
         api.conversationId,
       );
       const inherited = await api.agent(ctx);
-      const change = modelChange(args.model, args.effort);
+      const current =
+        worker && (args.model !== undefined || args.effort !== undefined)
+          ? await (await services.harness.conversation(worker.id, ctx))?.agent(ctx)
+          : undefined;
+      const previousModel = current?.model ?? inherited.model;
+      const change = modelChange(args.model, args.effort, previousModel?.provider);
+      const chosen = change.model ?? previousModel;
+      if (
+        !existingCall &&
+        (args.model !== undefined || args.effort !== undefined) &&
+        chosen?.provider === ANTIGRAVITY
+      )
+        await services.validateAntigravityModel?.(`${ANTIGRAVITY}/${chosen.modelId}`, args.effort);
       const admit = () =>
         api.commit(async (tx) => {
           const doc = await tx.doc(OrchestrationDoc);

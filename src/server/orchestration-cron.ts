@@ -1,5 +1,6 @@
 import { cronCommand } from "./cron-command";
 import { modelChange } from "./orchestration-worker-config.js";
+import { ANTIGRAVITY, isAntigravityModel } from "./antigravity-effort";
 import { NETWORK_RETRY_MS } from "./network-recovery.js";
 import {
   archiveCronRun,
@@ -91,6 +92,16 @@ export function createCronScheduler(
   };
   const listRunLogs = async (jobId?: string, limit = 100, workspaceId?: string) =>
     readRuns(services.harness, context, jobId, limit, workspaceId);
+  async function validateSelection(model: string | undefined, effort: string | undefined) {
+    const inherited =
+      model === undefined && effort !== undefined
+        ? (await services.main.agent(context)).model
+        : undefined;
+    const change = modelChange(model, effort, inherited?.provider);
+    const selected = change.model ?? inherited;
+    if (selected?.provider === ANTIGRAVITY)
+      await services.validateAntigravityModel?.(`${ANTIGRAVITY}/${selected.modelId}`, effort);
+  }
   const listRunningCron = async (jobId?: string) => {
     const running: CronRun[] = [];
     for (const run of Object.values((await snapshot()).runs)) {
@@ -143,6 +154,12 @@ export function createCronScheduler(
       try {
         const ws = await services.workspace(job.workspaceId);
         const agent = await services.main.agent(context);
+        const runningAntigravity =
+          job.model === undefined
+            ? agent.model?.provider === ANTIGRAVITY
+            : isAntigravityModel(job.model);
+        const effort = runningAntigravity && !job.antigravityConfig ? undefined : job.thinkingLevel;
+        const change = modelChange(job.model, effort, agent.model?.provider);
         await services.main.commit(async (tx) => {
           const doc = await tx.doc(OrchestrationDoc);
           const current = doc.jobs[job.id];
@@ -160,7 +177,7 @@ export function createCronScheduler(
             ws,
             job.prompt,
             agent,
-            modelChange(job.model, job.thinkingLevel),
+            change,
           );
           const metadata = await tx.doc(WorkerDoc, child);
           metadata.isCron = true;
@@ -184,7 +201,7 @@ export function createCronScheduler(
               report: true,
               delivery: job.delivery ?? "assistant",
               runId,
-              change: { ...modelChange(job.model, job.thinkingLevel), cwd: ws.path } as RunChange,
+              change: { ...change, cwd: ws.path } as RunChange,
               workspaceId: ws.id,
             },
             { ownership: { kind: "conversation" }, background: true },
@@ -245,7 +262,8 @@ export function createCronScheduler(
     const title = jobTitle(input.title);
     validateDelivery(input.delivery);
     if (!input.prompt.trim()) throw new Error("Cron prompt is required");
-    modelChange(input.model, input.thinkingLevel);
+    const effort = input.thinkingLevel || undefined;
+    await validateSelection(input.model, effort);
     const ws = await services.workspace(input.workspaceId);
     const now = Date.now();
     const schedule = normalizeSchedule(input.schedule, now);
@@ -259,9 +277,10 @@ export function createCronScheduler(
       delivery: input.delivery ?? "assistant",
       createdAt: now,
       updatedAt: now,
+      antigravityConfig: true,
     };
     if (input.model) job.model = input.model;
-    if (input.thinkingLevel) job.thinkingLevel = input.thinkingLevel;
+    if (effort !== undefined) job.thinkingLevel = effort;
     const next = nextAt(schedule, now);
     if (next !== undefined) job.nextAt = next;
     await services.main.commit(async (tx) => {
@@ -280,7 +299,8 @@ export function createCronScheduler(
     for (const value of [input.nextAt, input.retryAt]) {
       if (value !== undefined && !Number.isFinite(value)) throw new Error("Invalid cron timestamp");
     }
-    modelChange(input.model, input.thinkingLevel);
+    if (input.antigravityConfig) await validateSelection(input.model, input.thinkingLevel);
+    else modelChange(input.model, input.thinkingLevel);
     const ws = await services.workspace(input.workspaceId);
     const schedule = normalizeSchedule(input.schedule, Date.now(), true);
     if (schedule.kind === "multiple" && input.nextAt !== nextAt(schedule, Date.now()))
@@ -296,6 +316,7 @@ export function createCronScheduler(
       createdAt: input.createdAt,
       updatedAt: input.updatedAt,
     };
+    if (input.antigravityConfig) job.antigravityConfig = true;
     if (input.model !== undefined) job.model = input.model;
     if (input.thinkingLevel !== undefined) job.thinkingLevel = input.thinkingLevel;
     if (input.nextAt !== undefined) job.nextAt = input.nextAt;
@@ -310,7 +331,16 @@ export function createCronScheduler(
   };
   const updateJob = async (id: string, input: Partial<CronJobInput>) => {
     validateDelivery(input.delivery);
-    modelChange(input.model, input.thinkingLevel);
+    const previous =
+      input.model !== undefined || input.thinkingLevel !== undefined ? await getJob(id) : undefined;
+    const nextModel = input.model ?? previous?.model;
+    const effort =
+      input.thinkingLevel !== undefined
+        ? input.thinkingLevel || undefined
+        : !previous?.antigravityConfig && isAntigravityModel(previous?.model)
+          ? undefined
+          : previous?.thinkingLevel;
+    if (previous) await validateSelection(nextModel, effort);
     const title = input.title !== undefined ? jobTitle(input.title) : undefined;
     const ws = input.workspaceId ? await services.workspace(input.workspaceId) : undefined;
     const now = Date.now();
@@ -325,8 +355,18 @@ export function createCronScheduler(
         job.prompt = input.prompt;
       }
       if (input.enabled !== undefined) job.enabled = input.enabled;
-      if (input.model !== undefined) job.model = input.model;
-      if (input.thinkingLevel !== undefined) job.thinkingLevel = input.thinkingLevel;
+      if (previous) {
+        if (
+          previous.model !== job.model ||
+          previous.thinkingLevel !== job.thinkingLevel ||
+          previous.antigravityConfig !== job.antigravityConfig
+        )
+          throw new Error("Cron model changed while validating the update");
+        if (input.model !== undefined) job.model = input.model;
+        if (effort === undefined) delete job.thinkingLevel;
+        else job.thinkingLevel = effort;
+        job.antigravityConfig = true;
+      }
       if (input.delivery !== undefined) job.delivery = input.delivery;
       if (ws) job.workspaceId = ws.id;
       if (schedule) job.schedule = schedule;
@@ -393,7 +433,8 @@ export function createCronScheduler(
       ),
       thinkingLevel: Type.Optional(
         Type.String({
-          description: "Pi thinking level; Antigravity embeds effort in its model ID.",
+          description:
+            "Select a supported effort from the model's thinkingLevels; omit for Antigravity models without one. Use an empty string on update to clear the override.",
         }),
       ),
       limit: Type.Optional(Type.Number()),

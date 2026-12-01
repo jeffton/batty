@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { AppConfig } from "./config";
 import { DEFAULT_THINKING_LEVELS, stateDirPath, type DefaultThinkingLevel } from "./options";
+import { ANTIGRAVITY } from "./antigravity-effort";
 
 export interface BattyAgentSettings {
   defaultProvider?: string;
@@ -192,7 +193,9 @@ export async function loadBattySettings(
   const configuredDefaults: Partial<BattyAgentSettings> = {
     ...(config.defaultProvider ? { defaultProvider: config.defaultProvider } : {}),
     ...(config.defaultModel ? { defaultModel: config.defaultModel } : {}),
-    ...(config.defaultThinkingLevel ? { defaultThinkingLevel: config.defaultThinkingLevel } : {}),
+    ...(config.defaultThinkingLevel && config.defaultProvider !== ANTIGRAVITY
+      ? { defaultThinkingLevel: config.defaultThinkingLevel as DefaultThinkingLevel }
+      : {}),
   };
   const projectSettingsPath = path.join(projectDir, "settings.json");
   const projectSettingsJson = await readJsonObject(projectSettingsPath);

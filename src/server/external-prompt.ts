@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
-import type { ExternalAssistantMessage } from "@earendil-works/pi-durable";
+import type { ExternalAssistantMessage, ExternalTurnRequest } from "@earendil-works/pi-durable";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { attachmentDeliveryReceipt, type PresentedAssistant } from "./message-presentation";
 import { prepareProviderImage } from "./provider-images";
@@ -54,6 +54,7 @@ export async function externalPrompt(
   modelId: string,
   cwd: string,
   effort?: string,
+  continuation?: ExternalTurnRequest["externalContinuation"],
 ) {
   const system = getCurrentSystemPrompt(messages);
   const history = messages.filter((message) => message.role !== "system");
@@ -65,6 +66,28 @@ export async function externalPrompt(
     .digest("hex");
   const last = history.findLastIndex((message) => message.role === "assistant");
   const anchor = history[last] as ExternalAssistantMessage | undefined;
+  const receipt = history[last + 1];
+  if (
+    continuation?.contextKey === contextKey &&
+    continuation.modelId === modelId &&
+    continuation.cwd === cwd &&
+    anchor?.stopReason === "toolUse" &&
+    receipt?.role === "toolResult" &&
+    receipt.toolCallId === continuation.toolCallId &&
+    receipt === history.at(-1)
+  ) {
+    return {
+      sessionId: continuation.sessionId,
+      contextKey,
+      prompt: [
+        {
+          type: "text" as const,
+          text: "Continue the outstanding task. This is the committed result of the Batty tool you just called, with its images below. Do not repeat the call to retrieve these images.",
+        },
+        ...(await renderMessages([receipt])),
+      ],
+    };
+  }
   if (
     previous?.externalSessionId &&
     previous.externalCwd === cwd &&

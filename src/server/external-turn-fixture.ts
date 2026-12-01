@@ -24,7 +24,9 @@ export async function fixture(
   extensions: readonly Extension[] = [],
   withOrchestration = false,
   restartOnImage?: true,
-  replay?: Pick<ExternalTurnRunner, "replayable" | "cleanup"> & { restartLimit?: number },
+  replay?: Pick<ExternalTurnRunner, "replayable" | "resumeAfterImage" | "cleanup"> & {
+    restartLimit?: number;
+  },
 ) {
   const directory = await mkdtemp(join(tmpdir(), "batty-external-turn-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
@@ -64,6 +66,7 @@ export async function fixture(
           run,
           restartOnImage,
           replayable: replay?.replayable,
+          resumeAfterImage: replay?.resumeAfterImage,
           cleanup: replay?.cleanup,
         },
         settings: {

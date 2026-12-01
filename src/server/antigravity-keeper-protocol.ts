@@ -25,7 +25,7 @@ export type KeeperReceipt =
   | { status: "done"; result: AntigravityTurnResult; contextUsage?: { used: number; size: number } }
   | { status: "failed"; error: string }
   | { status: "stopped" }
-  | { status: "boundary" }
+  | { status: "boundary"; sessionId?: string }
   | { status: "mcp-deadline"; toolIds: string[] };
 
 export type KeeperToolReply =

@@ -127,7 +127,7 @@ async function runTurn(
       checkStop();
       signal.throwIfAborted();
       toolSignal.throwIfAborted();
-      if ("terminate" in reply) return abortTool(boundaryStop);
+      if ("terminate" in reply) return abortTurn(boundaryStop);
       if ("error" in reply) return abortTool(new Error(reply.error));
       await deliver(reply.result);
     } catch (error) {
@@ -163,6 +163,8 @@ async function runTurn(
         if (!signal.aborted) emit({ type: "usage", usage });
       },
     });
+    if (signal.reason === boundaryStop && result.stopReason === "cancelled")
+      return { status: "boundary", sessionId: result.sessionId };
     signal.throwIfAborted();
     if (activeCalls.size) throw new Error("Antigravity ended with pending Batty tools");
     if (result.stopReason === "cancelled") throw new Error("Antigravity turn cancelled");

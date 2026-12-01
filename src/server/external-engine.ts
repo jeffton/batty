@@ -57,6 +57,7 @@ async function applyKeeperEvent(
           },
         };
     await writeReceipt(replyFile, reply);
+    return applied.terminate;
   } else if (event.seq > turn.cursor) {
     if (event.type === "text") await turn.applyEvent(event);
     else {
@@ -101,6 +102,7 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
   const monitor = setInterval(checkCancelled, SPOOL_INTERVAL_MS).unref();
   const events = readKeeperEvents(directory);
   let committedToolSeq: number | undefined;
+  let boundaryEventSeq = turn.boundaryEventSeq;
   try {
     while (true) {
       turn.signal.throwIfAborted();
@@ -111,6 +113,7 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
       }
       for await (const event of events(turn.cursor)) {
         turn.signal.throwIfAborted();
+        if (boundaryEventSeq !== undefined && event.seq > boundaryEventSeq) continue;
         checkCancelled();
         if (
           event.type === "tool" &&
@@ -128,8 +131,11 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
           event.seq !== turn.pendingEventSeq
         )
           continue;
-        await applyKeeperEvent(turn, directory, event, cancel.signal);
-        if (event.type === "tool") committedToolSeq = event.seq;
+        const endsRound = await applyKeeperEvent(turn, directory, event, cancel.signal);
+        if (event.type === "tool") {
+          committedToolSeq = event.seq;
+          if (endsRound) boundaryEventSeq = event.seq;
+        }
       }
       if (terminal) {
         switch (terminal.status) {
@@ -138,7 +144,14 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
           case "stopped":
             throw new Error("Antigravity turn stopped");
           case "boundary":
-            return;
+            return terminal.sessionId
+              ? {
+                  imageBoundarySession: {
+                    sessionId: terminal.sessionId,
+                    contextKey: owner.contextKey,
+                  },
+                }
+              : undefined;
           case "mcp-deadline":
             if (
               committedToolSeq !== undefined &&
@@ -174,6 +187,7 @@ export function createExternalEngine(
   return {
     matches: ({ provider }) => provider === ANTIGRAVITY,
     restartOnImage: true,
+    resumeAfterImage: true,
     replayable: true,
     cleanup: (id) => releaseKeeper(keeperDirectory(root, id)),
     async run(turn) {
@@ -191,6 +205,7 @@ export function createExternalEngine(
           modelId,
           turn.cwd,
           effort,
+          turn.externalContinuation,
         );
         const tools = turn.tools.map(({ name, description, parameters }) => ({
           name,

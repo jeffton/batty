@@ -36,6 +36,7 @@ const update = (kind, data) =>
 const text = (value) => update("agent_message_chunk", { content: { type: "text", text: value } });
 let mcpUrl;
 let promptId;
+let boundaryMode;
 let cancelWhen;
 let deadline;
 let parallel;
@@ -92,7 +93,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/prompt":
       assert.equal(effort.currentValue, "test-effort");
       promptId = id;
-      deadline = params.prompt[0].text === "deadline";
+      boundaryMode = params.prompt[0].text;
+      deadline = boundaryMode === "deadline";
       cancelWhen = deadline || params.prompt[0].text === "cancel" ? params.prompt[1].text : undefined;
       parallel = deadline || params.prompt[0].text === "parallel";
       text(String(process.pid));
@@ -102,7 +104,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       } });
       return;
     case "session/cancel":
-      return reply(promptId, { stopReason: "cancelled" });
+      if (boundaryMode === "no-cancel-ack") return;
+      return reply(promptId, { stopReason: boundaryMode === "end-without-cancel" ? "end_turn" : "cancelled" });
     case undefined:
       assert.equal(id, "native");
       assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "deny" } });
@@ -235,7 +238,7 @@ test.skipIf(process.platform === "win32").each<{
   reply: KeeperToolReply;
   expected: KeeperReceipt;
 }>([
-  { reply: { terminate: true }, expected: { status: "boundary" } },
+  { reply: { terminate: true }, expected: { status: "boundary", sessionId: "fixture" } },
   {
     reply: { error: "Tool outcome unknown; not repeated" },
     expected: { status: "failed", error: "Tool outcome unknown; not repeated" },
@@ -250,6 +253,15 @@ test.skipIf(process.platform === "win32").each<{
     }),
 );
 
+test.skipIf(process.platform === "win32").each(["no-cancel-ack", "end-without-cancel"])(
+  "commits the tool boundary without reusing an unconfirmed ACP session: %s",
+  (mode) =>
+    withKeeper(mode, async ({ pendingTool, readReceipt, reply }) => {
+      await reply((await pendingTool()).id, { terminate: true });
+      expect(await waitFor(readReceipt)).toEqual({ status: "boundary" });
+    }),
+);
+
 test.skipIf(process.platform === "win32")("invalidates other requests at a Batty boundary", () =>
   withKeeper("parallel", async ({ directory, readReceipt, events, reply }) => {
     const [first] = await waitFor(async () => {
@@ -258,7 +270,7 @@ test.skipIf(process.platform === "win32")("invalidates other requests at a Batty
     });
     await reply(first!.id, { terminate: true });
     await waitFor(() => readOptional(join(directory, KEEPER_CANCEL_TOOLS)));
-    expect(await waitFor(readReceipt)).toEqual({ status: "boundary" });
+    expect(await waitFor(readReceipt)).toEqual({ status: "boundary", sessionId: "fixture" });
     expect((await events()).map(({ type }) => type)).toEqual(["text", "tool", "tool"]);
   }),
 );

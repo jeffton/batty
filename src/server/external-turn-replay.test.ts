@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { appendFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
@@ -12,9 +12,23 @@ import {
   type ExternalTurnRequest,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { readKeeperEvents } from "./antigravity-job";
-import { KEEPER_EVENTS, type KeeperEvent } from "./antigravity-keeper-protocol";
+import {
+  keeperDirectory,
+  processIdentity,
+  readKeeperEvents,
+  readReceipt,
+  writeReceipt,
+} from "./antigravity-job";
+import {
+  KEEPER_CANCEL_TOOLS,
+  KEEPER_EVENTS,
+  KEEPER_RECEIPT,
+  keeperToolReplyName,
+  type KeeperEvent,
+} from "./antigravity-keeper-protocol";
 import { persistentBashOperations } from "./durable-bash";
+import { createExternalEngine } from "./external-engine";
+import { externalPrompt } from "./external-prompt";
 import { fixture, image, stopWhenAborted, submit } from "./external-turn-fixture";
 
 test("replay restores the same generation, deduplicates a tool reply and preserves text and usage", async () => {
@@ -117,6 +131,127 @@ test("replay restores the same generation, deduplicates a tool reply and preserv
     usage: { input: 5, output: 7, totalTokens: 12 },
   });
   expect(messages.filter((message) => message.role === "toolResult")).toHaveLength(1);
+});
+
+test("restart at a committed image waits for native cancellation and reopens with only that image", async () => {
+  const committed = Promise.withResolvers<string>();
+  const screenshot = { ...image, data: "aQ==" };
+  const extension = defineExtension({
+    name: "external-image-continuation",
+    tools: [
+      defineTool({
+        name: "capture",
+        description: "Capture an image once per requested angle",
+        parameters: Type.Object({}),
+        execute: async () => ({
+          output: [++captures === 1 ? image : screenshot],
+        }),
+      }),
+    ],
+  });
+  const capture = { seq: 1, type: "tool", name: "capture", callId: "image", args: {} } as const;
+  const sessionId = "one-session-for-all-angles";
+  let captures = 0;
+  let rounds = 0;
+  let keeperRoot: string;
+  let engine: ReturnType<typeof createExternalEngine>;
+  async function stageKeeper(request: ExternalTurnRequest, contextKey: string) {
+    const directory = keeperDirectory(keeperRoot, request.runId);
+    await mkdir(directory, { recursive: true });
+    await writeReceipt(join(directory, "owner.json"), {
+      ...processIdentity(process.pid),
+      contextKey,
+      taskId: request.taskId,
+    });
+    await writeFile(
+      join(directory, KEEPER_EVENTS),
+      [
+        { ...capture, id: "image" },
+        { seq: 2, type: "text", delta: "Late text", kind: "message" },
+        { ...capture, seq: 3, id: "sibling" },
+      ]
+        .map((event) => `${JSON.stringify(event)}\n`)
+        .join(""),
+    );
+    await writeReceipt(join(directory, KEEPER_RECEIPT), { status: "boundary", sessionId });
+    return directory;
+  }
+  async function followKeeper(request: ExternalTurnRequest, contextKey: string) {
+    const result = await engine.run({ ...request, recovering: true });
+    expect(result).toEqual({ imageBoundarySession: { sessionId, contextKey } });
+    const directory = keeperDirectory(keeperRoot, request.runId);
+    expect(await readReceipt(join(directory, keeperToolReplyName("image")))).toEqual({
+      terminate: true,
+    });
+    expect(await readReceipt(join(directory, keeperToolReplyName("sibling")))).toBeUndefined();
+    return result;
+  }
+  const f = await fixture(
+    async (request) => {
+      const { messages, previousAnswer, model, cwd, externalContinuation } = request;
+      const prompt = await externalPrompt(
+        messages,
+        previousAnswer,
+        model.modelId,
+        cwd!,
+        undefined,
+        externalContinuation,
+      );
+      if (request.recovering) {
+        expect(request.runId).toBe(await committed.promise);
+        expect(request.boundaryEventSeq).toBe(1);
+        return followKeeper(request, prompt.contextKey);
+      }
+      if (++rounds === 1) {
+        expect(prompt.sessionId).toBeUndefined();
+        expect((await request.applyEvent(capture)).terminate).toBe(true);
+        const directory = await stageKeeper(request, prompt.contextKey);
+        await writeFile(join(directory, KEEPER_CANCEL_TOOLS), "");
+        await writeReceipt(join(directory, keeperToolReplyName("image")), { terminate: true });
+        committed.resolve(request.runId);
+        await stopWhenAborted(request.signal);
+        return;
+      }
+      expect(prompt.sessionId).toBe(sessionId);
+      expect(prompt.prompt[0]).toMatchObject({ text: /committed result/ });
+      expect(JSON.stringify(prompt.prompt)).not.toMatch(/First and second angles|Late text/);
+      expect(prompt.prompt.filter(({ type }) => type === "image")).toEqual([
+        rounds === 2 ? image : screenshot,
+      ]);
+      if (rounds === 3) {
+        await request.applyEvent({ seq: 1, type: "text", delta: "Both angles reviewed" });
+        return { sessionId };
+      }
+      expect(request.boundaryEventSeq).toBeUndefined();
+      await stageKeeper(request, prompt.contextKey);
+      return followKeeper(request, prompt.contextKey);
+    },
+    [extension],
+    false,
+    true,
+    { replayable: true, resumeAfterImage: true },
+  );
+  keeperRoot = join(f.directory, "keepers");
+  engine = createExternalEngine(
+    keeperRoot,
+    () => {},
+    () => true,
+  );
+  let state = await f.open();
+  const turn = await submit(state.main, "First and second angles");
+  await committed.promise;
+  await state.close();
+  state = await f.open();
+  state.harness.resume();
+  expect(await (await state.harness.submission(turn.id, context))!.wait(context)).toMatchObject({
+    status: "done",
+  });
+  expect(rounds).toBe(3);
+  expect(captures).toBe(2);
+  expect((await state.main.context(context)).messages.at(-1)).toMatchObject({
+    role: "assistant",
+    content: [{ type: "text", text: "Both angles reviewed" }],
+  });
 });
 
 test("a transport that lost its MCP wait can continue from the committed tool result", async () => {

@@ -20,8 +20,8 @@ Do not attempt direct file access, command execution, web access or native
 delegation. Use the corresponding Batty tools when present.
 `;
 
-export async function createAntigravityWorkspace() {
-  const cwd = await mkdtemp(join(tmpdir(), "batty-antigravity-"));
+export async function createAntigravityWorkspace(root = tmpdir()) {
+  const cwd = await mkdtemp(join(root, "batty-antigravity-"));
   const directory = join(cwd, ".agents", "agents", agent);
   const close = () => rm(cwd, { force: true, recursive: true });
   try {

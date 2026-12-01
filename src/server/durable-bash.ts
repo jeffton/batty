@@ -67,15 +67,20 @@ export function persistentBashOperations(jobsDir: string, taskId: string): BashO
         });
       });
       supervisor.unref();
-      let position = 0;
-      while (true) {
-        options.signal?.throwIfAborted();
-        let receipt: { status: string; exitCode: number; supervisorPid?: number } | undefined;
+      const receiptPath = path.join(directory, "receipt.json");
+      async function readReceipt(): Promise<
+        { status: string; exitCode: number; supervisorPid?: number } | undefined
+      > {
         try {
-          receipt = JSON.parse(await fs.readFile(path.join(directory, "receipt.json"), "utf8"));
+          return JSON.parse(await fs.readFile(receiptPath, "utf8"));
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
+      }
+      let position = 0;
+      while (true) {
+        options.signal?.throwIfAborted();
+        const receipt = await readReceipt();
         try {
           const file = await fs.open(path.join(directory, "output"), "r");
           try {
@@ -96,7 +101,9 @@ export function persistentBashOperations(jobsDir: string, taskId: string): BashO
         if (receipt?.supervisorPid) {
           try {
             process.kill(receipt.supervisorPid, 0);
-          } catch {
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+            if ((await readReceipt())?.status === "done") continue;
             throw new Error(`Bash supervisor died without completing receipt: ${directory}`);
           }
         }

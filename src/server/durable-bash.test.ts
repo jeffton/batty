@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, test, vi } from "vite-plus/test";
 import * as childProcess from "node:child_process";
+import { appendFileSync, renameSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -31,6 +32,37 @@ test("failed stdin delivery rejects instead of polling for a missing receipt", a
   } finally {
     mock.mockImplementation(spawn);
     await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reads the terminal receipt and drains output written as the supervisor exits", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-bash-receipt-race-"));
+  const identity = "completed-between-receipt-and-probe";
+  const directory = path.join(root, bashJobKey(identity));
+  const output = path.join(directory, "output");
+  const receipt = path.join(directory, "receipt.json");
+  try {
+    await fs.mkdir(path.join(directory, "claim"), { recursive: true });
+    await fs.writeFile(output, "start\n");
+    await fs.writeFile(receipt, JSON.stringify({ status: "running", supervisorPid: process.pid }));
+    const probe = vi.spyOn(process, "kill").mockImplementationOnce(() => {
+      appendFileSync(output, "end\n");
+      writeFileSync(receipt + ".tmp", JSON.stringify({ status: "done", exitCode: 42 }));
+      renameSync(receipt + ".tmp", receipt);
+      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+    });
+    try {
+      let collected = "";
+      const result = await persistentBashOperations(root, identity).exec("exit 1", root, {
+        onData: (data) => (collected += data),
+      });
+      expect(result.exitCode).toBe(42);
+      expect(collected).toBe("start\nend\n");
+    } finally {
+      probe.mockRestore();
+    }
+  } finally {
+    await fs.rm(root, { force: true, recursive: true });
   }
 });
 

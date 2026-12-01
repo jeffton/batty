@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
@@ -11,6 +12,8 @@ import {
   type ExternalTurnRequest,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { readKeeperEvents } from "./antigravity-job";
+import { KEEPER_EVENTS, type KeeperEvent } from "./antigravity-keeper-protocol";
 import { persistentBashOperations } from "./durable-bash";
 import { fixture, image, stopWhenAborted, submit } from "./external-turn-fixture";
 
@@ -182,6 +185,65 @@ test("a transport cannot request a tool continuation without a receipt", async (
   expect(await (await harness.submission(turn.id, context))!.wait(context)).toMatchObject({
     status: "unanswered",
     reason: "model_error",
+  });
+});
+
+test("text spans advance the durable cursor atomically and replay only unseen UTF-8 output", async () => {
+  const chunks = 500;
+  const partial = Promise.withResolvers<void>();
+  let spool!: string;
+  let writes = 0;
+  const f = await fixture(
+    async (request) => {
+      const db = new DatabaseSync(join(f.directory, "session.sqlite"));
+      try {
+        const seq = () =>
+          db.prepare("SELECT next_seq AS n FROM durable_metadata").get()?.n as number;
+        const before = seq();
+        const read = readKeeperEvents(f.directory);
+        for await (const event of read(request.cursor)) {
+          if (event.type !== "text") throw new Error("expected text");
+          await request.applyEvent(event);
+        }
+        if (!request.recovering) {
+          writes = seq() - before;
+          partial.resolve();
+          await stopWhenAborted(request.signal);
+        }
+      } finally {
+        db.close();
+      }
+    },
+    [],
+    false,
+    undefined,
+    { replayable: true },
+  );
+  spool = join(f.directory, KEEPER_EVENTS);
+  const text = (seq: number, kind: "message" | "thought", delta: string) =>
+    JSON.stringify({ seq, type: "text", kind, delta } satisfies KeeperEvent) + "\n";
+  await writeFile(
+    spool,
+    Array.from({ length: chunks }, (_, i) => text(i + 1, "thought", "å")).join(""),
+  );
+  let state = await f.open();
+  const turn = await submit(state.main, "Stream text");
+  await partial.promise;
+  await state.close();
+  expect(writes).toBe(1);
+  await appendFile(
+    spool,
+    text(chunks + 1, "thought", " igen") + text(chunks + 2, "message", "Svar"),
+  );
+  state = await f.open();
+  expect(await (await state.harness.submission(turn.id, context))!.wait(context)).toMatchObject({
+    status: "done",
+  });
+  expect((await state.main.context(context)).messages.at(-1)).toMatchObject({
+    content: [
+      { type: "thinking", thinking: "å".repeat(chunks) + " igen" },
+      { type: "text", text: "Svar" },
+    ],
   });
 });
 

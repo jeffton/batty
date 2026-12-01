@@ -1,5 +1,5 @@
-import { appendFileSync, closeSync, openSync, statSync, writeFileSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { appendFileSync, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { runAntigravityTurn } from "./antigravity-acp";
@@ -8,6 +8,7 @@ import {
   KEEPER_EVENTS,
   KEEPER_DEADLINE,
   KEEPER_RECEIPT,
+  KEEPER_RELEASE,
   KEEPER_STOP,
   keeperToolReplyName,
   type KeeperEventData,
@@ -42,6 +43,7 @@ async function runTurn(
   const boundary = new AbortController();
   const { signal } = boundary;
   const stopPath = join(directory, KEEPER_STOP);
+  const releasePath = join(directory, KEEPER_RELEASE);
   const permissions = new Set(tools.map(({ name }) => `mcp_batty_${name}`));
   let contextUsage: { used: number; size: number } | undefined;
   let idle: NodeJS.Timeout | undefined;
@@ -81,7 +83,11 @@ async function runTurn(
 
   function checkStop() {
     try {
-      if (statSync(stopPath, { throwIfNoEntry: false })) abortTurn(userStop);
+      if (
+        statSync(stopPath, { throwIfNoEntry: false }) ||
+        statSync(releasePath, { throwIfNoEntry: false })
+      )
+        abortTurn(userStop);
     } catch (error) {
       abortTurn(error);
     }
@@ -139,6 +145,7 @@ async function runTurn(
     progress();
     const result = await runAntigravityTurn({
       ...request,
+      workspaceRoot: directory,
       mcpServers: [bridge.mcpServer],
       signal,
       allowTool: ({ name }) => name !== undefined && permissions.has(name),
@@ -196,6 +203,8 @@ async function main(directory: string) {
   const path = join(directory, KEEPER_RECEIPT);
   await writeFile(path + ".tmp", JSON.stringify(receipt), { mode: 0o600, flag: "wx" });
   await rename(path + ".tmp", path);
+  if (existsSync(join(directory, KEEPER_RELEASE)))
+    await rm(directory, { recursive: true, force: true });
 }
 
 await main(process.argv[2]!);

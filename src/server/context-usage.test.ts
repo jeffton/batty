@@ -74,6 +74,16 @@ test("context uses the last request, including cached tokens, independently of h
       contextPercent: 20,
       contextWindow: 20000,
     });
+    await append([response({}, { ...externalAnswer, stopReason: "toolUse" })]);
+    await append([{ role: "toolResult", content: [{ type: "text", text: "result" }] }]);
+    expect((await index.contextUsage(1, external)).contextTokens).toBe(4000);
+    await append([response({ input: 5 })]);
+    await append([response({}, { ...externalAnswer, stopReason: "toolUse" })]);
+    expect((await index.contextUsage(1, external)).contextTokens).toBeNull();
+    await append([
+      response({}, { ...externalAnswer, externalContextUsage: { used: 4000, size: 0 } }),
+    ]);
+    expect((await index.contextUsage(1, external)).contextTokens).toBeNull();
     const plan = await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN
       SELECT record FROM entries e WHERE e.conversation_id = 1 AND EXISTS (
         SELECT 1 FROM json_each(json_extract(e.record, '$.model')) m

@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { TaskId } from "@earendil-works/pi-durable";
 import { antigravityEnvironment } from "./antigravity-transport";
@@ -11,6 +10,7 @@ import { ANTIGRAVITY_DISABLED } from "./external-models";
 import {
   KEEPER_EVENTS,
   KEEPER_RECEIPT,
+  KEEPER_RELEASE,
   KEEPER_STOP,
   type KeeperEvent,
   type KeeperReceipt,
@@ -34,7 +34,8 @@ export async function writeReceipt(file: string, value: unknown) {
   await rename(file + ".tmp", file);
 }
 
-type JobOwner = { pid: number; birth?: string; contextKey: string; taskId: TaskId };
+type ProcessIdentity = { pid: number; birth?: string };
+type JobOwner = ProcessIdentity & { contextKey: string; taskId: TaskId };
 
 function linuxBirth(pid: number) {
   try {
@@ -46,7 +47,11 @@ function linuxBirth(pid: number) {
   }
 }
 
-export function keeperAlive(owner: JobOwner) {
+export function processIdentity(pid: number): ProcessIdentity {
+  return { pid, birth: process.platform === "linux" ? linuxBirth(pid) : undefined };
+}
+
+export function keeperAlive(owner: ProcessIdentity) {
   if (process.platform === "linux") return !!owner.birth && linuxBirth(owner.pid) === owner.birth;
   try {
     process.kill(owner.pid, 0);
@@ -83,10 +88,8 @@ export async function startKeeper(
     input.once("error", reject);
     child.once("spawn", () => {
       void (async () => {
-        const pid = child.pid!;
         await writeReceipt(join(directory, "owner.json"), {
-          pid,
-          birth: process.platform === "linux" ? linuxBirth(pid) : undefined,
+          ...processIdentity(child.pid!),
           contextKey,
           taskId,
         } satisfies JobOwner);
@@ -96,29 +99,35 @@ export async function startKeeper(
   });
   try {
     await sending;
+  } catch (error) {
+    child.kill("SIGKILL");
+    throw error;
   } finally {
     input.destroy();
     child.unref();
   }
 }
 
-export async function stopKeeper(directory: string) {
+async function signalKeeper(directory: string, marker: string) {
   try {
-    await writeFile(join(directory, KEEPER_STOP), "", { mode: 0o600 });
+    await writeFile(join(directory, marker), "", { mode: 0o600 });
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return false;
   }
 }
 
+export const stopKeeper = (directory: string) => signalKeeper(directory, KEEPER_STOP);
+
 export async function releaseKeeper(directory: string) {
-  if (!existsSync(directory)) return;
-  if (!(await terminalReceipt(directory))) {
-    await stopKeeper(directory);
-    const owner = await jobOwner(directory);
-    while (owner && keeperAlive(owner) && !(await terminalReceipt(directory)))
-      await delay(SPOOL_INTERVAL_MS);
+  if (!(await signalKeeper(directory, KEEPER_RELEASE))) return;
+  const owner = await jobOwner(directory);
+  if (!owner || !keeperAlive(owner) || (await terminalReceipt(directory))) {
+    await rm(directory, { recursive: true, force: true });
+    return;
   }
-  await rm(directory, { recursive: true, force: true });
+  await stopKeeper(directory);
 }
 
 export async function releaseFinishedKeepers(
@@ -134,9 +143,11 @@ export async function releaseFinishedKeepers(
   }
 }
 
+type KeeperTextSpan = Extract<KeeperEvent, { type: "text" }> & { fromSeq: number };
+
 export function readKeeperEvents(directory: string) {
   let position = 0;
-  return async function* (): AsyncGenerator<KeeperEvent> {
+  return async function* (cursor: number): AsyncGenerator<KeeperEvent | KeeperTextSpan> {
     let file;
     try {
       file = await open(join(directory, KEEPER_EVENTS));
@@ -154,14 +165,28 @@ export function readKeeperEvents(directory: string) {
         encoding: "utf8",
       });
       let pending = "";
+      let span: KeeperTextSpan | undefined;
       for await (const chunk of stream) {
         const lines = (pending + chunk).split("\n");
         pending = lines.pop()!;
         for (const line of lines) {
           position += Buffer.byteLength(line) + 1;
-          yield JSON.parse(line) as KeeperEvent;
+          const event = JSON.parse(line) as KeeperEvent;
+          if (event.seq <= cursor && event.type !== "tool") continue;
+          if (event.type === "text" && span?.kind === event.kind && span.seq + 1 === event.seq) {
+            span.seq = event.seq;
+            span.delta += event.delta;
+          } else {
+            if (span) yield span;
+            if (event.type === "text") span = { ...event, fromSeq: event.seq };
+            else {
+              span = undefined;
+              yield event;
+            }
+          }
         }
       }
+      if (span) yield span;
     } finally {
       await file.close();
     }

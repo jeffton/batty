@@ -34,6 +34,7 @@ export type KeeperToolReply =
 
 export const KEEPER_EVENTS = "events.jsonl";
 export const KEEPER_RECEIPT = "receipt.json";
+export const KEEPER_RELEASE = "release";
 export const KEEPER_STOP = "stop";
 export const KEEPER_DEADLINE = "mcp-deadline";
 export const KEEPER_CANCEL_TOOLS = "cancel-tools";

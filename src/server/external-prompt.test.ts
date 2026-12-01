@@ -12,6 +12,7 @@ const cwd = "/fixture";
 
 test("resume sends only new inputs and images; changed memory, workspace or intervening engine rehydrates current history", async () => {
   const past = await externalPrompt([system, memory], undefined, model, cwd);
+  expect(past.prompt[1]).toMatchObject({ type: "text", text: /^\n\n\{"role":"user"/ });
   const answer: ExternalAssistantMessage = {
     ...fauxAssistantMessage("previous answer"),
     api: "external-harness",

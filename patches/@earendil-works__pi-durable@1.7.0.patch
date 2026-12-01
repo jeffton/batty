@@ -245,7 +245,7 @@ index 0000000000000000000000000000000000000000..72768fea3a59df7073300476d7f41278
 +        }
 +        if (state.receipt?.interrupted !== undefined)
 +            throw new Error(state.receipt.interrupted);
-+        if (boundary !== undefined || seq !== state.cursor + 1)
++        if (boundary !== undefined || (event.type === "text" ? event.fromSeq ?? seq : seq) !== state.cursor + 1)
 +            throw new Error(`Unexpected external turn event ${seq} after ${state.cursor}`);
 +        if (state.pending !== undefined && (event.type !== "tool" || event.callId !== state.pending.callId))
 +            throw new Error(`External turn event ${seq} does not match the admitted tool`);
@@ -889,7 +889,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..8902507ee75f1526213406febeaefe4e
 +    readonly externalContextUsage?: { readonly used: number; readonly size: number };
 +};
 +export type ExternalTurnEvent =
-+    | { readonly seq: number; readonly type: "text"; readonly delta: string; readonly kind?: "message" | "thought" }
++    | { readonly seq: number; readonly type: "text"; readonly fromSeq?: number; readonly delta: string; readonly kind?: "message" | "thought" }
 +    | { readonly seq: number; readonly type: "usage"; readonly usage: Usage }
 +    | { readonly seq: number; readonly type: "tool"; readonly callId: string; readonly name: string; readonly args: Record<string, unknown> };
 +export type ExternalTurnToolReply = { result: ToolResultMessage; terminate: boolean };

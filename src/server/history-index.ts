@@ -53,9 +53,14 @@ export async function createHistoryIndex(db: SqliteDatabase) {
       conversationId: number,
       model?: { provider: string; id: string; contextWindow?: number },
     ) {
-      // Read the latest request's provider measurement, independently of the
-      // displayed history page. Never sum usage across turns or count cache hits
-      // as free context: Pi normalizes input/cacheRead/cacheWrite as disjoint.
+      const unknown = { contextTokens: null, contextPercent: null };
+      if (!model) return unknown;
+      const external = model.contextWindow === undefined;
+      const assistant = (alias: string) => `json_extract(${alias}.value, '$.role') = 'assistant'
+        AND NOT (json_extract(${alias}.value, '$.stopReason') IS 'toolUse'
+          AND json_extract(${alias}.value, '$.provider') IS ?2
+          AND json_extract(${alias}.value, '$.model') IS ?3
+          AND json_extract(${alias}.value, '$.externalContextUsage') IS NULL)`;
       const row = await db.get<{
         provider: string;
         model: string;
@@ -69,17 +74,17 @@ export async function createHistoryIndex(db: SqliteDatabase) {
           json_extract(message.value, '$.usage') AS usage,
           json_extract(message.value, '$.externalContextUsage') AS externalContext
          FROM (SELECT json_extract(e.record, '$.model') AS messages FROM entries e
-           WHERE e.conversation_id = ? AND EXISTS (
+           WHERE e.conversation_id = ?1 AND EXISTS (
              SELECT 1 FROM json_each(json_extract(e.record, '$.model')) candidate
-             WHERE json_extract(candidate.value, '$.role') = 'assistant')
+             WHERE ${assistant("candidate")})
            ORDER BY e.id DESC LIMIT 1) latest, json_each(latest.messages) message
-         WHERE json_extract(message.value, '$.role') = 'assistant'
+         WHERE ${assistant("message")}
          ORDER BY CAST(message.key AS INTEGER) DESC LIMIT 1`,
         conversationId,
+        external ? model.provider : null,
+        external ? model.id : null,
       );
-      const unknown = { contextTokens: null, contextPercent: null };
       if (
-        !model ||
         !row?.usage ||
         row.provider !== model.provider ||
         row.model !== model.id ||
@@ -89,6 +94,7 @@ export async function createHistoryIndex(db: SqliteDatabase) {
       if (model.contextWindow === undefined) {
         if (!row.externalContext) return unknown;
         const { used, size } = JSON.parse(row.externalContext) as { used: number; size: number };
+        if (!(size > 0)) return unknown;
         return { contextWindow: size, contextTokens: used, contextPercent: (used / size) * 100 };
       }
       const usage = JSON.parse(row.usage) as {

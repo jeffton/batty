@@ -7,11 +7,13 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
+import { keeperAlive, processIdentity, releaseKeeper, writeReceipt } from "./antigravity-job";
 import {
   KEEPER_CANCEL_TOOLS,
   KEEPER_EVENTS,
   KEEPER_DEADLINE,
   KEEPER_RECEIPT,
+  KEEPER_RELEASE,
   KEEPER_STOP,
   keeperToolReplyName,
   type KeeperEvent,
@@ -123,6 +125,7 @@ async function withKeeper(
   mode: string,
   run: (keeper: {
     directory: string;
+    keeperPid: number;
     pendingTool: () => Promise<Extract<KeeperEvent, { type: "tool" }>>;
     events: () => Promise<KeeperEvent[]>;
     readReceipt: () => Promise<KeeperReceipt | undefined>;
@@ -158,6 +161,7 @@ async function withKeeper(
   try {
     await run({
       directory,
+      keeperPid: child.pid!,
       events,
       pendingTool: () => waitFor(async () => (await events()).find((e) => e.type === "tool")),
       readReceipt: async () => {
@@ -255,6 +259,40 @@ test.skipIf(process.platform === "win32").each(["pre-stop", "active"])(
       expect((await events()).map(({ type }) => type)).toEqual(
         mode === "pre-stop" ? [] : ["text", "tool"],
       );
+    }),
+);
+
+test.skipIf(process.platform !== "linux")(
+  "final cleanup returns while a frozen keeper waits, and the keeper reaps ACP on release",
+  () =>
+    withKeeper("ok", async ({ directory, keeperPid, pendingTool }) => {
+      const owner = processIdentity(keeperPid);
+      await writeReceipt(join(directory, "owner.json"), owner);
+      const tool = await pendingTool();
+      const acp = processIdentity(Number(tool.args.pid));
+      process.kill(keeperPid, "SIGSTOP");
+      try {
+        await waitFor(
+          async () =>
+            /^State:\s+T\b/m.test(await readFile(`/proc/${keeperPid}/status`, "utf8")) || undefined,
+        );
+        expect(keeperAlive(owner)).toBe(true);
+        expect(keeperAlive(acp)).toBe(true);
+        await releaseKeeper(directory);
+        expect(await readFile(join(directory, KEEPER_RELEASE), "utf8")).toBe("");
+        await rm(join(directory, KEEPER_STOP));
+      } finally {
+        process.kill(keeperPid, "SIGCONT");
+      }
+      await waitFor(async () => (keeperAlive(acp) ? undefined : true));
+      await waitFor(async () => {
+        try {
+          await stat(directory);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+          throw error;
+        }
+      });
     }),
 );
 

@@ -44,6 +44,7 @@ export type AntigravityTurnResult = {
 export type AntigravityTurnOptions = {
   prompt: readonly AntigravityPromptBlock[];
   executable?: string;
+  workspaceRoot?: string;
   modelId?: string;
   sessionId?: string;
   mcpServers?: readonly AntigravityMcpServer[];
@@ -109,7 +110,7 @@ export async function runAntigravityTurn(
   options: AntigravityTurnOptions,
 ): Promise<AntigravityTurnResult> {
   options.signal?.throwIfAborted();
-  const workspace = await createAntigravityWorkspace();
+  const workspace = await createAntigravityWorkspace(options.workspaceRoot);
   try {
     options.signal?.throwIfAborted();
     return await runInWorkspace(options, workspace.cwd);

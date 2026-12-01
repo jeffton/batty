@@ -108,7 +108,7 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
         if (await terminalReceipt(directory)) continue;
         return interrupted();
       }
-      for await (const event of events()) {
+      for await (const event of events(turn.cursor)) {
         turn.signal.throwIfAborted();
         checkCancelled();
         if (

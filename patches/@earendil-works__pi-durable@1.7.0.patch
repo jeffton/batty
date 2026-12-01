@@ -31,19 +31,33 @@ index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..f8915f355e9d9a9eb05996311d91d9cf
          cut = candidates.find((candidate) => candidate >= index) ?? candidates.at(-1);
 diff --git a/dist/harness/external-turn.js b/dist/harness/external-turn.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..0cc8006c4184eaf7f0539ff5ad86ba2ca3292618
+index 0000000000000000000000000000000000000000..13bfd1553c76625297967c83d6d99583008db0f7
 --- /dev/null
 +++ b/dist/harness/external-turn.js
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,316 @@
 +import { copyJson } from "@earendil-works/chord/json";
 +import { errorMessage } from "../errors.js";
 +import { LiveDoc, PROGRESS_COMMIT } from "./live.js";
 +import { PartialChanges } from "./partial-changes.js";
++import { closeSignal } from "./scheduler.js";
 +
 +const zeroUsage = () => ({
 +    input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
 +    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 +});
++
++export function externalRunId(taskId, attempt) {
++    return `${taskId}-${attempt}`;
++}
++
++export async function cleanupExternalTurn(runtime, adapter, checkpoint, stop) {
++    try {
++        await adapter?.cleanup?.(externalRunId(runtime.taskId, checkpoint.attempt), { stop });
++    }
++    catch (error) {
++        runtime.report(error);
++    }
++}
 +
 +export async function executeExternalTurn(runtime, adapter, request, context, runTool) {
 +    const { conversationId, taskId } = runtime;
@@ -165,7 +179,9 @@ index 0000000000000000000000000000000000000000..0cc8006c4184eaf7f0539ff5ad86ba2c
 +    let failure;
 +    try {
 +        completed = await adapter.run({
-+            ...input, first, conversationId, taskId, signal: runtime.signal, emitText, callTool,
++            ...input, first, conversationId, taskId, runId: externalRunId(taskId, attempt), cursor: 0,
++            recovering: false, signal: runtime.signal, stopSignal: runtime.signal,
++            applyEvent: notReplayable, emitText, callTool,
 +            setUsage: (measured) => { usage = measured; },
 +        });
 +    }
@@ -180,6 +196,149 @@ index 0000000000000000000000000000000000000000..0cc8006c4184eaf7f0539ff5ad86ba2c
 +    runtime.signal.throwIfAborted();
 +    if (boundary !== undefined)
 +        return { boundary };
++    return externalResult(cwd, message, usage, completed, failure);
++}
++
++export async function executeReplayableExternalTurn(runtime, adapter, request, context, runTool) {
++    const { conversationId, taskId, signal } = runtime;
++    const { attempt, checkpoint, ...input } = request;
++    const { model, thinkingLevel, cwd } = input;
++    const recovering = checkpoint.externalReplay !== undefined;
++    let state = checkpoint.externalReplay;
++
++    const persist = async (change, next) => {
++        await runtime.commit(async (tx) => {
++            await change(tx);
++            return { status: "running", checkpoint: { ...checkpoint, externalStarted: true, externalReplay: next } };
++        }, context);
++        state = next;
++    };
++    if (!recovering) {
++        const live = await runtime.snapshot(LiveDoc, conversationId, context);
++        const first = live.run?.first;
++        await persist(async (tx) => {
++            (await tx.doc(LiveDoc, conversationId)).generation = { attempt };
++        }, { cursor: 0, timestamp: runtime.now(), ...(first === undefined ? {} : { first }) });
++    }
++    const live = await runtime.snapshot(LiveDoc, conversationId, context);
++    let content = live.generation?.message?.content ?? [];
++    const message = (stopReason, extra = {}) => ({
++        role: "assistant", api: "external-harness", provider: model.provider, model: model.modelId,
++        thinkingLevel, timestamp: state.timestamp, stopReason, content: content.map((item) => ({ ...item })),
++        usage: zeroUsage(), ...extra,
++    });
++    let boundary = state.receipt?.endsRound ? state.receipt : undefined;
++    if (state.receipt?.interrupted !== undefined)
++        return { interrupted: state.receipt.interrupted };
++    if (boundary !== undefined)
++        return { boundary };
++
++    async function applyEvent(event, toolSignal) {
++        signal.throwIfAborted();
++        const { seq } = event;
++        if (seq <= state.cursor) {
++            if (event.type !== "tool")
++                return;
++            if (state.receipt?.seq !== seq || state.receipt.callId !== event.callId)
++                throw new Error(`No committed external tool receipt for ${seq}/${event.callId}`);
++            return externalToolReply(runtime, state.receipt, context);
++        }
++        if (state.receipt?.interrupted !== undefined)
++            throw new Error(state.receipt.interrupted);
++        if (boundary !== undefined || seq !== state.cursor + 1)
++            throw new Error(`Unexpected external turn event ${seq} after ${state.cursor}`);
++        if (state.pending !== undefined && (event.type !== "tool" || event.callId !== state.pending.callId))
++            throw new Error(`External turn event ${seq} does not match the admitted tool`);
++        if (event.type === "tool") {
++            const call = {
++                type: "toolCall", id: `external-${taskId}-${attempt}-${seq}`, name: event.name,
++                arguments: copyJson(event.args),
++            };
++            const assistant = message("toolUse");
++            assistant.content.push(call);
++            const receipt = await runTool(assistant, call, toolSignal, {
++                pending: state.pending, seq, callId: event.callId,
++                save: async (change, pending) => {
++                    await persist(change, { ...state, pending });
++                    content = [];
++                },
++            });
++            const { pending: _pending, ...rest } = state;
++            await persist(() => {}, { ...rest, cursor: seq, receipt });
++            if (receipt.endsRound)
++                boundary = receipt;
++            return externalToolReply(runtime, receipt, context);
++        }
++        if (event.type === "usage") {
++            await persist(() => {}, { ...state, cursor: seq, usage: event.usage });
++            return;
++        }
++        const partial = message("stop");
++        const type = event.kind === "thought" ? "thinking" : "text";
++        const last = partial.content.at(-1);
++        if (last?.type === type)
++            last[type] += event.delta;
++        else
++            partial.content.push({ type, [type]: event.delta });
++        const changes = new PartialChanges();
++        changes.observe({ type: type + "_delta", contentIndex: partial.content.length - 1, delta: event.delta });
++        const delta = changes.take(partial);
++        await persist(async (tx) => {
++            const live = await tx.doc(LiveDoc, conversationId);
++            live.generation ??= { attempt };
++            changes.commit(live.generation, partial, delta);
++        }, { ...state, cursor: seq });
++        content = partial.content;
++    }
++
++    const stop = new AbortController();
++    const onAbort = () => {
++        if (!closeSignal(runtime).aborted)
++            stop.abort(signal.reason);
++    };
++    signal.addEventListener("abort", onAbort, { once: true });
++    let completed;
++    let failure;
++    try {
++        signal.throwIfAborted();
++        completed = await adapter.run({
++            ...input, conversationId, taskId, runId: externalRunId(taskId, attempt), first: state.first,
++            cursor: state.cursor, recovering, signal, stopSignal: stop.signal, applyEvent,
++            emitText: useReplay, setUsage: useReplay, callTool: useReplay,
++        });
++    }
++    catch (error) {
++        failure = errorMessage(error);
++    }
++    finally {
++        signal.removeEventListener("abort", onAbort);
++    }
++    signal.throwIfAborted();
++    if (state.receipt?.interrupted !== undefined)
++        return { interrupted: state.receipt.interrupted };
++    if (boundary !== undefined)
++        return { boundary };
++    return externalResult(cwd, message, state.usage ?? zeroUsage(), completed, failure);
++}
++
++async function externalToolReply(runtime, receipt, context) {
++    if (receipt.interrupted !== undefined)
++        throw new Error(receipt.interrupted);
++    const result = (await runtime.entry(receipt.entry, context)).model[0];
++    return { result, terminate: receipt.endsRound };
++}
++
++function notReplayable() {
++    throw new Error("This external runner does not use ordered events");
++}
++
++function useReplay() {
++    throw new Error("Use applyEvent to commit ordered external events");
++}
++
++function externalResult(cwd, message, usage, completed, failure) {
++    if (completed?.interrupted !== undefined)
++        return { interrupted: completed.interrupted };
 +    if (failure !== undefined)
 +        return { message: message("error", { errorMessage: failure, usage }) };
 +    const binding = completed?.sessionId === undefined ? {} : {
@@ -193,20 +352,54 @@ index 0000000000000000000000000000000000000000..0cc8006c4184eaf7f0539ff5ad86ba2c
 +    return { message: message(completed?.stopReason ?? "stop", { usage, ...binding, ...occupancy }) };
 +}
 diff --git a/dist/harness/generation.d.ts b/dist/harness/generation.d.ts
-index ed1f22bfb64bbecaafed01395467919530ca54af..76bb726ad9666f1421dc95c43042291defedf906 100644
+index ed1f22bfb64bbecaafed01395467919530ca54af..6a153f8cf1d19809f6dab7e640273ca4554b4d04 100644
 --- a/dist/harness/generation.d.ts
 +++ b/dist/harness/generation.d.ts
-@@ -16,6 +16,8 @@ export type GenerationCheckpoint = {
+@@ -1,10 +1,31 @@
+ import type { Draft } from "@earendil-works/chord/delta";
+-import type { DeferredHandle, ModelThinkingLevel } from "@earendil-works/pi-ai";
++import type { DeferredHandle, ModelThinkingLevel, Usage } from "@earendil-works/pi-ai";
+ import type { ConversationId, EntryId, SubmissionId, Task, TaskId, Tx } from "../types.ts";
+ import { type LiveState } from "./live.ts";
+ import { type ToolTaskResult } from "./tool.ts";
+ import type { CompactionResult, ConversationStreamOptions, GenerationHooks, ModelRef, RunSummary } from "./types.ts";
+ export type GenerationInput = Record<string, never>;
++type ExternalToolAdmission = {
++    seq: number;
++    callId: string;
++    assistant: EntryId;
++    tool: TaskId<ToolTaskResult>;
++    entry?: EntryId;
++    tasks?: TaskId[];
++};
++type ExternalReplayState = {
++    cursor: number;
++    timestamp: number;
++    first?: EntryId;
++    usage?: Usage;
++    pending?: ExternalToolAdmission;
++    receipt?: Pick<ExternalToolAdmission, "seq" | "callId" | "assistant" | "tool"> & {
++        entry: EntryId;
++        terminate: boolean;
++        endsRound: boolean;
++        interrupted?: string;
++    };
++};
+ export type GenerationCheckpoint = {
+     phase: "prepare";
+     attempt: number;
+@@ -16,6 +37,9 @@ export type GenerationCheckpoint = {
      threshold?: true;
  } | {
      phase: "request";
 +    external?: true;
 +    externalStarted?: true;
++    externalReplay?: ExternalReplayState;
      attempt: number;
      compacted?: TaskId<CompactionResult>;
      model: ModelRef;
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f0297482239 100644
+index cb9461c181f2aba124f5a0e57f8f45251026544f..01266ae9a67d90a20261d2c4152f7ffe5d5620e1 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -6,7 +6,8 @@ import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.j
@@ -214,7 +407,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
  import { addTools, agentHooks, sectionExtension } from "./agent.js";
  import { compactionPolicy, createCompaction, estimateContext, selectCut } from "./compaction.js";
 -import { applyBoundary, hasQueuedReset, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
-+import { executeExternalTurn } from "./external-turn.js";
++import { cleanupExternalTurn, executeExternalTurn, executeReplayableExternalTurn } from "./external-turn.js";
 +import { applyBoundary, hasQueuedReset, InboxDoc, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
  import { cutOffCount, cutOffTooOften, endRun, LiveDoc, PROGRESS_COMMIT, salvageable, } from "./live.js";
  import { PartialChanges } from "./partial-changes.js";
@@ -254,7 +447,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
                  ? thresholdCompaction(view, entries, resolved.contextWindow, compactionPolicy(settings, model, agent.compaction))
                  : undefined;
              if (threshold === "blocking") {
-@@ -114,6 +121,7 @@ export const GenerationTask = defineTask({
+@@ -114,29 +121,45 @@ export const GenerationTask = defineTask({
                      thinkingLevel,
                      streamOptions: settings.stream,
                      cutoff,
@@ -262,15 +455,23 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
                  };
                  return { status: "running", checkpoint: { phase: "request", ...request } };
              }, context);
-@@ -123,9 +131,12 @@ export const GenerationTask = defineTask({
-             if (cutOffTooOften(task, runtime))
-                 return endCutOff(runtime, task, context);
+         },
+         request: async (task, runtime, context) => {
++            const checkpoint = task.state.checkpoint;
+             // Charging the attempt may itself be what keeps failing, such as converting a huge partial: the limit ends it.
+-            if (cutOffTooOften(task, runtime))
+-                return endCutOff(runtime, task, context);
++            if (cutOffTooOften(task, runtime)) {
++                await endCutOff(runtime, task, context);
++                if (checkpoint.externalReplay !== undefined)
++                    await cleanupExternalTurn(runtime, runtime.externalTurn, checkpoint, false);
++                return;
++            }
              // The host stopped while this request was in flight: a failed attempt, not a resend (spec §8.3).
 -            if (task.restarts !== undefined)
 -                return interrupted(runtime, task.state.checkpoint, context);
 -            const { attempt, compacted, model: ref, thinkingLevel, streamOptions, cutoff } = task.state.checkpoint;
-+            const checkpoint = task.state.checkpoint;
-+            if (checkpoint.externalStarted)
++            if (checkpoint.externalStarted && checkpoint.externalReplay === undefined)
 +                return interruptExternal(runtime, context);
 +            if (task.restarts !== undefined && !checkpoint.external)
 +                return interrupted(runtime, checkpoint, context);
@@ -278,19 +479,34 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
              const conversationId = runtime.conversationId;
              // The attempt shown is presentation, stored like progress (`PROGRESS_COMMIT`); converting a partial left by an
              // interrupted attempt appends an entry, which makes the commit immediate.
-@@ -135,8 +146,9 @@ export const GenerationTask = defineTask({
-                 live.generation = { attempt };
-                 return undefined;
-             }, context, PROGRESS_COMMIT);
+-            await runtime.commit(async (tx) => {
+-                const live = await tx.doc(LiveDoc, conversationId);
+-                await convertPartial(tx, live, conversationId);
+-                live.generation = { attempt };
+-                return undefined;
+-            }, context, PROGRESS_COMMIT);
 -            const model = runtime.models.getModel(ref.provider, ref.modelId);
 -            if (model === undefined)
++            if (!external) {
++                await runtime.commit(async (tx) => {
++                    const live = await tx.doc(LiveDoc, conversationId);
++                    await convertPartial(tx, live, conversationId);
++                    live.generation = { attempt };
++                    return undefined;
++                }, context, PROGRESS_COMMIT);
++            }
 +            const model = external ? undefined : runtime.models.getModel(ref.provider, ref.modelId);
 +            const adapter = external ? runtime.externalTurn : undefined;
++            if (checkpoint.externalReplay !== undefined && (adapter?.replayable !== true || !adapter.matches(ref))) {
++                await interruptExternal(runtime, context);
++                await cleanupExternalTurn(runtime, adapter, checkpoint, false);
++                return;
++            }
 +            if (external ? adapter?.matches(ref) !== true : model === undefined)
                  return failNoModel(runtime, ref, context);
              const view = await runtime.context(conversationId, context, { at: cutoff });
              let messages = view.messages;
-@@ -145,6 +157,8 @@ export const GenerationTask = defineTask({
+@@ -145,6 +168,8 @@ export const GenerationTask = defineTask({
                  if (replaced !== undefined)
                      messages = replaced.messages;
              });
@@ -299,7 +515,16 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
              const options = {
                  ...streamOptions,
                  signal: runtime.signal,
-@@ -333,6 +347,118 @@ export const GenerationTask = defineTask({
+@@ -304,6 +329,8 @@ export const GenerationTask = defineTask({
+     },
+     abort: async (task, runtime, context) => {
+         const checkpoint = task.state.checkpoint;
++        if (checkpoint.phase === "request" && checkpoint.externalReplay !== undefined)
++            await cleanupExternalTurn(runtime, runtime.externalTurn, checkpoint, true);
+         const polled = deferredOf(checkpoint);
+         if (polled !== undefined)
+             await cancelDeferred(runtime, polled, context);
+@@ -333,6 +360,174 @@ export const GenerationTask = defineTask({
          }, context);
      },
  });
@@ -311,40 +536,39 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
 +    const offered = new Set(tools.map((tool) => tool.name));
 +    const previousAnswer = view.entries.findLast((entry) => entry.model?.some((part) => part.role === "assistant"))
 +        ?.model.findLast((part) => part.role === "assistant");
-+    const result = await executeExternalTurn(runtime, adapter, {
++    const execute = adapter.replayable ? executeReplayableExternalTurn : executeExternalTurn;
++    const result = await execute(runtime, adapter, {
 +        attempt, checkpoint, cutoff, model, thinkingLevel, cwd, tools, messages, previousAnswer, head: view.head?.id,
-+    }, context, (message, call, signal) => externalTool(runtime, message, call, {
-+        offered: offered.has(call.name), restartOnImage: adapter.restartOnImage, signal,
++    }, context, (message, call, signal, replay) => externalTool(runtime, message, call, {
++        offered: offered.has(call.name), restartOnImage: adapter.restartOnImage, signal, replay,
 +    }, context));
 +    if (result.boundary !== undefined) {
 +        const { assistant, tool, terminate } = result.boundary;
-+        return endToolRound(runtime, assistant, [tool], terminate, context);
++        await endToolRound(runtime, assistant, [tool], terminate, context);
 +    }
-+    const { message } = result;
-+    await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
-+    if (message.stopReason !== "error")
-+        return answer(runtime, message, context);
-+    return failExternal(runtime, "model_error", message.errorMessage, context, message);
++    else if (result.interrupted !== undefined) {
++        await interruptExternal(runtime, context, result.interrupted);
++    }
++    else {
++        const { message } = result;
++        await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
++        if (message.stopReason !== "error")
++            await answer(runtime, message, context);
++        else
++            await failExternal(runtime, "model_error", message.errorMessage, context, message);
++    }
++    if (adapter.replayable)
++        await cleanupExternalTurn(runtime, adapter, checkpoint, false);
 +}
 +
-+async function externalTool(runtime, message, call, { offered, restartOnImage, signal }, context) {
-+    const { conversationId, taskId } = runtime;
-+    await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
-+    signal?.throwIfAborted();
-+    let assistant;
-+    let tool;
-+    await runtime.commit(async (tx) => {
-+        const live = await tx.doc(LiveDoc, conversationId);
-+        assistant = (await appendAssistant(tx, conversationId, message)).id;
-+        const unoffered = offered ? undefined : true;
-+        tool = await createToolTask(tx, runtime, assistant, call.id, unoffered, { abandonOnRestart: true });
-+        live.tools = [{ callId: call.id, name: call.name, taskId: tool, status: "pending", ...(unoffered ? { unoffered } : {}) }];
-+        delete live.generation;
-+        if (live.run?.taskId === taskId) {
-+            live.run.turns += 1;
-+            live.run.first ??= assistant;
-+        }
-+    }, context);
++async function externalTool(runtime, message, call, { offered, restartOnImage, signal, replay }, context) {
++    const { conversationId } = runtime;
++    if (replay === undefined)
++        signal?.throwIfAborted();
++    const admission = replay?.pending === undefined
++        ? await admitExternalTool(runtime, message, call, offered, replay, context)
++        : { ...replay.pending };
++    const { assistant, tool } = admission;
 +    const abort = () => {
 +        void runtime.abortOwned(tool, context).catch((error) => {
 +            if (!runtime.signal.aborted)
@@ -361,28 +585,31 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
 +    finally {
 +        signal?.removeEventListener("abort", abort);
 +    }
-+    let entry = outcome.result?.entryId;
++    let entry = admission.entry ?? outcome.result?.entryId;
++    const failureReason = outcome.status === "failed" ? outcome.error.detail?.reason : undefined;
 +    if (entry === undefined) {
-+        await runtime.commit(async (tx) => {
-+            const error = harnessError("interrupted", `Tool ${call.name} did not return a result`);
-+            entry = (await appendToolResult(tx, conversationId, call, error, { timestamp: runtime.now() })).id;
++        const append = async (tx) => {
 +            const live = await tx.doc(LiveDoc, conversationId);
++            const error = harnessError("interrupted", `Tool ${call.name} did not return a result; its effects may have partially run`);
++            entry = (await appendToolResult(tx, conversationId, call, error, { timestamp: runtime.now() })).id;
 +            live.tools[0].entry = entry;
-+        }, context);
++            admission.entry = entry;
++        };
++        if (replay === undefined)
++            await runtime.commit(append, context);
++        else
++            await replay.save(append, admission);
 +    }
-+    const result = (await runtime.entry(entry, context)).model[0];
-+    const prepared = [];
-+    await runtime.hooks.each("afterTools", async (hook) => {
-+        const asked = await hook(assistant, [entry], runtime, context);
-+        if (asked !== undefined)
-+            prepareHookTasks(runtime, asked.tasks, prepared);
-+    });
-+    let tasks = [];
-+    if (prepared.length > 0) {
-+        await runtime.commit(async (tx) => {
-+            tasks = await createHookTasks(tx, runtime, prepared, { abandonOnRestart: true });
-+        }, context);
++    const committed = await runtime.entry(entry, context);
++    if (replay !== undefined && (interruptedTool(failureReason) ||
++        committed.data?.diagnostics?.some(({ code }) => interruptedTool(code)))) {
++        return {
++            seq: replay.seq, callId: replay.callId, entry, assistant, tool, terminate: false, endsRound: false,
++            interrupted: `Tool ${call.name} was interrupted and may have partially run`,
++        };
 +    }
++    const result = committed.model[0];
++    const tasks = admission.tasks ?? await prepareExternalToolHooks(runtime, admission, entry, replay, context);
 +    const settled = await Promise.all(tasks.map((id) => runtime.waitForTask(id, context)));
 +    const taskTerminates = settled.some(({ state: { outcome } }) =>
 +        outcome.status === "completed" && afterToolsDecision(outcome.result)?.terminate === true);
@@ -394,13 +621,67 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
 +        (control?.addTools?.length ?? 0) > 0 || (maxTurns !== undefined && live.run.turns >= maxTurns) ||
 +        inbox.items.some((item) => item.mode !== "followUp") ||
 +        (restartOnImage === true && result.content.some((part) => part.type === "image"));
-+    return { result, assistant, tool, terminate: taskTerminates, endsRound };
++    return replay === undefined
++        ? { result, assistant, tool, terminate: taskTerminates, endsRound }
++        : { seq: replay.seq, callId: replay.callId, entry, assistant, tool, terminate: taskTerminates, endsRound };
 +}
 +
-+async function interruptExternal(runtime, context) {
++function interruptedTool(code) {
++    return code === "interrupted" || code === "restart_limit";
++}
++
++async function admitExternalTool(runtime, message, call, offered, replay, context) {
++    const { conversationId, taskId } = runtime;
++    await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
++    const admission = replay === undefined ? {} : { seq: replay.seq, callId: replay.callId };
++    const append = async (tx) => {
++        const live = await tx.doc(LiveDoc, conversationId);
++        const assistant = (await appendAssistant(tx, conversationId, message)).id;
++        const unoffered = offered ? undefined : true;
++        const tool = await createToolTask(tx, runtime, assistant, call.id, unoffered,
++            replay === undefined ? { abandonOnRestart: true } : undefined);
++        live.tools = [{ callId: call.id, name: call.name, taskId: tool, status: "pending", ...(unoffered ? { unoffered } : {}) }];
++        delete live.generation;
++        if (live.run?.taskId === taskId) {
++            live.run.turns += 1;
++            live.run.first ??= assistant;
++        }
++        Object.assign(admission, { assistant, tool });
++    };
++    if (replay === undefined)
++        await runtime.commit(append, context);
++    else
++        await replay.save(append, admission);
++    return admission;
++}
++
++async function prepareExternalToolHooks(runtime, admission, entry, replay, context) {
++    const prepared = [];
++    await runtime.hooks.each("afterTools", async (hook) => {
++        const asked = await hook(admission.assistant, [entry], runtime, context);
++        if (asked !== undefined)
++            prepareHookTasks(runtime, asked.tasks, prepared);
++    });
++    if (replay !== undefined) {
++        const pending = { ...admission, entry };
++        await replay.save(async (tx) => {
++            pending.tasks = await createHookTasks(tx, runtime, prepared);
++        }, pending);
++        return pending.tasks;
++    }
++    let tasks = [];
++    if (prepared.length > 0) {
++        await runtime.commit(async (tx) => {
++            tasks = await createHookTasks(tx, runtime, prepared, { abandonOnRestart: true });
++        }, context);
++    }
++    return tasks;
++}
++
++async function interruptExternal(runtime, context, detail = "The host stopped during the external agent turn; its effects may have partially run") {
 +    const owned = await runtime.ownedTasks(context);
 +    await Promise.all(owned.map(({ id }) => runtime.abortOwned(id, context)));
-+    return failExternal(runtime, "interrupted", "The host stopped during the external agent turn; its effects may have partially run", context);
++    return failExternal(runtime, "interrupted", detail, context);
 +}
 +
 +async function failExternal(runtime, reason, text, context, message) {
@@ -418,7 +699,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
  /** The calls `callIds` of the assistant entry, in the given order. */
  async function readCalls(runtime, assistant, callIds, context) {
      const message = (await runtime.entry(AssistantEntry, assistant, context))?.model?.[0];
-@@ -340,8 +466,8 @@ async function readCalls(runtime, assistant, callIds, context) {
+@@ -340,8 +535,8 @@ async function readCalls(runtime, assistant, callIds, context) {
      return callIds.flatMap((id) => calls.filter((call) => call.id === id).slice(0, 1));
  }
  /** A tool task for call `callId`, owned by the generation; `unoffered` for a call to a tool its request did not offer. */
@@ -429,7 +710,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..440e1434435b5a58fa29d1957de54f02
  }
  /**
   * Which threshold compaction preparation starts before its request (spec §8.3): `blocking` above
-@@ -868,10 +994,10 @@ function prepareHookTasks(runtime, requests, prepared) {
+@@ -868,10 +1063,10 @@ function prepareHookTasks(runtime, requests, prepared) {
          throw new AggregateError(rejected, `${rejected.length} hook task requests were rejected`);
  }
  /** Create the tasks hooks asked for, prepared by `prepareHookTasks()`, as children of the generation. */
@@ -494,11 +775,24 @@ index 64e6e6e8761cab44477f2477028851b64a03c475..76c962577c6c30a7919db2c2b5db0b6d
              get models() {
                  return models();
              },
+diff --git a/dist/harness/tool.js b/dist/harness/tool.js
+index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..b00cbee7da5f31e7aed6fba330837d70929fac88 100644
+--- a/dist/harness/tool.js
++++ b/dist/harness/tool.js
+@@ -163,7 +163,7 @@ export const ToolTask = defineTask({
+                 await cancel(runtime, task.input, call, tool, args, checkpoint, context);
+             const message = `Tool ${call.name} was interrupted and may have partially run`;
+             // `failed` records cancellation intent, so the call's owned conversations, left unsupervised, are aborted.
+-            const ending = { status: "failed", message };
++            const ending = { status: "failed", message, reason: "interrupted" };
+             // Not cut off too often (checked above), so the hooks run.
+             await settleFromSlot(runtime, task.input, call, { tool }, ending, "interrupted", message, context);
+         },
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index b122613225b7b4238ecc80497f726d8efaf5f44d..0b22ac0a99765f58c15a6f92e9031b18928b67ca 100644
+index b122613225b7b4238ecc80497f726d8efaf5f44d..cb803d1afd1eed031805d6a7c0aa9d078e9338e7 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
-@@ -15,6 +15,46 @@ export type ModelRef = {
+@@ -15,6 +15,63 @@ export type ModelRef = {
      readonly provider: string;
      readonly modelId: string;
  };
@@ -508,13 +802,29 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..0b22ac0a99765f58c15a6f92e9031b18
 +    readonly externalContextKey?: string;
 +    readonly externalContextUsage?: { readonly used: number; readonly size: number };
 +};
++export type ExternalTurnEvent =
++    | { readonly seq: number; readonly type: "text"; readonly delta: string; readonly kind?: "message" | "thought" }
++    | { readonly seq: number; readonly type: "usage"; readonly usage: Usage }
++    | { readonly seq: number; readonly type: "tool"; readonly callId: string; readonly name: string; readonly args: Record<string, unknown> };
++export type ExternalTurnToolReply = { result: ToolResultMessage; terminate: boolean };
 +export type ExternalTurnRequest = {
 +    readonly model: ModelRef;
 +    readonly thinkingLevel: ModelThinkingLevel;
 +    readonly conversationId: ConversationId;
 +    readonly taskId: TaskId;
++    readonly runId: string;
 +    readonly cwd?: string;
++    /** Ends this invocation, including on host shutdown. Detach from a replayable turn without stopping it. */
 +    readonly signal: AbortSignal;
++    /** Explicit cancellation of the turn, not host shutdown. */
++    readonly stopSignal: AbortSignal;
++    /** A replayable request must reattach, not launch, when recovering. */
++    readonly recovering: boolean;
++    /** The last committed event, starting at zero. Resend an unresolved tool even at this cursor. */
++    readonly cursor: number;
++    applyEvent(event: Extract<ExternalTurnEvent, { type: "tool" }>, signal?: AbortSignal): Promise<ExternalTurnToolReply>;
++    applyEvent(event: Exclude<ExternalTurnEvent, { type: "tool" }>): Promise<void>;
++    applyEvent(event: ExternalTurnEvent, signal?: AbortSignal): Promise<ExternalTurnToolReply | void>;
 +    /** Entry boundaries of the admitted run and its prepared context. */
 +    readonly first?: EntryId;
 +    readonly head?: EntryId;
@@ -526,16 +836,17 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..0b22ac0a99765f58c15a6f92e9031b18
 +    emitText(delta: string, kind?: "message" | "thought"): void;
 +    setUsage(usage: Usage): void;
 +    /** Run a normal, owned ToolTask. On `terminate`, stop the external process's turn promptly. */
-+    callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{
-+        result: ToolResultMessage;
-+        terminate: boolean;
-+    }>;
++    callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ExternalTurnToolReply>;
 +};
 +export type ExternalTurnRunner = {
 +    /** Replay a committed image tool result in the next prompt instead of returning it over tool transport. */
 +    readonly restartOnImage?: boolean;
++    /** This adapter uses ordered applyEvent calls and reattaches to the same turn after host shutdown. */
++    readonly replayable?: boolean;
++    /** Release the external turn after Pi commits its outcome; stop even an unattached turn on explicit abort. */
++    cleanup?(runId: string, options: { stop: boolean }): Promise<void> | void;
 +    matches(model: ModelRef): boolean;
-+    run(request: ExternalTurnRequest): Promise<void | {
++    run(request: ExternalTurnRequest): Promise<void | { readonly interrupted: string } | {
 +        readonly sessionId?: string;
 +        readonly contextKey?: string;
 +        readonly contextUsage?: { readonly used: number; readonly size: number };
@@ -545,7 +856,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..0b22ac0a99765f58c15a6f92e9031b18
  export type UserInput = UserMessage["content"];
  /**
   * The entry an input is placed as, instead of `pi.user`: an application kind, and data the transcript shows, such as its
-@@ -726,6 +766,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
+@@ -726,6 +783,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
       * one, called at each use, so a host can replace its model configuration without reopening the Harness.
       */
      readonly models: Models | (() => Models);
@@ -554,7 +865,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..0b22ac0a99765f58c15a6f92e9031b18
      /**
       * How model requests identify the app to providers, merged field by field over `DEFAULT_HARNESS_IDENTITY`
       * (`{ attribution: PI_ATTRIBUTION }`, provider attribution to pi). It applies to every request through the Harness's
-@@ -1004,6 +1046,14 @@ export interface HookApi extends DocumentReader {
+@@ -1004,6 +1063,14 @@ export interface HookApi extends DocumentReader {
  export type HookResult<T> = T | undefined | Promise<T | undefined>;
  /** Hooks of the built-in generation task. */
  export interface GenerationHooks {
@@ -569,7 +880,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..0b22ac0a99765f58c15a6f92e9031b18
      /** Before every request attempt, including recovery; the result is used for that request only. */
      beforeRequest(request: {
          readonly messages: readonly Message[];
-@@ -1124,6 +1174,14 @@ export interface ToolHooks {
+@@ -1124,6 +1191,14 @@ export interface ToolHooks {
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {
@@ -585,7 +896,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..0b22ac0a99765f58c15a6f92e9031b18
       * After range selection, before summarizing; the first decision wins. `entries` are the active entries the summary
       * replaces, the head marker first, and `messages` their model context, the summarizer's source; `firstKept` is the
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 01315042a755c9225fd17cf5d31442e51c8afe81..159f2ad5653f5659f8f28da1df6bc479b9730b20 100644
+index 01315042a755c9225fd17cf5d31442e51c8afe81..6025ecd4f8e28eea6470c32c33d46c8e14aafae6 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -17,7 +17,7 @@ export type { TaskGraph, TaskGraphNode, TaskGraphState, TaskGraphWatch } from ".
@@ -593,7 +904,7 @@ index 01315042a755c9225fd17cf5d31442e51c8afe81..159f2ad5653f5659f8f28da1df6bc479
  export { NestedCallDoc, type NestedCallState, ToolTask, type ToolTaskCheckpoint, type ToolTaskInput, type ToolTaskResult, } from "./harness/tool.ts";
  export { ConversationTranscript, type ConversationTranscriptOptions, type EntryLoader, type TranscriptItem, type TranscriptView, } from "./harness/transcript.ts";
 -export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
-+export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, ExternalAssistantMessage, ExternalTurnRequest, ExternalTurnRunner, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
++export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, ExternalAssistantMessage, ExternalTurnEvent, ExternalTurnRequest, ExternalTurnRunner, ExternalTurnToolReply, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
  export { UsageDoc, type UsageState } from "./harness/usage.ts";
  export type { ConversationView, ConversationWindow } from "./harness/view.ts";
  export { createSession } from "./session/session.ts";

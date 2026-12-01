@@ -1,0 +1,271 @@
+// @vitest-environment node
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "vite-plus/test";
+import {
+  KEEPER_CANCEL_TOOLS,
+  KEEPER_EVENTS,
+  KEEPER_RECEIPT,
+  KEEPER_STOP,
+  keeperToolReplyName,
+  type KeeperEvent,
+  type KeeperReceipt,
+  type KeeperRequest,
+  type KeeperToolReply,
+} from "./antigravity-keeper-protocol";
+
+const fixture = `#!/usr/bin/env node
+const assert = require("node:assert/strict");
+const readline = require("node:readline");
+const { existsSync, readFileSync } = require("node:fs");
+assert.equal(process.argv.at(-1), "batty-mcp");
+assert.match(readFileSync(".agents/agents/batty-mcp/agent.md", "utf8"), /^tools: \\[\\]$/m);
+const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\\n");
+const reply = (id, result) => send({ id, result });
+const sessionId = "fixture";
+const update = (kind, data) =>
+  send({ method: "session/update", params: { sessionId, update: { sessionUpdate: kind, ...data } } });
+const text = (value) => update("agent_message_chunk", { content: { type: "text", text: value } });
+let mcpUrl;
+let promptId;
+let cancelWhen;
+let parallel;
+const mcp = (message) => fetch(mcpUrl, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", ...message }),
+});
+async function useTool(id = 8) {
+  const request = mcp({ id, method: "tools/call", params: {
+    name: "fixture", arguments: { pid: process.pid },
+  } });
+  if (cancelWhen) {
+    while (!existsSync(cancelWhen)) await new Promise((resolve) => setTimeout(resolve, 20));
+    await mcp({ method: "notifications/cancelled", params: { requestId: 8 } });
+  }
+  let response;
+  try {
+    response = await request;
+  } catch {
+    return;
+  }
+  if (response.status === 204) return;
+  const { result } = await response.json();
+  text(result.content[0]?.text ?? "tool received an empty result");
+  update("usage_update", { used: 400, size: 2000 });
+  reply(promptId, { stopReason: "end_turn", usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 } });
+}
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params, result } = JSON.parse(line);
+  switch (method) {
+    case "initialize":
+      return reply(id, { protocolVersion: 1, agentCapabilities: {} });
+    case "session/new":
+      mcpUrl = params.mcpServers[0].url;
+      return reply(id, { sessionId });
+    case "session/set_model":
+      assert.equal(params.modelId, "fixture-model");
+      return reply(id, {});
+    case "session/prompt":
+      promptId = id;
+      cancelWhen = params.prompt[0].text === "cancel" ? params.prompt[1].text : undefined;
+      parallel = params.prompt[0].text === "parallel";
+      text(String(process.pid));
+      send({ id: "native", method: "session/request_permission", params: {
+        sessionId, toolCall: { toolCallId: "native", name: "run_command" },
+        options: [{ kind: "reject_once", optionId: "deny" }],
+      } });
+      return;
+    case "session/cancel":
+      return reply(promptId, { stopReason: "cancelled" });
+    case undefined:
+      assert.equal(id, "native");
+      assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "deny" } });
+      void useTool();
+      if (parallel) void useTool(9);
+  }
+});
+`;
+
+async function waitFor<T>(check: () => Promise<T | undefined>): Promise<T> {
+  const signal = AbortSignal.timeout(4_000);
+  while (true) {
+    const value = await check();
+    if (value !== undefined) return value;
+    await delay(20, undefined, { signal });
+  }
+}
+
+async function readOptional(path: string) {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+const keeperArgs = (directory: string) => [
+  "--import",
+  "tsx",
+  fileURLToPath(new URL("./antigravity-keeper.ts", import.meta.url)),
+  directory,
+];
+
+async function withKeeper(
+  mode: string,
+  run: (keeper: {
+    directory: string;
+    pendingTool: () => Promise<Extract<KeeperEvent, { type: "tool" }>>;
+    events: () => Promise<KeeperEvent[]>;
+    readReceipt: () => Promise<KeeperReceipt | undefined>;
+    reply: (id: string, value: KeeperToolReply) => Promise<void>;
+  }) => Promise<void>,
+) {
+  const directory = await mkdtemp(join(tmpdir(), "batty-agy-keeper-"));
+  const executable = join(directory, "fixture.cjs");
+  const stop = join(directory, KEEPER_STOP);
+  await writeFile(executable, fixture, { mode: 0o700 });
+  if (mode === "pre-stop") await writeFile(stop, "");
+  const child = spawn(process.execPath, keeperArgs(directory), {
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  const exit = once(child, "exit");
+  const request: KeeperRequest = {
+    prompt: [
+      { type: "text", text: mode },
+      { type: "text", text: join(directory, "fixture-cancel") },
+    ],
+    executable,
+    modelId: "fixture-model",
+    tools: [{ name: "fixture", description: "", inputSchema: { type: "object" } }],
+  };
+  child.stdin.end(JSON.stringify(request));
+  async function events() {
+    const data = (await readOptional(join(directory, KEEPER_EVENTS))) ?? "";
+    return data
+      .split("\n")
+      .slice(0, -1)
+      .map((line): KeeperEvent => JSON.parse(line));
+  }
+  try {
+    await run({
+      directory,
+      events,
+      pendingTool: () => waitFor(async () => (await events()).find((e) => e.type === "tool")),
+      readReceipt: async () => {
+        const receipt = await readOptional(join(directory, KEEPER_RECEIPT));
+        return receipt === undefined ? undefined : JSON.parse(receipt);
+      },
+      reply: async (id, value) => {
+        const path = join(directory, keeperToolReplyName(id));
+        await writeFile(path + ".tmp", JSON.stringify(value));
+        await rename(path + ".tmp", path);
+      },
+    });
+    await expect(exit).resolves.toEqual([0, null]);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      await writeFile(stop, "");
+      await exit;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test.skipIf(process.platform === "win32")(
+  "holds the same ACP process and tool callback until a waiter writes the receipt",
+  () =>
+    withKeeper("ok", async ({ directory, pendingTool, readReceipt, events, reply }) => {
+      const first = await pendingTool();
+      const duplicate = spawn(process.execPath, keeperArgs(directory), { stdio: "ignore" });
+      await expect(once(duplicate, "exit")).resolves.toEqual([1, null]);
+      expect(await readReceipt()).toBeUndefined();
+      expect(await events()).toEqual([
+        { seq: 1, type: "text", delta: String(first.args.pid), kind: "message" },
+        first,
+      ]);
+      await reply(first.id, { result: { content: [{ type: "text", text: "same turn" }] } });
+      expect(await waitFor(readReceipt)).toEqual({
+        status: "done",
+        result: {
+          sessionId: "fixture",
+          stopReason: "end_turn",
+          usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 },
+        },
+        contextUsage: { used: 400, size: 2000 },
+      });
+      expect((await events()).slice(2)).toEqual([
+        { seq: 3, type: "text", delta: "same turn", kind: "message" },
+        { seq: 4, type: "usage", usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 } },
+      ]);
+      expect((await stat(join(directory, KEEPER_EVENTS))).mode & 0o777).toBe(0o600);
+      expect((await stat(join(directory, KEEPER_RECEIPT))).mode & 0o777).toBe(0o600);
+    }),
+);
+
+test.skipIf(process.platform === "win32").each<{
+  reply: KeeperToolReply;
+  expected: KeeperReceipt;
+}>([
+  { reply: { terminate: true }, expected: { status: "boundary" } },
+  {
+    reply: { error: "Tool outcome unknown; not repeated" },
+    expected: { status: "failed", error: "Tool outcome unknown; not repeated" },
+  },
+])(
+  "stops at a durable boundary without returning a synthetic MCP result: $expected.status",
+  (item) =>
+    withKeeper("ok", async ({ pendingTool, readReceipt, events, reply }) => {
+      await reply((await pendingTool()).id, item.reply);
+      expect(await waitFor(readReceipt)).toEqual(item.expected);
+      expect((await events()).map(({ type }) => type)).toEqual(["text", "tool"]);
+    }),
+);
+
+test.skipIf(process.platform === "win32")("invalidates other requests at a Batty boundary", () =>
+  withKeeper("parallel", async ({ directory, readReceipt, events, reply }) => {
+    const [first] = await waitFor(async () => {
+      const tools = (await events()).filter((e) => e.type === "tool");
+      return tools.length === 2 ? tools : undefined;
+    });
+    await reply(first!.id, { terminate: true });
+    await waitFor(() => readOptional(join(directory, KEEPER_CANCEL_TOOLS)));
+    expect(await waitFor(readReceipt)).toEqual({ status: "boundary" });
+    expect((await events()).map(({ type }) => type)).toEqual(["text", "tool", "tool"]);
+  }),
+);
+
+test.skipIf(process.platform === "win32").each(["pre-stop", "active"])(
+  "honors an explicit Stop (%s)",
+  (mode) =>
+    withKeeper(mode, async ({ directory, pendingTool, readReceipt, events }) => {
+      if (mode === "active") {
+        await pendingTool();
+        await writeFile(join(directory, KEEPER_STOP), "");
+      }
+      expect(await waitFor(readReceipt)).toEqual({ status: "stopped" });
+      expect((await events()).map(({ type }) => type)).toEqual(
+        mode === "pre-stop" ? [] : ["text", "tool"],
+      );
+    }),
+);
+
+test.skipIf(process.platform === "win32")(
+  "invalidates abandoned AGY requests before teardown",
+  () =>
+    withKeeper("cancel", async ({ directory, pendingTool, readReceipt, events }) => {
+      await pendingTool();
+      await writeFile(join(directory, "fixture-cancel"), "");
+      await waitFor(() => readOptional(join(directory, KEEPER_CANCEL_TOOLS)));
+      expect(await waitFor(readReceipt)).toEqual({
+        status: "failed",
+        error: "Antigravity cancelled a pending Batty tool; its outcome may be unknown",
+      });
+      expect((await events()).map(({ type }) => type)).toEqual(["text", "tool"]);
+    }),
+);

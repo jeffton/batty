@@ -140,6 +140,7 @@ export default defineConfig({
     deps: { resolveDepSubpath: true },
     entry: {
       main: "src/server/main.ts",
+      "antigravity-keeper": "src/server/antigravity-keeper.ts",
       "maintenance-server": "src/server/maintenance-server.ts",
       "cron-cli": "src/server/cron-cli.ts",
       "stop-service": "src/server/stop-service.ts",

@@ -1,17 +1,23 @@
 // From the repo after pnpm build, as the Unix user logged in with official agy:
 //   node scripts/verify-antigravity.mjs
 // --pi-only checks the packaged harness without vendor requests; --browser-only runs the isolated cloud screenshot probe.
+// --durable-only runs just the Linux live restart and Stop checks.
+// --restart-probe=stream|tool|stop|loss runs one of those checks.
 // BATTY_AGY_KEEP_FIXTURE=1 retains owner-only logs/state for diagnosis.
 import assert from "node:assert/strict";
 import { createFixture, waitFor, text, AGY, PI } from "./verify-antigravity-fixture.mjs";
+import { verifyRestart } from "./verify-antigravity-restart.mjs";
 
+const probe = process.argv.find((arg) => arg.startsWith("--restart-probe="))?.split("=")[1];
+assert(probe === undefined || ["stream", "tool", "stop", "loss"].includes(probe));
+const durableOnly = probe !== undefined || process.argv.includes("--durable-only");
 const piOnly = process.argv.includes("--pi-only");
 const browserOnly = process.argv.includes("--browser-only");
 const fixture = await createFixture(process.cwd());
 const failures = [];
 const pass = (value) => console.log(`PASS: ${value}`);
 
-async function stage(name, run) {
+async function stage(name, run, failFast = false) {
   const started = performance.now();
   const duration = () => `${((performance.now() - started) / 1000).toFixed(3)} s`;
   try {
@@ -45,8 +51,11 @@ async function stage(name, run) {
         async () => !(await fixture.session()).isStreaming,
       );
     }
+    if (failFast) throw error;
   }
 }
+
+const restartStage = (name, run) => stage(name, run, true);
 
 function hold(path) {
   return `curl -sS -X POST ${fixture.fixturesOrigin}${path}`;
@@ -93,10 +102,14 @@ function assertTool(messages, name) {
   );
 }
 
-try {
+async function verify() {
   await fixture.start();
   assert.equal((await (await fixture.get("/api/bootstrap")).json()).authenticated, true);
   assert.equal((await (await fixture.get("/api/bootstrap", false)).json()).authenticated, false);
+  if (durableOnly) {
+    await fixture.select(AGY);
+    return verifyRestart(fixture, restartStage, probe);
+  }
   await fixture.select(PI);
   const seed = await turn(
     "Pi seed",
@@ -156,6 +169,8 @@ try {
           );
         },
       );
+
+    if (!browserOnly) await verifyRestart(fixture, restartStage);
 
     let browserResult;
     await stage(
@@ -405,65 +420,12 @@ try {
         assert.equal(result.response.provider, "qa-stub");
         assert.equal(text(result.response), "PI-HISTORY-OK");
       });
-
-      await stage(
-        "interrupted AGY turn is terminal without repeating its side effect; AGY recovers",
-        async () => {
-          await fixture.select(AGY);
-          const id = await fixture.submit(
-            [
-              `Use Batty's bash tool once to run: curl --silent --show-error --request POST ${fixture.fixturesOrigin}/restart-effect`,
-              "Wait for the response, then reply RESTART-PROBE-DONE. Do not retry if interrupted.",
-            ].join(" "),
-          );
-          await waitFor(
-            "side effect has happened while response still blocked",
-            () => fixture.sideEffects > 0,
-          );
-          assert((await fixture.session()).isStreaming);
-          await fixture.stop("SIGKILL");
-          fixture.release("/restart-effect");
-          await fixture.start();
-          const interrupted = await waitFor("interrupted turn is terminal", async () => {
-            const state = await fixture.session();
-            return !state.isStreaming && state;
-          });
-          const messages = await fixture.history();
-          assert.equal(messages.filter(({ clientMessageId }) => clientMessageId === id).length, 1);
-          const afterProbe = messages.slice(
-            messages.findIndex(({ clientMessageId }) => clientMessageId === id) + 1,
-          );
-          assert(
-            !afterProbe.some(
-              (message) =>
-                message.role === "assistant" &&
-                message.turnPhase === "final" &&
-                text(message).includes("RESTART-PROBE-DONE"),
-            ),
-          );
-          assert(
-            interrupted.runFailure ||
-              afterProbe.some(
-                (message) =>
-                  message.role === "assistant" && ["aborted", "error"].includes(message.stopReason),
-              ),
-            "Missing terminal interruption receipt",
-          );
-          const result = await turn(
-            "real AGY recovery after restart",
-            [
-              "Do not repeat any previous tool calls.",
-              `The first user message mentioned marmot-${fixture.marker}. Reply with RECOVERY-OK and its synthetic answer.`,
-            ].join(" "),
-            /RECOVERY-OK/,
-          );
-          assert.match(text(result.response), new RegExp(fixture.phrase));
-          assert.equal(result.response.provider, "antigravity");
-          assert.equal(fixture.sideEffects, 1);
-        },
-      );
     }
   }
+}
+
+try {
+  await verify();
 } finally {
   await fixture.finish();
 }

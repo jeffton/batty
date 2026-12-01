@@ -1,0 +1,38 @@
+import type {
+  AntigravityPromptBlock,
+  AntigravityTurnResult,
+  AntigravityUsage,
+} from "./antigravity-acp";
+import type { ExternalMcpResult, ExternalMcpTool } from "./external-mcp";
+
+export type KeeperRequest = {
+  prompt: readonly AntigravityPromptBlock[];
+  tools: readonly ExternalMcpTool[];
+  modelId: string;
+  sessionId?: string;
+  executable?: string;
+};
+
+export type KeeperEventData =
+  | { type: "text"; delta: string; kind: "message" | "thought" }
+  | { type: "usage"; usage: AntigravityUsage }
+  | { type: "tool"; id: string; name: string; args: Record<string, unknown> };
+
+export type KeeperEvent = KeeperEventData & { seq: number };
+
+export type KeeperReceipt =
+  | { status: "done"; result: AntigravityTurnResult; contextUsage?: { used: number; size: number } }
+  | { status: "failed"; error: string }
+  | { status: "stopped" }
+  | { status: "boundary" };
+
+export type KeeperToolReply =
+  | { result: ExternalMcpResult }
+  | { terminate: true }
+  | { error: string };
+
+export const KEEPER_EVENTS = "events.jsonl";
+export const KEEPER_RECEIPT = "receipt.json";
+export const KEEPER_STOP = "stop";
+export const KEEPER_CANCEL_TOOLS = "cancel-tools";
+export const keeperToolReplyName = (id: string) => `tool-${id}.json`;

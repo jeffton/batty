@@ -25,6 +25,58 @@ export async function waitFor(label, poll, timeout = 120_000) {
   throw new Error(`Timed out: ${label}`);
 }
 
+export async function processIdentity(pid) {
+  try {
+    const stat = await fs.readFile(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return fields[0] !== "Z" && { pid, parent: Number(fields[1]), started: fields[19] };
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return false;
+  }
+}
+
+export async function fixtureProcesses(root) {
+  const processes = await Promise.all(
+    (await fs.readdir("/proc"))
+      .filter((entry) => /^\d+$/.test(entry))
+      .map(async (entry) => {
+        try {
+          const cwd = await fs.readlink(`/proc/${entry}/cwd`);
+          if (cwd !== root && !cwd.startsWith(`${root}${path.sep}`)) return false;
+          const args = (await fs.readFile(`/proc/${entry}/cmdline`, "utf8")).split("\0");
+          const identity = await processIdentity(Number(entry));
+          return identity && { ...identity, args };
+        } catch (error) {
+          if (!["EACCES", "ENOENT", "EPERM", "ESRCH"].includes(error.code)) throw error;
+          return false;
+        }
+      }),
+  );
+  return processes.filter(Boolean);
+}
+
+async function reapFixtureProcesses(root) {
+  const signal = async (kind) => {
+    for (const { pid, started } of await fixtureProcesses(root)) {
+      if ((await processIdentity(pid))?.started !== started) continue;
+      try {
+        process.kill(pid, kind);
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+  };
+  const empty = async () => !(await fixtureProcesses(root)).length;
+  await signal("SIGTERM");
+  try {
+    await waitFor("fixture processes exited", empty, 2000);
+  } catch {
+    await signal("SIGKILL");
+    await waitFor("fixture processes reaped", empty, 2000);
+  }
+}
+
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -62,7 +114,8 @@ export async function createFixture(repo) {
   const imageValue = String(randomBytes(2).readUInt16BE() + 10_000);
   const image = await png(imageValue);
   const title = "Synthetic Antigravity Browser";
-  let sideEffects = 0;
+  const postCounts = new Map();
+  const count = (gate) => postCounts.get(gate) ?? 0;
   const gates = new Map();
   const held = (gate) => Boolean(gates.get(gate)?.size);
   const release = (gate) => {
@@ -80,9 +133,15 @@ export async function createFixture(repo) {
       res.end(image);
     } else if (
       req.method === "POST" &&
-      ["/restart-effect", "/worker-await", "/worker-steer"].includes(req.url)
+      [
+        "/restart-effect",
+        "/stop-effect",
+        "/unknown-effect",
+        "/worker-await",
+        "/worker-steer",
+      ].includes(req.url)
     ) {
-      if (req.url === "/restart-effect") sideEffects++;
+      postCounts.set(req.url, count(req.url) + 1);
       if (!gates.has(req.url)) gates.set(req.url, new Set());
       const responses = gates.get(req.url);
       responses.add(res);
@@ -226,7 +285,7 @@ export async function createFixture(repo) {
     })();
   };
 
-  const stop = async (signal = "SIGTERM") => {
+  const stop = async (signal = "SIGTERM", { expectCleanExit = false } = {}) => {
     channel?.close();
     channel = undefined;
     if (child && child.exitCode === null && child.signalCode === null) {
@@ -244,7 +303,12 @@ export async function createFixture(repo) {
         throw error;
       }
     }
+    const stopped = child;
     child = undefined;
+    if (expectCleanExit) {
+      assert.equal(stopped?.signalCode, null, "Restarts must not be caused by a crash signal");
+      assert.equal(stopped?.exitCode, 0, "Batty did not shut down cleanly");
+    }
   };
 
   const select = async (modelId) => {
@@ -298,13 +362,16 @@ export async function createFixture(repo) {
     try {
       await stop();
     } finally {
+      for (const gate of gates.keys()) release(gate);
       requests.closeAllConnections();
       await new Promise((resolve) => requests.close(resolve));
+      if (process.platform === "linux") await reapFixtureProcesses(root);
       if (process.env.BATTY_AGY_KEEP_FIXTURE === "1") console.log(`Private fixture: ${root}`);
       else await fs.rm(root, { recursive: true, force: true });
     }
   };
   return {
+    root,
     marker,
     phrase,
     piAnswer,
@@ -315,10 +382,8 @@ export async function createFixture(repo) {
     events,
     held,
     release,
+    count,
     readScreenshot,
-    get sideEffects() {
-      return sideEffects;
-    },
     get piRequests() {
       return piRequests;
     },

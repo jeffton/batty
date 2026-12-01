@@ -23,6 +23,7 @@ import {
   type LiveState,
   type InboxState,
 } from "@earendil-works/pi-durable";
+import { releaseFinishedKeepers } from "./antigravity-job";
 import { createExternalEngine } from "./external-engine";
 import { ANTIGRAVITY, AntigravityModels } from "./external-models";
 import { openDiffContentSqliteDatabase } from "./diff-content-sqlite";
@@ -221,13 +222,15 @@ export class Runtime {
     await markNewArtifactPresentationDatabase(database);
     await assertArtifactPresentationReady(database);
     const historyIndex = await createHistoryIndex(database);
+    const keeperRoot = path.join(dir, "antigravity-turns");
     const harness = await Harness.open(
       storage,
       {
         models,
         registry,
-        externalTurn: createExternalEngine((conversationId, messages) =>
-          memory.validateRequest({ messages }, { conversationId }),
+        externalTurn: createExternalEngine(
+          keeperRoot,
+          (conversationId, messages) => memory.validateRequest({ messages }, { conversationId }),
         ),
         settings: {
           extensions: baseExtensions,
@@ -300,6 +303,10 @@ export class Runtime {
     // their services and completion observers before that startup boundary.
     runtime.remotes = await RemoteWorkers.open(runtime);
     orchestration.setRemoteWorkers(runtime.remotes);
+    await releaseFinishedKeepers(keeperRoot, async (id) => {
+      const task = await harness.getTask(id, context);
+      return !task || task.state.status === "terminal";
+    });
     await runtime.browserCleanup.bind();
     await beforeStart?.(runtime);
     await orchestration.bind(harness, main);

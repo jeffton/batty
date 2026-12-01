@@ -6,6 +6,7 @@ import { runAntigravityTurn } from "./antigravity-acp";
 import {
   KEEPER_CANCEL_TOOLS,
   KEEPER_EVENTS,
+  KEEPER_DEADLINE,
   KEEPER_RECEIPT,
   KEEPER_STOP,
   keeperToolReplyName,
@@ -14,7 +15,7 @@ import {
   type KeeperRequest,
   type KeeperToolReply,
 } from "./antigravity-keeper-protocol";
-import { startExternalMcpBridge } from "./external-mcp";
+import { externalMcpDeadline, startExternalMcpBridge } from "./external-mcp";
 import { MODEL_STREAM_IDLE_TIMEOUT_MS } from "./model-stream-timeout";
 
 const spoolIntervalMs = 100;
@@ -44,13 +45,23 @@ async function runTurn(
   const permissions = new Set(tools.map(({ name }) => `mcp_batty_${name}`));
   let contextUsage: { used: number; size: number } | undefined;
   let idle: NodeJS.Timeout | undefined;
-  let activeCalls = 0;
+  const activeCalls = new Set<string>();
+  let deadlineTools: string[] = [];
   let toolId = 0;
 
   function abortTurn(reason?: unknown) {
     if (signal.aborted) return;
     try {
-      if (activeCalls) writeFileSync(join(directory, KEEPER_CANCEL_TOOLS), "", { mode: 0o600 });
+      if (reason === externalMcpDeadline) {
+        deadlineTools = [...activeCalls];
+        writeFileSync(join(directory, KEEPER_DEADLINE), "", { mode: 0o600 });
+      } else if (activeCalls.size) {
+        writeFileSync(
+          join(directory, KEEPER_CANCEL_TOOLS),
+          reason instanceof Error ? reason.message : "",
+          { mode: 0o600 },
+        );
+      }
     } catch (error) {
       boundary.abort(new Error("Could not invalidate pending Batty tools", { cause: error }));
       return;
@@ -60,7 +71,7 @@ async function runTurn(
 
   function progress() {
     clearTimeout(idle);
-    if (!activeCalls && !signal.aborted) {
+    if (!activeCalls.size && !signal.aborted) {
       idle = setTimeout(
         () => abortTurn(new Error("Antigravity stopped responding")),
         MODEL_STREAM_IDLE_TIMEOUT_MS,
@@ -79,23 +90,29 @@ async function runTurn(
   async function abortTool(reason: unknown) {
     abortTurn(reason);
     await bridge.close();
-    return { content: [] };
   }
 
-  const bridge = await startExternalMcpBridge(tools, async (name, args, toolSignal) => {
-    activeCalls++;
+  const bridge = await startExternalMcpBridge(tools, async (name, args, toolSignal, deliver) => {
+    const id = String(++toolId);
+    activeCalls.add(id);
     clearTimeout(idle);
     const cancelTools = () => {
       checkStop();
+      const reason = toolSignal.reason;
       abortTurn(
-        new Error("Antigravity cancelled a pending Batty tool; its outcome may be unknown"),
+        reason === externalMcpDeadline
+          ? reason
+          : new Error(
+              typeof reason === "string"
+                ? `Antigravity cancelled a pending Batty tool: ${reason}`
+                : "Antigravity cancelled a pending Batty tool; its outcome may be unknown",
+            ),
       );
     };
     toolSignal.addEventListener("abort", cancelTools, { once: true });
     try {
       checkStop();
       signal.throwIfAborted();
-      const id = String(++toolId);
       emit({ type: "tool", id, name, args });
       const reply = await waitForReply(
         join(directory, keeperToolReplyName(id)),
@@ -106,12 +123,12 @@ async function runTurn(
       toolSignal.throwIfAborted();
       if ("terminate" in reply) return abortTool(boundaryStop);
       if ("error" in reply) return abortTool(new Error(reply.error));
-      return reply.result;
+      await deliver(reply.result);
     } catch (error) {
       return abortTool(error);
     } finally {
       toolSignal.removeEventListener("abort", cancelTools);
-      activeCalls--;
+      activeCalls.delete(id);
       progress();
     }
   });
@@ -140,13 +157,15 @@ async function runTurn(
       },
     });
     signal.throwIfAborted();
-    if (activeCalls) throw new Error("Antigravity ended with pending Batty tools");
+    if (activeCalls.size) throw new Error("Antigravity ended with pending Batty tools");
     if (result.stopReason === "cancelled") throw new Error("Antigravity turn cancelled");
     if (result.stopReason === "refusal") throw new Error("Antigravity declined the request");
     return { status: "done", result, contextUsage };
   } catch (error) {
     abortTurn(error);
     if (signal.reason === userStop) return { status: "stopped" };
+    if (signal.reason === externalMcpDeadline)
+      return { status: "mcp-deadline", toolIds: deadlineTools };
     if (signal.reason === boundaryStop) return { status: "boundary" };
     throw signal.reason ?? error;
   } finally {

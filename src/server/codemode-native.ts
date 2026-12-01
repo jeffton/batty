@@ -18,6 +18,10 @@ import { Type } from "typebox";
 import type { McpService } from "./mcp-service";
 
 export type CodemodeResult = { result: ToolExecutionResult; structured: JsonValue | null };
+export function toolReplayPolicy(tool: ToolRegistration, args: unknown) {
+  return tool.replayForArguments?.(args) ?? tool.replay ?? "unsafe";
+}
+
 export const codemodeAdapterName = (replay: "safe" | "unsafe") => `batty_codemode_${replay}`;
 
 // Persisted worker allowlists predate caller-only adapters. Keep their public tools unchanged.
@@ -58,10 +62,10 @@ export function createCodemodeAdapters(
         ctx.abortSignal?.throwIfAborted();
         if (!tool || name === "codemode" || name.startsWith("batty_codemode_"))
           throw new Error(`Unknown nested tool: ${name}`);
-        if ((tool.replay ?? "unsafe") !== replay)
-          throw new Error(`Nested tool ${name} replay policy changed`);
         const validator = Compile(tool.parameters);
         if (!validator.Check(args)) throw new Error(`Invalid arguments for ${name}`);
+        if (toolReplayPolicy(tool, args) !== replay)
+          throw new Error(`Nested tool ${name} replay policy changed`);
         let output = "";
         const diagnostics: import("@earendil-works/pi-durable").ToolDiagnostic[] = [];
         let details: JsonValue | undefined;
@@ -94,7 +98,7 @@ export function createCodemodeAdapters(
           const target = (await resolve(api, context)).find((tool) => tool.name === name);
           signal.throwIfAborted();
           if (!target) throw new Error(`Unknown nested tool: ${name}`);
-          const adapter = codemodeAdapterName(target.replay ?? "unsafe");
+          const adapter = codemodeAdapterName(toolReplayPolicy(target, args));
           function unwrap(nested: NestedToolExecutionResult): NestedToolExecutionResult {
             if (nested.isError || nested.structuredOutput === undefined) return nested;
             const { result, structured } = nested.structuredOutput as unknown as CodemodeResult;

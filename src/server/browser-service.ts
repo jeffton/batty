@@ -1,5 +1,10 @@
 import fs from "node:fs/promises";
 import { browserAbortable } from "./browser-abort";
+import {
+  currentBrowserDocument,
+  recoverableNewPage,
+  type BrowserRecovery,
+} from "./browser-recovery";
 import { randomUUID } from "node:crypto";
 import type { BrowserDescriptor } from "@/shared/types";
 import path from "node:path";
@@ -68,6 +73,7 @@ export class BrowserService {
   private readonly startups = new Map<string, Promise<BrowserSession>>();
   private readonly epochs = new Map<string, number>();
   private disposed = false;
+  private shuttingDown = false;
   private readonly activeAgentSessions = new Set<string>();
   private readonly viewer: BrowserViewer;
 
@@ -87,6 +93,7 @@ export class BrowserService {
     input: BrowserActionInput,
     signal?: AbortSignal,
     clientId = "legacy",
+    recovery?: BrowserRecovery,
   ): Promise<BrowserActionResult> {
     const controller = new AbortController();
     const deadline = setTimeout(
@@ -98,7 +105,7 @@ export class BrowserService {
     );
     const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     try {
-      return await this.executeAction(sessionId, input, cancellation, clientId);
+      return await this.executeAction(sessionId, input, cancellation, clientId, recovery);
     } finally {
       clearTimeout(deadline);
     }
@@ -109,6 +116,7 @@ export class BrowserService {
     input: BrowserActionInput,
     signal: AbortSignal | undefined,
     clientId: string,
+    recovery?: BrowserRecovery,
   ): Promise<BrowserActionResult> {
     signal?.throwIfAborted();
     if (this.disposed) throw new Error("Browser service is disposed");
@@ -185,6 +193,7 @@ export class BrowserService {
               clientId,
               cancellation,
               signal,
+              recovery,
             );
 
           if (!session) {
@@ -198,6 +207,7 @@ export class BrowserService {
             clientId,
             cancellation,
             signal,
+            recovery,
           );
         } finally {
           const session = this.sessions.get(sessionId);
@@ -213,6 +223,7 @@ export class BrowserService {
       signal,
       () => cancellation.page,
       () => cancellation.evaluating,
+      recovery !== undefined,
     );
   }
 
@@ -223,9 +234,14 @@ export class BrowserService {
     clientId: string,
     cancellation: AgentCancellation,
     signal?: AbortSignal,
+    recovery?: BrowserRecovery,
   ): Promise<BrowserActionResult> {
     const url = validateUrl(required(input.url, "url", input.action));
+    const checkpoint = recovery?.checkpoint;
+    if (!session && checkpoint?.phase === "target")
+      throw new Error("The browser session closed while opening the tab.");
     const created = !session;
+    if (created && !checkpoint) await recovery?.save({ phase: "initial" });
     session ??= await this.createSession(
       sessionId,
       input.viewport,
@@ -241,27 +257,106 @@ export class BrowserService {
       });
     session.cloudInteraction++;
     const selected = session.agentPages.get(clientId);
-    const page = await pageForOpen(
-      session,
-      {
-        ...input,
-        pageId: input.pageId ?? selected,
-        newPage: input.newPage || (!created && !input.pageId && !selected),
-      },
-      created,
-      this.maxTabs,
-    );
-    session.agentPages.set(clientId, pageId(session, page));
+    const initial = created || checkpoint?.phase === "initial";
+    const page =
+      checkpoint?.phase === "target"
+        ? resolvePage(session, checkpoint.pageId)
+        : await pageForOpen(
+            session,
+            {
+              ...input,
+              pageId: input.pageId ?? (initial ? undefined : selected),
+              newPage: input.newPage || (!initial && !input.pageId && !selected),
+            },
+            initial,
+            this.maxTabs,
+            recovery ? () => recoverableNewPage(session, recovery.marker, signal) : undefined,
+            recovery?.marker,
+          );
+    if (checkpoint?.phase !== "target") session.agentPages.set(clientId, pageId(session, page));
     session.pageActors.set(page, clientId);
     cancellation.page = page;
     signal?.throwIfAborted();
-    await configurePage(session, page, input.identity, timeout(input));
-    signal?.throwIfAborted();
-    await page.goto(url, { waitUntil: "domcontentloaded", signal });
+    if (checkpoint?.phase !== "target")
+      await configurePage(session, page, input.identity, timeout(input));
+    if (initial && !created && input.viewport) await setViewport(session, page, input.viewport);
+    if (initial && !created && input.cloud && !input.viewport)
+      await setViewport(session, page, { width: 390, height: 640 });
+
+    if (!recovery) {
+      await page.goto(url, { waitUntil: "domcontentloaded", signal });
+    } else {
+      const current = await currentBrowserDocument(session, page);
+      if (checkpoint?.phase === "target") {
+        await this.resumeBrowserNavigation(session, page, checkpoint, current, url, input, signal);
+      } else {
+        await this.persistRegistry(session);
+        await recovery.save({
+          phase: "target",
+          pageId: pageId(session, page),
+          targetId: current.targetId,
+          document: current.document,
+          url: current.url,
+        });
+        signal?.throwIfAborted();
+        await this.startBrowserNavigation(page, url, timeout(input), signal);
+      }
+    }
     signal?.throwIfAborted();
     const result = await snapshotResult(session, clientId, input, page);
     if (input.cloud) result.details.sites = [await this.viewer.cloudAttachment(session)];
     return result;
+  }
+
+  private async startBrowserNavigation(
+    page: Page,
+    url: string,
+    timeout: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const navigation = new AbortController();
+    const abort = () => {
+      if (!this.shuttingDown) navigation.abort(signal?.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout, signal: navigation.signal });
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  private async resumeBrowserNavigation(
+    session: BrowserSession,
+    page: Page,
+    before: { targetId: string; document: string; url: string },
+    current: Awaited<ReturnType<typeof currentBrowserDocument>>,
+    url: string,
+    input: BrowserActionInput,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (before.targetId !== current.targetId)
+      throw new Error("The browser tab was replaced while opening it.");
+    const unchanged = () => before.document === current.document && before.url === current.url;
+    if (unchanged()) {
+      // The GET may already have reached the server even though no document has committed.
+      const pending = page.waitForNavigation({
+        waitUntil: "domcontentloaded",
+        timeout: timeout(input),
+      });
+      void pending.catch(() => {});
+      current = await currentBrowserDocument(session, page);
+      if (unchanged()) {
+        await browserAbortable(pending, signal);
+        current = await currentBrowserDocument(session, page);
+      }
+    }
+    if (unchanged() || (current.url !== url && current.originalUrl !== url))
+      throw new Error("The browser navigation outcome is unknown. The URL was not reopened.");
+    await browserAbortable(
+      page.waitForLoadState("domcontentloaded", { timeout: timeout(input) }),
+      signal,
+    );
   }
 
   private async actOnAgentPage(
@@ -271,6 +366,7 @@ export class BrowserService {
     clientId: string,
     cancellation: AgentCancellation,
     signal?: AbortSignal,
+    recovery?: BrowserRecovery,
   ): Promise<BrowserActionResult> {
     if (input.cloud) await this.viewer.enableCloud(sessionId, session);
     if (input.action === "attach") {
@@ -285,12 +381,22 @@ export class BrowserService {
 
     if (!["snapshot", "screenshot", "frames", "wait"].includes(input.action))
       session.cloudInteraction++;
-    const selected = input.pageId ?? session.agentPages.get(clientId);
+    const checkpoint = recovery?.checkpoint;
+    const selected =
+      checkpoint?.phase === "read"
+        ? checkpoint.pageId
+        : (input.pageId ?? session.agentPages.get(clientId));
     if (!selected)
       throw new Error(
         'No selected browser tab. Use action="pages", then action="switch" with pageId, or open a new page.',
       );
     const page = resolvePage(session, selected);
+    if (recovery) {
+      const targetId = await this.targetId(session.context, page);
+      if (checkpoint?.phase === "read" && checkpoint.targetId !== targetId)
+        throw new Error("The browser tab was replaced before it could be read.");
+      if (!checkpoint) await recovery.save({ phase: "read", pageId: selected, targetId });
+    }
     if (
       !["snapshot", "screenshot", "frames", "wait", "switch", "close-page"].includes(input.action)
     )
@@ -552,7 +658,12 @@ export class BrowserService {
     });
   }
 
+  beginShutdown(): void {
+    this.shuttingDown = true;
+  }
+
   async dispose(): Promise<void> {
+    this.beginShutdown();
     this.disposed = true;
     await this.viewer.cancelTouches();
     await Promise.all(
@@ -677,7 +788,8 @@ export class BrowserService {
       signal?.throwIfAborted();
     } catch (error) {
       try {
-        await closePersistentBrowser(directory, browser);
+        if (!created && signal?.aborted) await browser.close();
+        else await closePersistentBrowser(directory, browser);
       } catch (cleanupError) {
         throw new AggregateError([error, cleanupError], "Browser startup and cleanup failed");
       }
@@ -809,6 +921,7 @@ export class BrowserService {
     signal?: AbortSignal,
     recoveryPage?: () => Page | undefined,
     destroyTarget?: () => boolean,
+    preserveTarget = false,
   ): Promise<T> {
     const previous = queues.get(sessionId) ?? Promise.resolve();
     let release!: () => void;
@@ -834,7 +947,12 @@ export class BrowserService {
       pending = operation();
       return await browserAbortable(pending, signal);
     } catch (error) {
-      if (signal?.aborted && pending) {
+      if (signal?.aborted && pending && preserveTarget && this.shuttingDown) {
+        cancellationCleanup = pending.then(
+          () => {},
+          () => {},
+        );
+      } else if (signal?.aborted && pending) {
         cancellationCleanup = (async () => {
           // Locator/navigation AbortSignals settle cooperatively. Give the driver
           // time to acknowledge cancellation before touching the shared browser.

@@ -24,7 +24,8 @@ export type KeeperReceipt =
   | { status: "done"; result: AntigravityTurnResult; contextUsage?: { used: number; size: number } }
   | { status: "failed"; error: string }
   | { status: "stopped" }
-  | { status: "boundary" };
+  | { status: "boundary" }
+  | { status: "mcp-deadline"; toolIds: string[] };
 
 export type KeeperToolReply =
   | { result: ExternalMcpResult }
@@ -34,5 +35,6 @@ export type KeeperToolReply =
 export const KEEPER_EVENTS = "events.jsonl";
 export const KEEPER_RECEIPT = "receipt.json";
 export const KEEPER_STOP = "stop";
+export const KEEPER_DEADLINE = "mcp-deadline";
 export const KEEPER_CANCEL_TOOLS = "cancel-tools";
 export const keeperToolReplyName = (id: string) => `tool-${id}.json`;

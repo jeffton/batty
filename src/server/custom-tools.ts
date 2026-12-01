@@ -188,6 +188,8 @@ export function createBrowserTool({
         },
         signal,
         ctx.sessionManager.getSessionFile() ?? ctx.sessionManager.getSessionId(),
+        (ctx as typeof ctx & { browserRecovery?: import("./browser-recovery").BrowserRecovery })
+          .browserRecovery,
       );
       const output = await spillToolOutputToTempFile(
         "browser-output",

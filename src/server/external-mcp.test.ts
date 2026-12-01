@@ -1,6 +1,11 @@
 // @vitest-environment node
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vite-plus/test";
-import { startExternalMcpBridge, type ExternalMcpResult } from "./external-mcp";
+import {
+  externalMcpDeadline,
+  startExternalMcpBridge,
+  type ExternalMcpResult,
+} from "./external-mcp";
 
 const receipt = {
   name: "receipt",
@@ -29,8 +34,8 @@ it("exposes only the registered catalog and preserves image/error results over s
     ],
     isError: true,
   };
-  const call = vi.fn(async () => result);
-  const otherCall = vi.fn(async () => result);
+  const call = vi.fn(async (_name, _args, _signal, deliver) => deliver(result));
+  const otherCall = vi.fn(async () => {});
   const bridge = await startExternalMcpBridge([receipt], call);
   const other = await startExternalMcpBridge([], otherCall);
   const { url } = bridge.mcpServer;
@@ -62,24 +67,74 @@ it("exposes only the registered catalog and preserves image/error results over s
     expect(otherCall).not.toHaveBeenCalled();
     const called = await post(url, invocation);
     await expect(called.json()).resolves.toEqual({ id: 3, jsonrpc: "2.0", result });
-    expect(call).toHaveBeenCalledWith(receipt.name, {}, expect.any(AbortSignal));
+    expect(call).toHaveBeenCalledWith(
+      receipt.name,
+      {},
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
   } finally {
     await Promise.all([bridge.close(), other.close()]);
   }
   await expect(post(url, { id: 4, method: "tools/list" })).rejects.toThrow();
 });
 
+it.each(["before FIN", "after FIN"])(
+  "classifies an explicit MCP deadline %s without inferring one from elapsed time",
+  async (order) => {
+    const started = Promise.withResolvers<void>();
+    const reason = Promise.withResolvers<unknown>();
+    const bridge = await startExternalMcpBridge([receipt], async (_name, _args, signal) => {
+      started.resolve();
+      await new Promise<void>((resolve) =>
+        signal.addEventListener(
+          "abort",
+          () => {
+            reason.resolve(signal.reason);
+            resolve();
+          },
+          { once: true },
+        ),
+      );
+    });
+    const client = new AbortController();
+    const response = post(
+      bridge.mcpServer.url,
+      { id: 42, method: "tools/call", params: { name: receipt.name } },
+      { signal: client.signal },
+    ).catch(() => undefined);
+    try {
+      await started.promise;
+      if (order === "after FIN") {
+        client.abort();
+        await response;
+      }
+      await post(bridge.mcpServer.url, {
+        method: "notifications/cancelled",
+        params: { requestId: 42, reason: "context deadline exceeded" },
+      });
+      expect(await reason.promise).toBe(externalMcpDeadline);
+      await response;
+    } finally {
+      await bridge.close();
+    }
+  },
+);
+
 for (const action of ["MCP cancellation", "HTTP disconnect", "bridge closure"] as const) {
   it(`aborts an in-flight call on ${action}`, async () => {
     const started = Promise.withResolvers<void>();
     const aborted = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
-    const bridge = await startExternalMcpBridge([receipt], async (_name, _args, signal) => {
-      signal.addEventListener("abort", () => aborted.resolve(), { once: true });
-      started.resolve();
-      await finish.promise;
-      return { content: [] };
-    });
+    const bridge = await startExternalMcpBridge(
+      [receipt],
+      async (_name, _args, signal, deliver) => {
+        signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+        started.resolve();
+        await finish.promise;
+        await deliver({ content: [] });
+      },
+    );
     const { url } = bridge.mcpServer;
     const client = new AbortController();
     const invocation = post(
@@ -99,6 +154,8 @@ for (const action of ["MCP cancellation", "HTTP disconnect", "bridge closure"] a
         if (action === "HTTP disconnect") client.abort();
         else await bridge.close();
         expect(await completed).toBeInstanceOf(Error);
+        if (action === "HTTP disconnect") await delay(100);
+        finish.resolve();
       }
       await aborted.promise;
     } finally {

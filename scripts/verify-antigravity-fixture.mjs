@@ -102,7 +102,7 @@ const png = (value) =>
 
 const escaped = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 
-export async function createFixture(repo) {
+export async function createFixture(repo, { keepBrowserAcrossRestart = false } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-antigravity-qa-"));
   const state = path.join(root, ".batty");
   const workspace = path.join(root, "workspaces", workspaceId);
@@ -119,7 +119,8 @@ export async function createFixture(repo) {
   const gates = new Map();
   const held = (gate) => Boolean(gates.get(gate)?.size);
   const release = (gate) => {
-    for (const res of gates.get(gate) ?? []) res.end("synthetic gate released");
+    for (const res of gates.get(gate) ?? [])
+      if (!res.writableEnded) res.end("synthetic gate released");
   };
   let piRequests = 0;
   const requests = http.createServer(async (req, res) => {
@@ -249,7 +250,7 @@ export async function createFixture(repo) {
       BATTY_HOST: "127.0.0.1",
       BATTY_PORT: new URL(origin).port,
       BATTY_BUILD_ID: "antigravity-qa",
-      BATTY_EPHEMERAL_BROWSER: "1",
+      BATTY_EPHEMERAL_BROWSER: keepBrowserAcrossRestart ? "0" : "1",
     };
     child = spawn(process.execPath, [path.join(repo, "dist/server/main.mjs"), root], {
       cwd: root,
@@ -365,6 +366,16 @@ export async function createFixture(repo) {
       for (const gate of gates.keys()) release(gate);
       requests.closeAllConnections();
       await new Promise((resolve) => requests.close(resolve));
+      if (keepBrowserAcrossRestart) {
+        const { tsImport } = await import("tsx/esm/api");
+        const { removeTestBrowserRoot } = await tsImport(
+          "../src/server/test-browser-cleanup.ts",
+          import.meta.url,
+        );
+        const browserRoot = path.join(state, "browser");
+        await fs.mkdir(browserRoot, { recursive: true });
+        await removeTestBrowserRoot(browserRoot);
+      }
       if (process.platform === "linux") await reapFixtureProcesses(root);
       if (process.env.BATTY_AGY_KEEP_FIXTURE === "1") console.log(`Private fixture: ${root}`);
       else await fs.rm(root, { recursive: true, force: true });

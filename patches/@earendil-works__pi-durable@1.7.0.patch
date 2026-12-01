@@ -31,10 +31,10 @@ index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..f8915f355e9d9a9eb05996311d91d9cf
          cut = candidates.find((candidate) => candidate >= index) ?? candidates.at(-1);
 diff --git a/dist/harness/external-turn.js b/dist/harness/external-turn.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..13bfd1553c76625297967c83d6d99583008db0f7
+index 0000000000000000000000000000000000000000..72768fea3a59df7073300476d7f41278c996a3e2
 --- /dev/null
 +++ b/dist/harness/external-turn.js
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,321 @@
 +import { copyJson } from "@earendil-works/chord/json";
 +import { errorMessage } from "../errors.js";
 +import { LiveDoc, PROGRESS_COMMIT } from "./live.js";
@@ -303,7 +303,7 @@ index 0000000000000000000000000000000000000000..13bfd1553c76625297967c83d6d99583
 +        signal.throwIfAborted();
 +        completed = await adapter.run({
 +            ...input, conversationId, taskId, runId: externalRunId(taskId, attempt), first: state.first,
-+            cursor: state.cursor, recovering, signal, stopSignal: stop.signal, applyEvent,
++            cursor: state.cursor, pendingEventSeq: state.pending?.seq, recovering, signal, stopSignal: stop.signal, applyEvent,
 +            emitText: useReplay, setUsage: useReplay, callTool: useReplay,
 +        });
 +    }
@@ -318,6 +318,11 @@ index 0000000000000000000000000000000000000000..13bfd1553c76625297967c83d6d99583
 +        return { interrupted: state.receipt.interrupted };
 +    if (boundary !== undefined)
 +        return { boundary };
++    if (completed?.continueAfterTools !== undefined && completed.interrupted === undefined && failure === undefined) {
++        if (state.receipt?.seq === completed.continueAfterTools && state.pending === undefined)
++            return { boundary: state.receipt };
++        failure = "Cannot continue an external tool round without the matching committed tool result";
++    }
 +    return externalResult(cwd, message, state.usage ?? zeroUsage(), completed, failure);
 +}
 +
@@ -776,10 +781,37 @@ index 64e6e6e8761cab44477f2477028851b64a03c475..76c962577c6c30a7919db2c2b5db0b6d
                  return models();
              },
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
-index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..b00cbee7da5f31e7aed6fba330837d70929fac88 100644
+index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..75f4648e991dac39457f2b90f43ea60fdcd6085c 100644
 --- a/dist/harness/tool.js
 +++ b/dist/harness/tool.js
-@@ -163,7 +163,7 @@ export const ToolTask = defineTask({
+@@ -101,7 +101,7 @@
+                 return reject(runtime, task.input, call, tool, invalid(validated.error), context);
+             // Strict JSON: repair may set optional properties to undefined, which the slot and checkpoint cannot hold.
+             const final = copyJson(validated.args, { omitUndefinedProperties: true });
+-            await commitIntent(runtime, { phase: "execute", arguments: final, replay: tool.replay ?? "unsafe" }, context);
++            await commitIntent(runtime, { phase: "execute", arguments: final, replay: replayPolicy(tool, final) }, context);
+             await run(runtime, task.input, call, tool, final, {}, context);
+         },
+         /**
+@@ -124,7 +124,7 @@
+             const intent = {
+                 phase: "execute",
+                 arguments: args,
+-                replay: tool.replay ?? "unsafe",
++                replay: replayPolicy(tool, args),
+                 ...(wake === undefined ? {} : { wake }),
+                 ...(checkpoint === undefined ? {} : { checkpoint }),
+             };
+@@ -139,7 +139,7 @@
+             if (cutOffTooOften(task, runtime))
+                 return endCutOff(runtime, task, call, context);
+             const tool = await resolveTool(runtime, task.input, call.name, context);
+-            if (replay === "safe" && tool?.replay === "safe") {
++            if (replay === "safe" && tool !== undefined && replayPolicy(tool, args) === "safe") {
+                 // The rerun reports from scratch: clear what the interrupted attempt published, and show the slot running with
+                 // the arguments it runs with again, as the deferred commit that showed them may have been lost with the crash.
+                 // A woken run keeps the details and diagnostics earlier runs left, as a park does.
+@@ -163,7 +163,7 @@
                  await cancel(runtime, task.input, call, tool, args, checkpoint, context);
              const message = `Tool ${call.name} was interrupted and may have partially run`;
              // `failed` records cancellation intent, so the call's owned conversations, left unsupervised, are aborted.
@@ -788,14 +820,68 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..b00cbee7da5f31e7aed6fba330837d70
              // Not cut off too often (checked above), so the hooks run.
              await settleFromSlot(runtime, task.input, call, { tool }, ending, "interrupted", message, context);
          },
+@@ -368,12 +368,15 @@
+         return { kind: "invalid", error: errorMessage(error) };
+     }
+ }
++function replayPolicy(tool, args) {
++    return tool.replayForArguments?.(args) ?? tool.replay ?? "unsafe";
++}
+ function invalid(message) {
+     return harnessError("invalid_arguments", message);
+ }
+ /** Execute with the resolved implementation, then settle its result or park the call. */
+ async function run(runtime, input, call, tool, args, resumed, context) {
+-    const attempt = await startAttempt(runtime, input, call, tool, resumed, context);
++    const attempt = await startAttempt(runtime, input, call, tool, args, resumed, context);
+     let returned;
+     let ending = COMPLETED;
+     // Execution time of this attempt, for a record without `startedAt` (`settle()`).
+@@ -428,7 +431,7 @@
+  * Start a run of the tool's code. A woken run adds to the details and diagnostics earlier runs left in the slot (spec
+  * suspendable §4.2), so it starts from them; a nested call without progress keeps none there.
+  */
+-async function startAttempt(runtime, input, call, tool, resumed, context) {
++async function startAttempt(runtime, input, call, tool, args, resumed, context) {
+     const limits = outputLimits(tool);
+     const streams = input.kind === "model" || input.progress !== false;
+     const live = resumed.wake !== undefined && streams
+@@ -446,7 +449,7 @@
+     const admissions = [];
+     // A caller that can rerun reattaches to its nested calls and child tasks after a restart; any other caller never
+     // resumes, so they are abandoned (`TaskOptions.abandonOnRestart`).
+-    const resumes = tool.replay === "safe";
++    const resumes = replayPolicy(tool, args) === "safe";
+     /** Default keys: the order of this attempt's calls, so a rerun that calls in the same order reattaches. */
+     let sequence = 0;
+     /** This attempt's commit of the `MADE_NESTED_CALLS` memo. */
+@@ -620,7 +623,7 @@
+     const parked = {
+         phase: "parked",
+         arguments: args,
+-        replay: tool.replay ?? "unsafe",
++        replay: replayPolicy(tool, args),
+         ...(checkpoint === undefined ? {} : { checkpoint }),
+     };
+     const streams = input.kind === "model" || input.progress !== false;
+@@ -670,7 +673,7 @@
+ async function cancel(runtime, input, call, tool, args, checkpoint, context) {
+     if (tool.cancel === undefined)
+         return;
+-    const attempt = await startAttempt(runtime, input, call, tool, checkpoint === undefined ? {} : { checkpoint }, context);
++    const attempt = await startAttempt(runtime, input, call, tool, args, checkpoint === undefined ? {} : { checkpoint }, context);
+     const refused = () => {
+         throw new Error(`Tool ${call.name} cannot start nested calls or tasks in cancel`);
+     };
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index b122613225b7b4238ecc80497f726d8efaf5f44d..cb803d1afd1eed031805d6a7c0aa9d078e9338e7 100644
+index b122613225b7b4238ecc80497f726d8efaf5f44d..8902507ee75f1526213406febeaefe4eb940df29 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
-@@ -15,6 +15,63 @@ export type ModelRef = {
+@@ -14,6 +14,67 @@
+ export type ModelRef = {
      readonly provider: string;
      readonly modelId: string;
- };
++};
 +export type ExternalAssistantMessage = AssistantMessage & {
 +    readonly externalSessionId?: string;
 +    readonly externalCwd?: string;
@@ -822,6 +908,8 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..cb803d1afd1eed031805d6a7c0aa9d07
 +    readonly recovering: boolean;
 +    /** The last committed event, starting at zero. Resend an unresolved tool even at this cursor. */
 +    readonly cursor: number;
++    /** Sequence of the admitted tool event whose result has not committed. */
++    readonly pendingEventSeq?: number;
 +    applyEvent(event: Extract<ExternalTurnEvent, { type: "tool" }>, signal?: AbortSignal): Promise<ExternalTurnToolReply>;
 +    applyEvent(event: Exclude<ExternalTurnEvent, { type: "tool" }>): Promise<void>;
 +    applyEvent(event: ExternalTurnEvent, signal?: AbortSignal): Promise<ExternalTurnToolReply | void>;
@@ -851,12 +939,22 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..cb803d1afd1eed031805d6a7c0aa9d07
 +        readonly contextKey?: string;
 +        readonly contextUsage?: { readonly used: number; readonly size: number };
 +        readonly stopReason?: "stop" | "length";
++        /** Re-enter the model with the committed tool result for this event sequence instead of answering. */
++        readonly continueAfterTools?: number;
 +    }>;
-+};
+ };
  export type UserInput = UserMessage["content"];
  /**
-  * The entry an input is placed as, instead of `pi.user`: an application kind, and data the transcript shows, such as its
-@@ -726,6 +783,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
+@@ -350,6 +411,8 @@
+ export type ToolRegistration<TParameters extends object = object, TDetails extends JsonValue = JsonValue, C extends JsonValue = JsonValue> = Tool<TParameters> & {
+     /** Whether an interrupted execution may rerun on recovery. Default `unsafe`. */
+     readonly replay?: "safe" | "unsafe";
++    /** Optional pure policy for validated arguments; takes precedence over replay. */
++    readonly replayForArguments?: (args: unknown) => "safe" | "unsafe";
+     /** Default: the settings' `toolExecution`. One sequential call makes its whole round sequential. */
+     readonly executionMode?: ToolExecutionMode;
+     /**
+@@ -726,6 +789,8 @@
       * one, called at each use, so a host can replace its model configuration without reopening the Harness.
       */
      readonly models: Models | (() => Models);
@@ -865,7 +963,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..cb803d1afd1eed031805d6a7c0aa9d07
      /**
       * How model requests identify the app to providers, merged field by field over `DEFAULT_HARNESS_IDENTITY`
       * (`{ attribution: PI_ATTRIBUTION }`, provider attribution to pi). It applies to every request through the Harness's
-@@ -1004,6 +1063,14 @@ export interface HookApi extends DocumentReader {
+@@ -1004,6 +1069,14 @@
  export type HookResult<T> = T | undefined | Promise<T | undefined>;
  /** Hooks of the built-in generation task. */
  export interface GenerationHooks {
@@ -880,7 +978,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..cb803d1afd1eed031805d6a7c0aa9d07
      /** Before every request attempt, including recovery; the result is used for that request only. */
      beforeRequest(request: {
          readonly messages: readonly Message[];
-@@ -1124,6 +1191,14 @@ export interface ToolHooks {
+@@ -1124,6 +1197,14 @@
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {

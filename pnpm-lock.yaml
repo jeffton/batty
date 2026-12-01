@@ -203,7 +203,7 @@ overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.3.8001
 
 patchedDependencies:
-  '@earendil-works/pi-durable@1.7.0': c80966889764fc516a1e5f95bd46fa485cbfdd7fb8378348786f775d5a719358
+  '@earendil-works/pi-durable@1.7.0': 59db28176c98501b09c0ccabd0f66870af55a089fc0c34a9c7502988572aa3ef
   patchright-core@1.64.3: fa9f17340288e9c8c66cb9ab7843516eb096fd50e0a3638983d4c6e7abd26606
 
 importers:
@@ -227,7 +227,7 @@ importers:
         version: 1.7.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.1)
       '@earendil-works/pi-durable':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=c80966889764fc516a1e5f95bd46fa485cbfdd7fb8378348786f775d5a719358)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.12.4)(ws@8.23.1)
+        version: 1.7.0(patch_hash=59db28176c98501b09c0ccabd0f66870af55a089fc0c34a9c7502988572aa3ef)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.12.4)(ws@8.23.1)
       '@earendil-works/pi-mcp':
         specifier: 1.7.0
         version: 1.7.0
@@ -5893,7 +5893,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.7.0(patch_hash=c80966889764fc516a1e5f95bd46fa485cbfdd7fb8378348786f775d5a719358)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.12.4)(ws@8.23.1)':
+  '@earendil-works/pi-durable@1.7.0(patch_hash=59db28176c98501b09c0ccabd0f66870af55a089fc0c34a9c7502988572aa3ef)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.12.4)(ws@8.23.1)':
     dependencies:
       '@earendil-works/chord': 1.7.0(esbuild@0.28.2)(react@19.3.1)(ws@8.23.1)
       '@earendil-works/pi-ai': 1.7.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,6 +10,7 @@ import { projectRuntimeNoticeRequest } from "./runtime-notices";
 import { prepareProviderImage } from "./provider-images";
 import {
   KEEPER_CANCEL_TOOLS,
+  KEEPER_DEADLINE,
   KEEPER_RECEIPT,
   keeperToolReplyName,
   type KeeperEvent,
@@ -87,12 +88,18 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
   const cancel = new AbortController();
   const checkCancelled = () => {
     if (existsSync(join(directory, KEEPER_CANCEL_TOOLS)))
-      cancel.abort(new Error("Antigravity cancelled its pending Batty tool"));
+      cancel.abort(
+        new Error(
+          readFileSync(join(directory, KEEPER_CANCEL_TOOLS), "utf8") ||
+            "Antigravity cancelled its pending Batty tool",
+        ),
+      );
     else if (!keeperAlive(owner) && !existsSync(join(directory, KEEPER_RECEIPT)))
       cancel.abort(new Error(interrupted().interrupted));
   };
   const monitor = setInterval(checkCancelled, SPOOL_INTERVAL_MS).unref();
   const events = readKeeperEvents(directory);
+  let committedToolSeq: number | undefined;
   try {
     while (true) {
       turn.signal.throwIfAborted();
@@ -114,7 +121,14 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
               cancel.signal.reason?.message ??
               "Antigravity ended before its pending tool could be delivered",
           };
+        if (
+          existsSync(join(directory, KEEPER_DEADLINE)) &&
+          event.seq > turn.cursor &&
+          event.seq !== turn.pendingEventSeq
+        )
+          continue;
         await applyKeeperEvent(turn, directory, event, cancel.signal);
+        if (event.type === "tool") committedToolSeq = event.seq;
       }
       if (terminal) {
         switch (terminal.status) {
@@ -124,6 +138,13 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
             throw new Error("Antigravity turn stopped");
           case "boundary":
             return;
+          case "mcp-deadline":
+            if (
+              committedToolSeq !== undefined &&
+              terminal.toolIds.some((id) => existsSync(join(directory, keeperToolReplyName(id))))
+            )
+              return { continueAfterTools: committedToolSeq };
+            return { interrupted: "Antigravity timed out before its tool reached Batty" };
           case "done":
             return {
               sessionId: terminal.result.sessionId,

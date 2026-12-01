@@ -149,14 +149,18 @@ export async function pageForOpen(
   input: BrowserActionInput,
   sessionCreated: boolean,
   maxTabs: number,
+  createPage = () => session.context.newPage(),
+  recoveryMarker?: string,
 ): Promise<Page> {
+  const reserved =
+    recoveryMarker && session.context.pages().find((page) => page.url() === recoveryMarker);
   if ((input.newPage && !sessionCreated) || session.pages.size === 0) {
-    if (session.pages.size >= maxTabs) {
+    if (!reserved && session.pages.size >= maxTabs) {
       throw new Error(
         `Browser tab limit reached (${maxTabs}). Close a page before opening another.`,
       );
     }
-    const page = await session.context.newPage();
+    const page = reserved || (await createPage());
     if (
       session.rejectedPages.has(page) ||
       (!session.pageIds.has(page) && session.pages.size >= maxTabs)

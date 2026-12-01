@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
@@ -16,8 +17,10 @@ type ExternalMcpCall = (
   name: string,
   args: Record<string, unknown>,
   signal: AbortSignal,
-) => Promise<ExternalMcpResult>;
+  deliver: (result: ExternalMcpResult) => Promise<void>,
+) => Promise<void>;
 
+export const externalMcpDeadline = Symbol("MCP reply deadline");
 type RequestId = string | number;
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -65,7 +68,7 @@ export async function startExternalMcpBridge(
     tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   );
   const names = new Set(catalog.map(({ name }) => name));
-  const requests = new Map<RequestId, { abort(): void; cancel(): void }>();
+  const requests = new Map<RequestId, { abort(): void; cancel(reason?: string): void }>();
   const route = `/mcp/${randomBytes(32).toString("base64url")}`;
   let host: string;
   let closed: Promise<void> | undefined;
@@ -83,26 +86,42 @@ export async function startExternalMcpBridge(
 
     const controller = new AbortController();
     const abort = () => controller.abort();
+    let disconnect: NodeJS.Timeout | undefined;
+    // AGY sends the cancellation reason on a separate loopback connection, sometimes after FIN.
+    const disconnected = () => {
+      disconnect = setTimeout(abort, 1000).unref();
+    };
     requests.set(id, {
       abort,
-      cancel() {
-        abort();
+      cancel(reason) {
+        controller.abort(reason === "context deadline exceeded" ? externalMcpDeadline : reason);
         if (!response.destroyed && !response.writableEnded) response.writeHead(204).end();
       },
     });
-    response.once("close", abort);
+    response.once("close", disconnected);
     try {
-      let result: ExternalMcpResult;
-      try {
-        result = await call(params.name, args, controller.signal);
-      } catch (error) {
-        if (!controller.signal.aborted)
-          console.error("Batty external tool execution failed:", params.name, error);
-        result = toolError("Batty tool execution failed");
+      await call(params.name, args, controller.signal, async (result) => {
+        if (!response.destroyed && !controller.signal.aborted) {
+          const closed = once(response, "close", { signal: controller.signal });
+          sendJson(response, { jsonrpc: "2.0", id, result });
+          await closed;
+          if (response.writableFinished) return;
+        }
+        if (!controller.signal.aborted) await once(controller.signal, "abort");
+        controller.signal.throwIfAborted();
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        console.error("Batty external tool execution failed:", params.name, error);
+        sendJson(response, {
+          jsonrpc: "2.0",
+          id,
+          result: toolError("Batty tool execution failed"),
+        });
       }
-      if (!controller.signal.aborted) sendJson(response, { jsonrpc: "2.0", id, result });
     } finally {
-      response.off("close", abort);
+      clearTimeout(disconnect);
+      response.off("close", disconnected);
       requests.delete(id);
     }
   }
@@ -152,7 +171,9 @@ export async function startExternalMcpBridge(
         isObject(params) &&
         isRequestId(params.requestId)
       ) {
-        requests.get(params.requestId)?.cancel();
+        requests
+          .get(params.requestId)
+          ?.cancel(typeof params.reason === "string" ? params.reason : undefined);
       }
       response.writeHead(202).end();
       return;

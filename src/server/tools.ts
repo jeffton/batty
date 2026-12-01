@@ -26,6 +26,7 @@ import type { AppConfig } from "./config";
 import { stateDirPath } from "./options";
 import { workspaceForCwd } from "./workspaces";
 import { BrowserService } from "./browser-service";
+import { browserReplayPolicy, browserRecovery } from "./browser-recovery";
 import { closeSharedBrowser } from "./browser-runtime";
 import { SshSocksProxy } from "./ssh-socks-proxy";
 import {
@@ -88,12 +89,16 @@ export async function createTools(
       description: metadata.description,
       parameters: metadata.parameters,
       replay,
+      ...(name === "browser" ? { replayForArguments: browserReplayPolicy } : {}),
       execute: async (args, api, ctx) => {
         const cwd = await toolCwd(api, ctx);
         const definition = await load(cwd, api);
         const context = {
           cwd,
           signal: ctx.abortSignal,
+          ...(name === "browser" && browserReplayPolicy(args) === "safe"
+            ? { browserRecovery: await browserRecovery(api, ctx) }
+            : {}),
           sessionManager: {
             getSessionId: () => String(api.conversationId),
             getSessionFile: () => `${api.conversationId}.jsonl`,

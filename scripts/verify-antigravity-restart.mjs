@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fixtureProcesses, processIdentity, text, waitFor } from "./verify-antigravity-fixture.mjs";
 
 export async function verifyRestart(fixture, stage, scope) {
@@ -74,7 +75,9 @@ export async function verifyRestart(fixture, stage, scope) {
   const beginTool = async (gate, token) => {
     const id = await fixture.submit(
       [
-        `Use Batty's bash tool once to run exactly: curl --silent --show-error --request POST ${fixture.fixturesOrigin}${gate}`,
+        scope === "long-codemode"
+          ? `Use Batty's codemode tool ONCE. In that single codemode call await tools.bash({command: "curl --silent --show-error --request POST ${fixture.fixturesOrigin}${gate}", timeout: 260}) and return its actual output with text(). Set // @options: {"timeout_ms": 270000} as the first line. Do not call bash directly.`
+          : `Use Batty's bash tool once to run exactly: curl --silent --show-error --request POST ${fixture.fixturesOrigin}${gate}`,
         `Wait for the response, then reply exactly ${token}. Do not retry if interrupted.`,
       ].join(" "),
     );
@@ -160,7 +163,7 @@ export async function verifyRestart(fixture, stage, scope) {
   );
 
   await probe(
-    "tool",
+    scope?.startsWith("long-") ? scope : "tool",
     "normal SIGTERM during an in-flight tool keeps its ACP process and executes once",
     async () => {
       const gate = "/restart-effect";
@@ -168,19 +171,25 @@ export async function verifyRestart(fixture, stage, scope) {
       try {
         const { id, process } = await beginTool(gate, done);
         await restart(() => sameCli(process));
-        await sameCli(process);
+        if (scope?.startsWith("long-")) {
+          await delay(185_000);
+          await restart();
+        } else await sameCli(process);
         assert(fixture.held(gate), "the original tool connection must still be held");
         assert((await fixture.session()).isStreaming);
         fixture.release(gate);
         const result = await finalFor(id, "resumed effect result", new RegExp(done));
         assert.equal(fixture.count(gate), 1);
         const receipts = result.messages.filter(
-          ({ role, toolName, isError }) => role === "toolResult" && toolName === "bash" && !isError,
+          ({ role, toolName, isError }) =>
+            role === "toolResult" &&
+            toolName === (scope === "long-codemode" ? "codemode" : "bash") &&
+            !isError,
         );
         assert.equal(receipts.length, 1);
         assert.match(text(receipts[0]), /synthetic gate released/);
         console.log(
-          `  Same ACP PID ${process.pid}; POST executed once with one successful tool receipt`,
+          `  Original ACP PID ${process.pid} survived the first restart; POST executed once with one successful tool receipt${scope?.startsWith("long-") ? " after the AGY deadline and a second restart" : ""}`,
         );
       } finally {
         fixture.release(gate);

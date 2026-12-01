@@ -2,14 +2,17 @@
 //   node scripts/verify-antigravity.mjs
 // --pi-only checks the packaged harness without vendor requests; --browser-only runs the isolated cloud screenshot probe.
 // --durable-only runs just the Linux live restart and Stop checks.
-// --restart-probe=stream|tool|stop|loss runs one of those checks.
+// --restart-probe=stream|tool|stop|loss runs one of those checks. long-tool and long-codemode also cross AGY’s default MCP timeout.
 // BATTY_AGY_KEEP_FIXTURE=1 retains owner-only logs/state for diagnosis.
 import assert from "node:assert/strict";
 import { createFixture, waitFor, text, AGY, PI } from "./verify-antigravity-fixture.mjs";
 import { verifyRestart } from "./verify-antigravity-restart.mjs";
 
 const probe = process.argv.find((arg) => arg.startsWith("--restart-probe="))?.split("=")[1];
-assert(probe === undefined || ["stream", "tool", "stop", "loss"].includes(probe));
+assert(
+  probe === undefined ||
+    ["stream", "tool", "long-tool", "long-codemode", "stop", "loss"].includes(probe),
+);
 const durableOnly = probe !== undefined || process.argv.includes("--durable-only");
 const piOnly = process.argv.includes("--pi-only");
 const browserOnly = process.argv.includes("--browser-only");

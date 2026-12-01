@@ -22,7 +22,7 @@ import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import type { CodemodeCall } from "../shared/types";
 import { MAIN_MEMORY_TOOLS } from "./main-memory-policy";
-import { codemodeAdapterName, type CodemodeResult } from "./codemode-native";
+import { toolReplayPolicy, codemodeAdapterName, type CodemodeResult } from "./codemode-native";
 import { isPiShellToolName } from "../shared/pi-tools";
 import { WebSearchOutputSchema } from "./tool-schemas";
 
@@ -179,10 +179,11 @@ export function createCodemodeTool(
                 value = outcome.result;
               } else {
                 const key = `codemode-${index}`;
+                const adapter = codemodeAdapterName(toolReplayPolicy(tool, args));
                 let nested;
                 try {
                   nested = await api.executeTool(
-                    codemodeAdapterName(tool.replay ?? "unsafe"),
+                    adapter,
                     { name: tool.name, args: args as JsonValue },
                     withAbortSignal(signal, ctx),
                     { key, progress: false },
@@ -207,12 +208,7 @@ export function createCodemodeTool(
                 if (nested.isError || nested.structuredOutput === undefined)
                   throw new Error(
                     nested.diagnostics
-                      .map((item) =>
-                        item.message.replaceAll(
-                          codemodeAdapterName(tool.replay ?? "unsafe"),
-                          tool.name,
-                        ),
-                      )
+                      .map((item) => item.message.replaceAll(adapter, tool.name))
                       .join("\n") || `Nested tool ${tool.name} failed`,
                   );
                 value = nested.structuredOutput as unknown as CodemodeResult;

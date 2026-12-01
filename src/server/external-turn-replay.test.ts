@@ -116,6 +116,75 @@ test("replay restores the same generation, deduplicates a tool reply and preserv
   expect(messages.filter((message) => message.role === "toolResult")).toHaveLength(1);
 });
 
+test("a transport that lost its MCP wait can continue from the committed tool result", async () => {
+  let effects = 0;
+  let rounds = 0;
+  const extension = defineExtension({
+    name: "lost-mcp-wait",
+    tools: [
+      defineTool({
+        name: "effect",
+        description: "Return a committed result",
+        parameters: Type.Object({}),
+        execute: async () => {
+          effects++;
+          return { output: [{ type: "text", text: "original receipt" }] };
+        },
+      }),
+    ],
+  });
+  const f = await fixture(
+    async (request) => {
+      if (++rounds === 1) {
+        const { terminate } = await request.applyEvent({
+          seq: 1,
+          type: "tool",
+          name: "effect",
+          callId: "original-call",
+          args: {},
+        });
+        expect(terminate).toBe(false);
+        await request.applyEvent({ seq: 2, type: "text", delta: "Discarded partial" });
+        return { continueAfterTools: 1 };
+      }
+      expect(request.messages.at(-1)).toMatchObject({
+        role: "toolResult",
+        content: [{ type: "text", text: "original receipt" }],
+      });
+      await request.applyEvent({ seq: 1, type: "text", delta: "Complete answer" });
+    },
+    [extension],
+    false,
+    undefined,
+    { replayable: true },
+  );
+  const { main, harness } = await f.open();
+  const turn = await submit(main, "Run the effect once");
+  expect(await (await harness.submission(turn.id, context))!.wait(context)).toMatchObject({
+    status: "done",
+  });
+  const messages = (await main.context(context)).messages;
+  expect(messages.at(-1)).toMatchObject({
+    role: "assistant",
+    content: [{ type: "text", text: "Complete answer" }],
+  });
+  expect(messages.filter(({ role }) => role === "toolResult")).toHaveLength(1);
+  expect(rounds).toBe(2);
+  expect(effects).toBe(1);
+});
+
+test("a transport cannot request a tool continuation without a receipt", async () => {
+  const f = await fixture(async () => ({ continueAfterTools: 1 }), [], false, undefined, {
+    replayable: true,
+  });
+  const { main, harness } = await f.open();
+  const turn = await submit(main, "Do not invent a tool result");
+  expect(await (await harness.submission(turn.id, context))!.wait(context)).toMatchObject({
+    status: "unanswered",
+    reason: "model_error",
+  });
+});
+
 test("replay records an interrupted unsafe tool once but ends the turn without offering a retry", async () => {
   const entered = Promise.withResolvers<void>();
   let effects = 0;
@@ -420,6 +489,7 @@ test.skipIf(process.platform === "win32")(
     });
     const f = await fixture(
       async (request) => {
+        expect(request.pendingEventSeq).toBe(request.recovering ? 1 : undefined);
         reply = await request.applyEvent({
           seq: 1,
           type: "tool",

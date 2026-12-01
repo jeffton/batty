@@ -672,6 +672,7 @@ export class Runtime {
     await this.orchestration.close();
     await this.providerAuth.dispose();
     await this.browserCleanup.close();
+    this.tools.browserService.beginShutdown();
     await this.harness.close(context);
     await this.memory.close();
     await this.tools.close();

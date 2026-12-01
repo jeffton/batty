@@ -10,6 +10,7 @@ import { expect, test } from "vite-plus/test";
 import {
   KEEPER_CANCEL_TOOLS,
   KEEPER_EVENTS,
+  KEEPER_DEADLINE,
   KEEPER_RECEIPT,
   KEEPER_STOP,
   keeperToolReplyName,
@@ -34,6 +35,7 @@ const text = (value) => update("agent_message_chunk", { content: { type: "text",
 let mcpUrl;
 let promptId;
 let cancelWhen;
+let deadline;
 let parallel;
 const mcp = (message) => fetch(mcpUrl, {
   method: "POST",
@@ -46,7 +48,7 @@ async function useTool(id = 8) {
   } });
   if (cancelWhen) {
     while (!existsSync(cancelWhen)) await new Promise((resolve) => setTimeout(resolve, 20));
-    await mcp({ method: "notifications/cancelled", params: { requestId: 8 } });
+    await mcp({ method: "notifications/cancelled", params: { requestId: 8, ...(deadline && { reason: "context deadline exceeded" }) } });
   }
   let response;
   try {
@@ -73,8 +75,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       return reply(id, {});
     case "session/prompt":
       promptId = id;
-      cancelWhen = params.prompt[0].text === "cancel" ? params.prompt[1].text : undefined;
-      parallel = params.prompt[0].text === "parallel";
+      deadline = params.prompt[0].text === "deadline";
+      cancelWhen = deadline || params.prompt[0].text === "cancel" ? params.prompt[1].text : undefined;
+      parallel = deadline || params.prompt[0].text === "parallel";
       text(String(process.pid));
       send({ id: "native", method: "session/request_permission", params: {
         sessionId, toolCall: { toolCallId: "native", name: "run_command" },
@@ -252,6 +255,18 @@ test.skipIf(process.platform === "win32").each(["pre-stop", "active"])(
       expect((await events()).map(({ type }) => type)).toEqual(
         mode === "pre-stop" ? [] : ["text", "tool"],
       );
+    }),
+);
+
+test.skipIf(process.platform === "win32")(
+  "detaches an expired AGY wait from admitted Pi tools and closes queued requests",
+  () =>
+    withKeeper("deadline", async ({ directory, readReceipt, events }) => {
+      await waitFor(async () => (await events()).filter(({ type }) => type === "tool")[1]);
+      await writeFile(join(directory, "fixture-cancel"), "");
+      expect(await waitFor(readReceipt)).toEqual({ status: "mcp-deadline", toolIds: ["1", "2"] });
+      expect(await readOptional(join(directory, KEEPER_DEADLINE))).toBeDefined();
+      expect(await readOptional(join(directory, KEEPER_CANCEL_TOOLS))).toBeUndefined();
     }),
 );
 

@@ -17,6 +17,7 @@ import {
 import { withAbortSignal } from "@earendil-works/chord/context";
 import { Compile } from "typebox/compile";
 import type { McpService } from "./mcp-service";
+import { toolReplayPolicy } from "./codemode-native";
 import { cancelPersistentBashJob } from "./durable-bash-cancel";
 
 type Input = { name: string; args: JsonValue; callId: string };
@@ -205,11 +206,11 @@ export function createCodemodeTasks(
     const api = await apiFor(runtime, task.input.callId, ctx, reported, admissions);
     const tool = (await resolve(api, ctx)).find((tool) => tool.name === task.input.name);
     if (!tool) throw new Error(`Unknown nested tool: ${task.input.name}`);
-    reported.replay = tool.replay ?? "unsafe";
+    reported.replay = toolReplayPolicy(tool, task.input.args);
     if (
       recovery &&
       task.state.checkpoint.phase === "execute" &&
-      task.state.checkpoint.replay === "unsafe"
+      (task.state.checkpoint.replay === "unsafe" || reported.replay === "unsafe")
     ) {
       await abortChildren(runtime, ctx);
       await runtime.commit(
@@ -234,7 +235,7 @@ export function createCodemodeTasks(
       await runtime.commit(
         () => ({
           status: "running",
-          checkpoint: { phase: "execute", replay: tool.replay ?? "unsafe" },
+          checkpoint: { phase: "execute", replay: reported.replay },
         }),
         ctx,
       );

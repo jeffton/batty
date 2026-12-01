@@ -29,7 +29,7 @@ export type KeeperReceipt =
   | { status: "mcp-deadline"; toolIds: string[] };
 
 export type KeeperToolReply =
-  | { result: ExternalMcpResult }
+  | { result: ExternalMcpResult; entry?: number }
   | { terminate: true }
   | { error: string };
 

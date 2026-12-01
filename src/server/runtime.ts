@@ -54,10 +54,11 @@ import { projectProviderImages } from "./provider-images";
 import { createHistoryIndex } from "./history-index";
 import { createMemorySearch } from "./memory-search";
 import { conversationPolicy } from "./conversation-policy";
-import { enableWorkerMemory } from "./orchestration-worker-config";
+import { refreshWorkerTools } from "./orchestration-worker-config";
 import { ProviderAuthService } from "./provider-auth";
 import { ProviderUsageService } from "./provider-usage";
 import { createTools } from "./tools";
+import { createReadToolOutput } from "./tool-output-pages";
 import { createBrowserCleanup } from "./browser-cleanup";
 import { createOrchestration } from "./orchestration";
 import { networkAvailable, recoverNetwork } from "./network-recovery";
@@ -213,15 +214,18 @@ export class Runtime {
       },
       models,
     );
-    registry.install(tools.extension);
+    const database = await openDiffContentSqliteDatabase(path.join(dir, "runtime.sqlite"));
+    const storage = await SqliteStorage.open(database);
+    registry.install({
+      ...tools.extension,
+      tools: [...(tools.extension.tools ?? []), createReadToolOutput(storage)],
+    });
     registry.install(orchestration.extension);
     registry.install(memory.extension);
     const resources = createResources(config);
     registry.install(resources.extension);
     const baseExtensions = registry.snapshot().installed();
     const workspaces = await listWorkspaces(config);
-    const database = await openDiffContentSqliteDatabase(path.join(dir, "runtime.sqlite"));
-    const storage = await SqliteStorage.open(database);
     database.enableDiffContentWrites();
     await markNewArtifactPresentationDatabase(database);
     await assertArtifactPresentationReady(database);
@@ -261,7 +265,7 @@ export class Runtime {
     // fixed allowlist, which otherwise hides tools added by later releases.
     await main.configure({ tools: null }, context);
     await enableCodemodeAdapters(harness, context);
-    await enableWorkerMemory(harness, context);
+    await refreshWorkerTools(harness, context);
     if (!(await main.agent(context)).model) {
       await main.configure({ ...defaultAgentModel(config), cwd }, context);
     }

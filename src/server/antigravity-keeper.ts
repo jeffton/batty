@@ -18,6 +18,7 @@ import {
 } from "./antigravity-keeper-protocol";
 import { externalMcpDeadline, startExternalMcpBridge } from "./external-mcp";
 import { MODEL_STREAM_IDLE_TIMEOUT_MS } from "./model-stream-timeout";
+import { previewToolOutput, readToolOutput } from "./tool-output-pages";
 
 const spoolIntervalMs = 100;
 const boundaryStop = Symbol("Batty turn boundary");
@@ -45,6 +46,7 @@ async function runTurn(
   const stopPath = join(directory, KEEPER_STOP);
   const releasePath = join(directory, KEEPER_RELEASE);
   const permissions = new Set(tools.map(({ name }) => `mcp_batty_${name}`));
+  const canPageOutput = tools.some(({ name }) => name === readToolOutput);
   let contextUsage: { used: number; size: number } | undefined;
   let idle: NodeJS.Timeout | undefined;
   const activeCalls = new Set<string>();
@@ -129,7 +131,11 @@ async function runTurn(
       toolSignal.throwIfAborted();
       if ("terminate" in reply) return abortTurn(boundaryStop);
       if ("error" in reply) return abortTool(new Error(reply.error));
-      await deliver(reply.result);
+      await deliver(
+        canPageOutput && name !== readToolOutput
+          ? { ...reply.result, content: previewToolOutput(reply.result.content, reply.entry) }
+          : reply.result,
+      );
     } catch (error) {
       return abortTool(error);
     } finally {

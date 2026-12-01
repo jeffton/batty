@@ -2,6 +2,7 @@
 //   node scripts/verify-antigravity.mjs
 // --pi-only checks the packaged harness without vendor requests; --browser-only runs the isolated cloud screenshot probe.
 // --durable-only runs just the Linux live restart and Stop checks.
+// --output-pages runs just the live Neon large tool output probe.
 // --restart-probe=stream|tool|stop|loss runs one of those checks. long-tool and long-codemode also cross AGY’s default MCP timeout.
 // BATTY_AGY_KEEP_FIXTURE=1 retains owner-only logs/state for diagnosis.
 import assert from "node:assert/strict";
@@ -14,6 +15,7 @@ import {
   PI,
 } from "./verify-antigravity-fixture.mjs";
 import { verifyRestart } from "./verify-antigravity-restart.mjs";
+import { verifyOutputPages } from "./verify-antigravity-output-pages.mjs";
 
 const probe = process.argv.find((arg) => arg.startsWith("--restart-probe="))?.split("=")[1];
 assert(
@@ -116,6 +118,10 @@ async function verify() {
   await fixture.start();
   assert.equal((await (await fixture.get("/api/bootstrap")).json()).authenticated, true);
   assert.equal((await (await fixture.get("/api/bootstrap", false)).json()).authenticated, false);
+  if (process.argv.includes("--output-pages"))
+    return stage("real Neon reads paged file and codemode results", () =>
+      verifyOutputPages(fixture),
+    );
   if (durableOnly) {
     await fixture.select(AGY);
     return verifyRestart(fixture, restartStage, probe);

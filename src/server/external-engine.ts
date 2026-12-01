@@ -45,6 +45,7 @@ async function applyKeeperEvent(
     const reply: KeeperToolReply = applied.terminate
       ? { terminate: true }
       : {
+          entry: applied.entry,
           result: {
             content: await Promise.all(
               applied.result.content.map((part) =>

@@ -8,9 +8,10 @@ import {
 import { ANTIGRAVITY, antigravityThinkingLevel } from "./antigravity-effort";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { readToolOutput } from "./tool-output-pages";
 
 // Refresh persisted allowlists before durable generations resume after startup.
-export async function enableWorkerMemory(harness: Harness, context: Context) {
+export async function refreshWorkerTools(harness: Harness, context: Context) {
   let cursor: Cursor | undefined;
   do {
     cursor = await harness.commit(async (tx) => {
@@ -18,7 +19,7 @@ export async function enableWorkerMemory(harness: Harness, context: Context) {
       for (const conversation of page.items) {
         const agent = await tx.doc(AgentDoc, conversation.id);
         if (!Array.isArray(agent.tools)) continue;
-        for (const name of ["memory_search", "memory_zoom"]) {
+        for (const name of ["memory_search", "memory_zoom", readToolOutput]) {
           if (!agent.tools.includes(name)) agent.tools.push(name);
         }
       }

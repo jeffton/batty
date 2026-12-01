@@ -338,7 +338,7 @@ index 0000000000000000000000000000000000000000..3927df3c9f0bdaa26d55cc5cd5f85d3d
 +    if (receipt.interrupted !== undefined)
 +        throw new Error(receipt.interrupted);
 +    const result = (await runtime.entry(receipt.entry, context)).model[0];
-+    return { result, terminate: receipt.endsRound };
++    return { result, terminate: receipt.endsRound, entry: receipt.entry };
 +}
 +
 +function notReplayable() {
@@ -934,7 +934,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..cf6b32a058f0c7984cc3e26be3e0c29e
 +    | { readonly seq: number; readonly type: "text"; readonly fromSeq?: number; readonly delta: string; readonly kind?: "message" | "thought" }
 +    | { readonly seq: number; readonly type: "usage"; readonly usage: Usage }
 +    | { readonly seq: number; readonly type: "tool"; readonly callId: string; readonly name: string; readonly args: Record<string, unknown> };
-+export type ExternalTurnToolReply = { result: ToolResultMessage; terminate: boolean };
++export type ExternalTurnToolReply = { result: ToolResultMessage; terminate: boolean; entry?: EntryId };
 +export type ExternalToolContinuation = {
 +    readonly sessionId: string;
 +    readonly contextKey: string;

@@ -35,6 +35,7 @@ for (const baseUrl of ["/", "/batty"]) {
         authSecret: secret,
         workspacesRoots: [workspaceRoot],
         assistantWorkspaceId: "assistant",
+        antigravityEnabled: false,
         webPushSubject: "mailto:smoke@example.invalid",
         workingHours: {
           timeZone: "Europe/Stockholm",

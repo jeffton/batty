@@ -498,8 +498,16 @@ export function createWorkers(
       artifactRefs: Type.Optional(Type.Array(Type.String())),
       browserId: Type.Optional(Type.String()),
       prompt: Type.Optional(Type.String()),
-      model: Type.Optional(Type.String()),
-      effort: Type.Optional(Type.String()),
+      model: Type.Optional(
+        Type.String({
+          description: "Exact model ID from workspaces discovery, including provider.",
+        }),
+      ),
+      effort: Type.Optional(
+        Type.String({
+          description: "Pi thinking level; Antigravity embeds effort in its model ID.",
+        }),
+      ),
       workspaceId: Type.Optional(Type.String()),
     }),
     execute: async (args: WorkerCommand, api: WorkerCommandContext, ctx: Context) => {
@@ -525,7 +533,13 @@ export function createWorkers(
       }
       if (args.action === "workspaces") {
         if (!services.remoteWorkers) return reply("[]");
-        return reply(JSON.stringify(await services.remoteWorkers.workspaces(args.nodeId)));
+        if (api.remoteAssignment && args.nodeId)
+          throw new Error("Node commands cannot re-export remote workers");
+        return reply(
+          JSON.stringify(
+            await services.remoteWorkers.workspaces(args.nodeId, !api.remoteAssignment),
+          ),
+        );
       }
       const forPeer = Boolean(args.nodeId || args.sessionId?.startsWith("remote:"));
       const resolve = (selection: AttachmentSelection) =>

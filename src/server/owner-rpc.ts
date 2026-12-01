@@ -11,7 +11,7 @@ import { RpcError, rpcRegistry, type RpcHandler } from "../shared/rpc";
 import type { AppSettingsStatus, CronRunLog } from "../shared/types";
 import { isSubscriptionProvider } from "../shared/provider-auth";
 import { Runtime, context } from "./runtime";
-import { ANTIGRAVITY, neonModel } from "./external-models";
+import { ANTIGRAVITY } from "./external-models";
 import type { TranscriptImages } from "./transcript-images";
 import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
@@ -228,15 +228,13 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   });
   add("settings.default-model", async ({ modelId, thinkingLevel }) => {
     const slash = modelId.indexOf("/");
-    const external = neonModel({
-      provider: modelId.slice(0, slash),
-      modelId: modelId.slice(slash + 1),
-    });
+    if (slash < 1 || !modelId.slice(slash + 1).trim()) badInput("Model must be provider/modelId");
+    const provider = modelId.slice(0, slash);
     const settings = await setDefaultModel(
       config.battyDir,
-      modelId.slice(0, slash),
+      provider,
       modelId.slice(slash + 1),
-      external?.level ?? thinkingLevel,
+      provider === ANTIGRAVITY ? "off" : thinkingLevel,
     );
     Object.assign(config, {
       defaultProvider: settings.defaultProvider,

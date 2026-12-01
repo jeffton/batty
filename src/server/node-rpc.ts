@@ -8,7 +8,6 @@ export type { NodeCommandInput } from "../shared/node-api";
 import type { RemoteConnectionCredentials } from "./remote-access";
 import type { RemoteWorkers, RemoteWorkerSummary } from "./remote-workers";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { listWorkspaces } from "./workspaces";
 import { DeliveryRecord } from "./orchestration-history";
 import { OrchestrationDoc } from "./orchestration-state";
 import { observeSession } from "./session-observer";
@@ -89,13 +88,9 @@ export function createNodeRpcHandler(
   const registry = rpcRegistry<NodeInputs, NodeOutputs, NodeEvents>();
   registry.add("node.identity", async () => ({ ...remotes.access.identity(), grantId }));
   registry.add("node.discovery", async () => {
-    const main = await runtime.main.agent(context);
     authorizeNode(remotes, connection);
-    return {
-      workspaces: await listWorkspaces(runtime.config),
-      models: await runtime.listModels(),
-      defaultModel: main.model && `${main.model.provider}/${main.model.modelId}`,
-    };
+    const { label: _label, ...discovery } = await remotes.localDiscovery();
+    return discovery;
   });
   registry.add("node.unpair", async () => {
     // Once an authenticated removal is received it cannot be cancelled by

@@ -404,10 +404,15 @@ export interface ModelOption {
   id: string;
   label: string;
   provider: string;
-  reasoning: boolean;
+  reasoning?: boolean;
   thinkingLevels: string[];
   supportsImages: boolean;
   agentOnly?: boolean;
+}
+
+export interface ModelCatalog {
+  models: ModelOption[];
+  antigravityDiscoveryError?: string;
 }
 
 export interface AuthStatus {
@@ -512,7 +517,7 @@ export interface McpAuthAttempt {
 
 export type { McpExposure, McpServerConfig };
 
-export interface BootstrapPayload {
+export interface BootstrapPayload extends ModelCatalog {
   authenticated: boolean;
   cacheScope?: string;
   draftScope?: string;
@@ -524,7 +529,6 @@ export interface BootstrapPayload {
   workspaceRoots: string[];
   workspaces: WorkspaceInfo[];
   workspaceUiSettings: Record<string, WorkspaceUiSettings>;
-  models: ModelOption[];
   activeSession?: SessionState;
   workspaceSnapshots?: WorkspaceSnapshot[];
 }

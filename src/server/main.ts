@@ -179,7 +179,7 @@ app.get("/api/bootstrap", async (request) => ({
   workspaces: request.auth ? await listWorkspaces(config) : [],
   workspaceUiSettings: {},
   workspaceSnapshots: [],
-  models: request.auth ? await runtime.listModels() : [],
+  ...(request.auth ? await runtime.listModels(false) : { models: [] }),
 }));
 const ownerHandler = createOwnerRpcHandler(runtime, {
   transcriptImages,

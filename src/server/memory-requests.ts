@@ -4,8 +4,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { type ImageContent, type Message, type TextContent } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { getCurrentSystemMessage, normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
-import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { ANTIGRAVITY, NEON_ADMISSION_WINDOW } from "./external-models";
+import { ANTIGRAVITY } from "./external-models";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import {
   defineExtension,
@@ -391,9 +390,8 @@ export function createMemoryRequests({
             // Use the provider SDK's estimator and safety margin, leaving the same
             // answer reserve as native compaction (up to the model's output limit).
             const fits = (view: string) => {
+              if (checkpoint.model.provider === ANTIGRAVITY) return true;
               const request = normalizeContext({ messages: makeMessages(view) });
-              if (checkpoint.model.provider === ANTIGRAVITY)
-                return estimateContextTokens(request).tokens + reserve <= NEON_ADMISSION_WINDOW;
               return (
                 clampMaxTokensToContext(model!, request, model!.maxTokens) >=
                 Math.min(reserve, model!.maxTokens)

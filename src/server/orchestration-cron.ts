@@ -386,8 +386,16 @@ export function createCronScheduler(
       enabled: Type.Optional(Type.Boolean()),
       delivery: Type.Optional(Type.Union([Type.Literal("direct"), Type.Literal("assistant")])),
       prompt: Type.Optional(Type.String()),
-      model: Type.Optional(Type.String()),
-      thinkingLevel: Type.Optional(Type.String()),
+      model: Type.Optional(
+        Type.String({
+          description: "Exact model ID from subagent workspaces discovery, including provider.",
+        }),
+      ),
+      thinkingLevel: Type.Optional(
+        Type.String({
+          description: "Pi thinking level; Antigravity embeds effort in its model ID.",
+        }),
+      ),
       limit: Type.Optional(Type.Number()),
       schedule: Type.Optional(
         Type.Union([

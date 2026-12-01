@@ -22,7 +22,9 @@ import type { AppActionContext } from "./app-state";
 
 export const providerSettingsActions = {
   async refreshModels(this: AppActionContext): Promise<void> {
-    this.models = await getModels();
+    const catalog = await getModels();
+    this.models = catalog.models;
+    this.antigravityDiscoveryError = catalog.antigravityDiscoveryError;
   },
 
   async refreshProviderAuthStatus(this: AppActionContext): Promise<void> {

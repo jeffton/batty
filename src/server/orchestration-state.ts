@@ -191,7 +191,7 @@ export interface RemoteWorkerService {
     context: Context,
   ): Promise<import("@earendil-works/pi-durable").ToolExecutionResult>;
   list(): unknown[];
-  workspaces(node?: string): Promise<unknown>;
+  workspaces(node?: string, includePeers?: boolean): Promise<unknown>;
 }
 
 export interface OrchestrationServices {

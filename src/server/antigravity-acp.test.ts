@@ -46,6 +46,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       resumed = true;
       return reply(id, { sessionId });
     case "session/set_model":
+      if (!params.modelId)
+        return send({ id, error: { code: -32602, message: "Invalid model ID" } });
       selectedModel = params.modelId;
       return reply(id, {});
     case "session/prompt":
@@ -65,7 +67,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       }
       if (scenario === "resume") {
         assert.ok(resumed);
-        assert.equal(selectedModel, "gemini-4-neon-low");
+        assert.equal(selectedModel, "fixture-partner-model-mid");
         assert.deepEqual(params.prompt[1], { type: "image", mimeType: "image/png", data: "AQID" });
         update("usage_update", { used: 123, size: 1048576 });
         update("agent_thought_chunk", { content: { type: "text", text: "thinking" } });
@@ -123,7 +125,7 @@ test.skipIf(process.platform === "win32")(
       const result = await runAntigravityTurn({
         ...base,
         sessionId: "fixture-session",
-        modelId: "gemini-4-neon-low",
+        modelId: "fixture-partner-model-mid",
         mcpServers: [{ name: "batty_fixture", command: "fixture", args: [], env: [] }],
         prompt: [
           { type: "text", text: "resume" },
@@ -155,6 +157,16 @@ test.skipIf(process.platform === "win32")(
         "11",
         "end_turn",
       ]);
+    }),
+);
+
+test.skipIf(process.platform === "win32")(
+  "does not start a prompt with the CLI default when explicit model selection fails",
+  () =>
+    withFixture(async (base) => {
+      await expect(
+        runAntigravityTurn({ ...base, modelId: "", prompt: [{ type: "text", text: "deny" }] }),
+      ).rejects.toThrow("Antigravity ACP (-32602): Invalid model ID");
     }),
 );
 

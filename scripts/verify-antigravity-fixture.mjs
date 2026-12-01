@@ -248,7 +248,7 @@ export async function createFixture(repo) {
   };
 
   const select = async (modelId) => {
-    const models = await call("models.list");
+    const { models } = await call("models.list");
     assert(
       models.some(({ id }) => id === modelId),
       `Owner model list missing ${modelId}`,

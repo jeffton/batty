@@ -130,7 +130,7 @@ export interface OwnerOutputs {
   "workspace.files": WorkspaceFilesResponse;
   "workspace.file": WorkspaceFilesResponse;
   "workspace.search": Record<string, never>;
-  "models.list": Ui.ModelOption[];
+  "models.list": Ui.ModelCatalog;
   "memory.tree": MemoryTreeOverview;
   "memory.expand": MemoryTreeExpansion;
   "memory.status": {

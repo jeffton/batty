@@ -37,6 +37,7 @@ export function createAppState() {
       appearance: { title: DEFAULT_APP_TITLE, color: DEFAULT_APP_COLOR },
     } as AppSettingsStatus,
     models: [] as ModelOption[],
+    antigravityDiscoveryError: undefined as string | undefined,
     workspaces: [] as WorkspaceInfo[],
     activeSession: undefined as SessionState | undefined,
     connectionState: "connecting" as ConnectionState,

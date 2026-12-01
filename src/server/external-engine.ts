@@ -1,6 +1,6 @@
 import type { ExternalTurnRequest } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
-import { neonModel, ANTIGRAVITY } from "./external-models";
+import { ANTIGRAVITY } from "./external-models";
 import { externalPrompt } from "./external-prompt";
 import { runAntigravityTurn } from "./antigravity-acp";
 import { startExternalMcpBridge } from "./external-mcp";
@@ -15,14 +15,14 @@ export function createExternalEngine(
     matches: ({ provider }: { provider: string }) => provider === ANTIGRAVITY,
     restartOnImage: true,
     async run(turn: ExternalTurnRequest) {
-      const model = neonModel(turn.model)!;
+      const { modelId } = turn.model;
       if (!turn.cwd) throw new Error("Antigravity requires a workspace");
       const messages = projectRuntimeNoticeRequest({ messages: [...turn.messages] }).messages;
       validateMemory(turn.conversationId, messages);
       const { prompt, sessionId, contextKey } = await externalPrompt(
         messages,
         turn.previousAnswer,
-        model.id,
+        modelId,
         turn.cwd,
       );
       const tools = turn.tools.map(({ name, description, parameters }) => ({
@@ -69,7 +69,7 @@ export function createExternalEngine(
         progress();
         let contextUsage: { used: number; size: number } | undefined;
         const result = await runAntigravityTurn({
-          modelId: model.id,
+          modelId,
           sessionId,
           prompt,
           mcpServers: [bridge.mcpServer],

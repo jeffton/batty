@@ -1,8 +1,7 @@
-import type { ModelOption, WorkspaceInfo } from "./types";
+import type { ModelCatalog, WorkspaceInfo } from "./types";
 
-export interface RemoteDiscovery {
+export interface RemoteDiscovery extends ModelCatalog {
   workspaces: WorkspaceInfo[];
-  models: ModelOption[];
   defaultModel?: string;
 }
 

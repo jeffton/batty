@@ -73,7 +73,11 @@ watch(
     <ModelConfigSelector
       :model-label="defaultModelLabel"
       :effort-label="
-        defaultThinkingOptions.length > 0 ? defaultThinkingLevel : 'Effort unavailable'
+        defaultModel?.agentOnly
+          ? undefined
+          : defaultThinkingOptions.length > 0
+            ? defaultThinkingLevel
+            : 'Effort unavailable'
       "
       aria-label="Choose main model and effort"
       @refresh-models="store.refreshModels"
@@ -87,8 +91,12 @@ watch(
       @set-model="saveDefaultModel"
       @set-thinking-level="saveDefaultThinkingLevel"
     />
-    <div v-if="defaultModelError" class="settings-popover__error" role="alert">
-      {{ defaultModelError }}
+    <div
+      v-if="defaultModelError || store.antigravityDiscoveryError"
+      class="settings-popover__error"
+      role="alert"
+    >
+      {{ defaultModelError || store.antigravityDiscoveryError }}
     </div>
   </div>
 </template>

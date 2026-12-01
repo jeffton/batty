@@ -170,7 +170,7 @@ try {
   const initial = await call<SessionState>("session.get", { sessionId: "main" });
   assert.equal(initial.workspaceId, "roy");
 
-  const models = await call<ModelInfo[]>("models.list");
+  const { models } = await call<{ models: ModelInfo[] }>("models.list");
   const selected = models.find((model) => model.id === "openai-codex/gpt-6-luna");
   assert(
     selected,

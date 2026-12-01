@@ -188,7 +188,7 @@ async function runInWorkspace(options: AntigravityTurnOptions, cwd: string) {
     await options.onSession?.(sessionId);
     signal?.throwIfAborted();
 
-    if (options.modelId) {
+    if (options.modelId !== undefined) {
       await transport.request("session/set_model", { sessionId, modelId: options.modelId });
     }
     signal?.throwIfAborted();

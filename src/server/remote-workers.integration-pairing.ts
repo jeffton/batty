@@ -732,7 +732,7 @@ export function registerRemoteWorkerPairingTests() {
         defaultModel: "faux/selected-b",
         workspaces: [expect.objectContaining({ id: "work", isAssistant: true })],
       });
-      expect(nodes[0]!.models).toEqual(await b.runtime.listModels());
+      expect(nodes[0]!.models).toEqual((await b.runtime.listModels()).models);
       expect(nodes[0]!.models).toContainEqual(
         expect.objectContaining({ id: "faux/model-b", thinkingLevels: expect.any(Array) }),
       );

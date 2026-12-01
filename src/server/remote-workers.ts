@@ -30,6 +30,7 @@ import type {
   NodeMessage,
 } from "../shared/node-api";
 import type { Runtime } from "./runtime";
+import { listWorkspaces } from "./workspaces";
 import type { WorkerCommand, WorkerCommandContext } from "./orchestration-workers";
 import { stateDirPath } from "./options";
 import { encodeRuntimeNotice } from "./runtime-notices";
@@ -90,6 +91,7 @@ function ownsAssignment(
 }
 type NodeDiscovery = NodeOutputs["node.discovery"] & { nodeId: string; label: string };
 type NodeDiscoveryError = { nodeId: string; label: string; error: string };
+type LocalDiscovery = NodeOutputs["node.discovery"] & { label: string };
 
 class PermanentFileImportError extends Error {}
 
@@ -462,25 +464,48 @@ export class RemoteWorkers {
     if (result.isError) throw new Error(JSON.stringify(result.output));
   }
   workspaces(node: string): Promise<NodeDiscovery[]>;
-  workspaces(node?: string): Promise<Array<NodeDiscovery | NodeDiscoveryError>>;
-  async workspaces(node?: string) {
+  workspaces(
+    node?: string,
+    includePeers?: boolean,
+  ): Promise<Array<LocalDiscovery | NodeDiscovery | NodeDiscoveryError>>;
+  async workspaces(node?: string, includePeers = true) {
     const discover = async (connection: RemoteConnectionCredentials) => ({
       nodeId: connection.id,
       label: connection.label,
       ...(await this.nodeRequest(connection, "node.discovery", {})),
     });
     if (node) return [await discover(this.connection(node))];
+    if (!includePeers) return [await this.localDiscovery()];
     const connections = this.access.listConnections().map((item) => this.connection(item.id));
-    const results = await Promise.allSettled(connections.map(discover));
-    return results.map((result, index) =>
-      result.status === "fulfilled"
-        ? result.value
-        : {
-            nodeId: connections[index]!.id,
-            label: connections[index]!.label,
-            error: String(result.reason),
-          },
-    );
+    const [local, results] = await Promise.all([
+      this.localDiscovery(),
+      Promise.allSettled(connections.map(discover)),
+    ]);
+    return [
+      local,
+      ...results.map((result, index) =>
+        result.status === "fulfilled"
+          ? result.value
+          : {
+              nodeId: connections[index]!.id,
+              label: connections[index]!.label,
+              error: String(result.reason),
+            },
+      ),
+    ];
+  }
+  async localDiscovery() {
+    const [agent, workspaces, catalog] = await Promise.all([
+      this.runtime.main.agent(context),
+      listWorkspaces(this.runtime.config),
+      this.runtime.listModels(),
+    ]);
+    return {
+      label: "Local",
+      workspaces,
+      ...catalog,
+      defaultModel: agent.model && `${agent.model.provider}/${agent.model.modelId}`,
+    };
   }
   list() {
     return [...this.mirrors.values()]

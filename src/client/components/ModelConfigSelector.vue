@@ -14,7 +14,7 @@ const props = withDefaults(
     disabled?: boolean;
     placement?: "down" | "up";
     modelLabel: string;
-    effortLabel: string;
+    effortLabel?: string;
     ariaLabel?: string;
     compact?: boolean;
   }>(),
@@ -38,14 +38,16 @@ const emit = defineEmits<{
       :style="{ 'anchor-name': props.anchorName }"
       :disabled="props.disabled"
       :popovertarget="props.popoverId"
-      :title="`${props.modelLabel} · ${props.effortLabel}`"
+      :title="props.effortLabel ? `${props.modelLabel} · ${props.effortLabel}` : props.modelLabel"
       :aria-label="props.ariaLabel"
       @click="emit('refreshModels')"
     >
       <Bot :size="17" class="model-config-selector__icon" />
       <span class="model-config-selector__info">
         <span class="model-config-selector__model-label">{{ props.modelLabel }}</span>
-        <span class="model-config-selector__effort-label">{{ props.effortLabel }}</span>
+        <span v-if="props.effortLabel" class="model-config-selector__effort-label">{{
+          props.effortLabel
+        }}</span>
       </span>
     </button>
 

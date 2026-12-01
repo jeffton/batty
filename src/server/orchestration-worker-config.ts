@@ -5,7 +5,7 @@ import {
   type Cursor,
   type Harness,
 } from "@earendil-works/pi-durable";
-import { neonModel } from "./external-models";
+import { ANTIGRAVITY } from "./external-models";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
@@ -31,19 +31,19 @@ export function modelChange(model?: string, effort?: string): AgentChange {
   const change: AgentChange = {};
   if (model) {
     const slash = model.indexOf("/");
-    if (slash < 1) throw new Error("Model must be provider/modelId");
+    if (slash < 1 || !model.slice(slash + 1).trim())
+      throw new Error("Model must be provider/modelId");
     (change as { model: { provider: string; modelId: string } }).model = {
       provider: model.slice(0, slash),
       modelId: model.slice(slash + 1),
     };
   }
+  if (change.model?.provider === ANTIGRAVITY) return { ...change, thinkingLevel: "off" };
   if (effort) {
     if (!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(effort))
       throw new Error(`Invalid thinking level: ${effort}`);
     (change as { thinkingLevel: ModelThinkingLevel }).thinkingLevel = effort as ModelThinkingLevel;
   }
-  const neon = change.model && neonModel(change.model);
-  if (neon) return { ...change, thinkingLevel: neon.level };
   return change;
 }
 export function workerTools(agent: Agent): string[] {

@@ -24,7 +24,7 @@ import {
   type InboxState,
 } from "@earendil-works/pi-durable";
 import { createExternalEngine } from "./external-engine";
-import { listExternalModels, neonModel } from "./external-models";
+import { ANTIGRAVITY, AntigravityModels } from "./external-models";
 import { openDiffContentSqliteDatabase } from "./diff-content-sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -67,7 +67,7 @@ import type {
   SessionState,
   SessionMessagesPage,
   UiMessage,
-  ModelOption,
+  ModelCatalog,
   UiSteeringSender,
   UiTransferOrigin,
 } from "@/shared/types";
@@ -83,7 +83,9 @@ function defaultAgentModel(config: AppConfig) {
   return {
     model,
     thinkingLevel:
-      neonModel(model)?.level ?? ((config.defaultThinkingLevel ?? "medium") as ModelThinkingLevel),
+      model.provider === ANTIGRAVITY
+        ? "off"
+        : ((config.defaultThinkingLevel ?? "medium") as ModelThinkingLevel),
   };
 }
 
@@ -135,6 +137,7 @@ export function entryMessages(entries: readonly EntryRecord[]): UiMessage[] {
 export class Runtime {
   remotes!: RemoteWorkers;
   readonly streamId = randomUUID();
+  private readonly antigravityModels = new AntigravityModels();
   private revision = 0;
   private readonly browserCleanup: ReturnType<typeof createBrowserCleanup>;
   private constructor(
@@ -314,8 +317,12 @@ export class Runtime {
     return conversation;
   }
 
-  async listModels(): Promise<ModelOption[]> {
-    const models = (await this.models.getAvailable()).map((model) => ({
+  async listModels(refreshExternal = true): Promise<ModelCatalog> {
+    const [available, external] = await Promise.all([
+      this.models.getAvailable(),
+      refreshExternal ? this.antigravityModels.list() : this.antigravityModels.snapshot(),
+    ]);
+    const models = available.map((model) => ({
       id: `${model.provider}/${model.id}`,
       label: `${model.name} · ${model.provider}`,
       provider: model.provider,
@@ -323,7 +330,7 @@ export class Runtime {
       thinkingLevels: getSupportedThinkingLevels(model),
       supportsImages: model.input.includes("image"),
     }));
-    return [...models, ...(await listExternalModels())];
+    return { ...external, models: [...models, ...external.models] };
   }
 
   nextRevision(): number {
@@ -348,7 +355,10 @@ export class Runtime {
     const workspaces = await listWorkspaces(this.config);
     const workspace = workspaces.find((item) => item.path === agent.cwd);
     const model = agent.model && this.models.getModel(agent.model.provider, agent.model.modelId);
-    const external = neonModel(agent.model);
+    const external =
+      agent.model?.provider === ANTIGRAVITY
+        ? { provider: ANTIGRAVITY, id: agent.model.modelId }
+        : undefined;
     const boundary = !includeHistory
       ? undefined
       : after !== undefined
@@ -438,13 +448,9 @@ export class Runtime {
       workspaceId: workspace?.id ?? "batty2",
       cwd: agent.cwd ?? this.config.selfPath,
       model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined,
-      modelLabel: external?.name ?? model?.name,
-      thinkingLevel: external?.level ?? agent.thinkingLevel,
-      availableThinkingLevels: external
-        ? [external.level]
-        : model
-          ? getSupportedThinkingLevels(model)
-          : ["off"],
+      modelLabel: external ? this.antigravityModels.label(external.id) : model?.name,
+      thinkingLevel: external ? "off" : agent.thinkingLevel,
+      availableThinkingLevels: external ? [] : model ? getSupportedThinkingLevels(model) : ["off"],
       isStreaming: Boolean(live?.run),
       runFailure: failureLabel
         ? `${failureLabel}${failure?.detail ? `: ${failure.detail}` : ""}`

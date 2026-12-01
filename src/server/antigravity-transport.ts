@@ -34,7 +34,7 @@ export async function createAntigravityWorkspace() {
   }
 }
 
-function antigravityEnvironment() {
+export function antigravityEnvironment() {
   return Object.fromEntries(
     Object.entries(process.env).filter(([name]) =>
       /^(?:PATH|HOME|USER|USERNAME|LOGNAME|SHELL|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|PATHEXT|TMPDIR|TEMP|TMP|XDG_(?:CONFIG|DATA|STATE|CACHE|RUNTIME)_HOME|XDG_(?:CONFIG|DATA)_DIRS|XDG_RUNTIME_DIR|LANG|LANGUAGE|LC_[A-Z_]+|TZ|(?:HTTP|HTTPS|ALL|NO)_PROXY|SSL_CERT_(?:FILE|DIR))$/i.test(

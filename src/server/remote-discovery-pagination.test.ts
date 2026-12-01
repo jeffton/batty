@@ -109,6 +109,8 @@ test("remote-only pages filter workspace/status and retain position if the curso
 
 test("all-node discovery exposes each offline error and retains healthy nodes; explicit failure rejects", async () => {
   const receiver = Object.create(RemoteWorkers.prototype);
+  const local = { label: "Local", workspaces: [{ id: "local" }], models: [] };
+  receiver.localDiscovery = async () => local;
   receiver.access = { listConnections: () => [{ id: "healthy" }, { id: "sleeping" }] };
   receiver.connection = (id: string) => ({ id, label: id });
   receiver.nodeRequest = async ({ id }: { id: string }) => {
@@ -116,6 +118,7 @@ test("all-node discovery exposes each offline error and retains healthy nodes; e
     return { workspaces: [{ id: "work" }], models: [], defaultModel: "healthy/model" };
   };
   expect(await receiver.workspaces()).toEqual([
+    local,
     {
       nodeId: "healthy",
       label: "healthy",
@@ -125,6 +128,7 @@ test("all-node discovery exposes each offline error and retains healthy nodes; e
     },
     { nodeId: "sleeping", label: "sleeping", error: "Error: sleeping socket is offline" },
   ]);
+  await expect(receiver.workspaces(undefined, false)).resolves.toEqual([local]);
   await expect(receiver.workspaces("sleeping")).rejects.toThrow("sleeping socket is offline");
 });
 

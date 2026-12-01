@@ -27,6 +27,7 @@ export type SelectionResolver = (selection: AttachmentSelection) => Promise<Mess
 export const ATTACHMENT_DELIVERY_INSTRUCTION = [
   "Get refs with import_files or sites action=create, or from worker reports. Attachments are per-message and are never copied to your reply automatically.",
   "When you present a file or site to the user, select its ref in that same reply, including commentary. Include only what you are delivering.",
+  "A Batty delivery receipt in your reply history confirms the attachment was sent. The original selection marker is removed; do not resend an attachment just because the marker is absent.",
   'Put the selection on its own line: <batty-attachments>{"artifactRefs":["file:…","site:…"]}</batty-attachments>',
   'For an intermediate worker report: subagent({action:"report",prompt:"…",artifactRefs:["file:…"]}).',
   "Either accepts browserId for a live browser in this workspace. Only selected files cross installations.",
@@ -129,6 +130,17 @@ export async function resolvePresentation(
     ...(sentFiles.length ? { sentFiles } : {}),
     ...(sites.length ? { sites } : {}),
   };
+}
+
+export function attachmentDeliveryReceipt(presentation?: MessagePresentation) {
+  const attachments = [
+    ...(presentation?.sentFiles ?? []).map((file) => `file ${JSON.stringify(file.name)}`),
+    ...(presentation?.sites ?? []).map((descriptor) => {
+      const site = decodeSiteAttachmentDescriptor(descriptor);
+      return site.kind === "browser" ? "a live browser" : `site ${JSON.stringify(site.name)}`;
+    }),
+  ];
+  return attachments.length ? `[Batty delivery receipt: attached ${attachments.join(", ")}]` : "";
 }
 
 export function describePresentation(text: string, presentation?: MessagePresentation): string {

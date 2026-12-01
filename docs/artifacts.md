@@ -12,6 +12,8 @@ Use `import_files` or `sites` with `action: "create"` to get refs. To attach the
 
 In a worker report, the `artifactRefs` tool argument also selects attachments. The parent sees those refs, but must select them again in the reply that delivers them to the user. A selection can include `browserId` for a live browser in the current workspace; it does not start a browser or extend its lifetime. Markers in code examples are displayed as text.
 
+Batty replaces selection markers with attachment cards. The assistant sees a delivery receipt in recent context and when looking up an archived reply with text, not the marker or attachment payload.
+
 Only selected files cross installations. File refs also work as explicit inputs to a worker assignment.
 
 Existing instances require the [one-time presentation migration](artifact-presentation-migration.md).

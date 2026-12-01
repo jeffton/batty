@@ -4,6 +4,7 @@ import type { EntryId, Storage } from "@earendil-works/pi-durable";
 import type { MemoryIndex, MemorySnapshot } from "./memory-documents";
 import { projectEntry, type MemoryLeaf } from "./memory-projection";
 import { key, utf8Bytes, type Part } from "./memory-view";
+import { attachmentDeliveryReceipt, type PresentedAssistant } from "./message-presentation";
 
 export function createMemoryReader({
   load,
@@ -60,9 +61,8 @@ export function createMemoryReader({
     context: Context,
     snapshot?: MemorySnapshot,
   ): Promise<(TextContent | ImageContent)[]> {
-    const output: (TextContent | ImageContent)[] = [
-      { type: "text", text: await zoom(id, count, context, snapshot) },
-    ];
+    const line: TextContent = { type: "text", text: await zoom(id, count, context, snapshot) };
+    const output: (TextContent | ImageContent)[] = [line];
     if (count !== 1) return output;
     const leaf = await leafAt(id, context);
     const record = await entry(leaf.source as EntryId, context);
@@ -78,6 +78,12 @@ export function createMemoryReader({
           typeof message.content !== "string"
         )
           output.push(...message.content.filter((part) => part.type === "image"));
+        if (leaf.kind === "talk" && message.role === "assistant") {
+          const receipt = attachmentDeliveryReceipt(
+            (message as PresentedAssistant).battyPresentation,
+          );
+          if (receipt) line.text += "\n" + receipt;
+        }
         return output;
       }
       ordinal -= count;

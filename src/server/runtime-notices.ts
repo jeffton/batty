@@ -2,7 +2,12 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Context, Message } from "@earendil-works/pi-ai";
 import type { ContextView } from "@earendil-works/pi-durable";
 import { readAttachmentText } from "@/shared/message-attachments";
-import { describePresentation, type PresentedUserText } from "./message-presentation";
+import {
+  attachmentDeliveryReceipt,
+  describePresentation,
+  type PresentedAssistant,
+  type PresentedUserText,
+} from "./message-presentation";
 
 export const BATTY_RUNTIME_NOTICE_CUSTOM_TYPE = "batty-runtime-notice";
 export const STEERING_NOTICE_PREFIX = "Steering message from the calling agent:\n\n";
@@ -83,17 +88,21 @@ export function projectRuntimeNoticeRequest(request: Context): Context {
     ...request,
     messages: request.messages.map((message) => {
       if (message.role === "assistant") {
-        const { battyPresentation: _, ...modelMessage } = message as typeof message & {
-          battyPresentation?: unknown;
-        };
-        return {
-          ...modelMessage,
-          content: modelMessage.content
-            .map((part) =>
-              part.type === "text" ? { ...part, text: readAttachmentText(part.text).text } : part,
-            )
-            .filter((part) => part.type !== "text" || part.text),
-        };
+        const { battyPresentation, ...modelMessage } = message as PresentedAssistant;
+        const content = modelMessage.content
+          .map((part) =>
+            part.type === "text" ? { ...part, text: readAttachmentText(part.text).text } : part,
+          )
+          .filter((part) => part.type !== "text" || part.text);
+        const receipt = attachmentDeliveryReceipt(battyPresentation);
+        if (receipt) {
+          const firstTool = content.findIndex((part) => part.type === "toolCall");
+          content.splice(firstTool === -1 ? content.length : firstTool, 0, {
+            type: "text",
+            text: receipt,
+          });
+        }
+        return { ...modelMessage, content };
       }
       if (message.role !== "user") return message;
       return {

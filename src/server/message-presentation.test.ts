@@ -12,7 +12,8 @@ import { readAttachmentText } from "@/shared/message-attachments";
 import { extractMessageAttachments } from "./message-presentation";
 import { normalizeMessage } from "./pi-state";
 import { fixture, withAttachments } from "./orchestration-test-fixture";
-import type { SentFileDescriptor } from "@/shared/types";
+import { projectRuntimeNoticeRequest } from "./runtime-notices";
+import type { SentFileDescriptor, SiteAttachmentDescriptor } from "@/shared/types";
 
 const proof = {
   id: "proof",
@@ -69,6 +70,58 @@ test("literal code examples are not interpreted as selections", () => {
     selections: [],
     errors: ["Message attachment metadata must be on its own line"],
   });
+});
+
+test("a previous attachment-only delivery has a model receipt without replaying the selection", async () => {
+  const site: SiteAttachmentDescriptor = {
+    kind: "site",
+    id: "weather-id",
+    name: "Lys & Skyer",
+    url: "/api/sites/weather-private",
+    public: false,
+  };
+  let resolved = 0;
+  const { faux, models, open } = await fixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async () => {
+      resolved++;
+      return { sites: [site], sentFiles: [proof] };
+    },
+  );
+  const stream = models.streamSimple.bind(models);
+  models.streamSimple = (model, request, options) =>
+    stream(model, projectRuntimeNoticeRequest(request), options);
+  const { main } = await open();
+  const marker = withAttachments("", { artifactRefs: ["file:proof", "site:weather-id"] });
+  faux.setResponses([
+    fauxAssistantMessage(marker),
+    (request) => {
+      const previous = request.messages.find((message) => message.role === "assistant");
+      expect(previous?.content).toEqual([
+        fauxText('[Batty delivery receipt: attached file "Proof.txt", site "Lys & Skyer"]'),
+      ]);
+      expect(previous).not.toHaveProperty("battyPresentation");
+      expect(JSON.stringify(previous)).not.toMatch(/weather-private|weather-id|batty-attachments/);
+      return fauxAssistantMessage("No further delivery");
+    },
+  ]);
+  for (const content of ["Send the site and file", "Check prior delivery"])
+    expect(
+      (await (await main.submit({ type: "input", content }, context)).wait(context)).status,
+    ).toBe("done");
+
+  const replies = (await main.context(context)).entries.flatMap((entry) =>
+    (entry.model ?? []).filter((message) => message.role === "assistant"),
+  );
+  expect(resolved).toBe(1);
+  expect(replies[0]).toMatchObject({
+    battyPresentation: { sites: [site], sentFiles: [proof] },
+    content: [],
+  });
+  expect(replies[1]).not.toHaveProperty("battyPresentation");
 });
 
 test("persisted interim and final assistant messages carry only their own selections", async () => {

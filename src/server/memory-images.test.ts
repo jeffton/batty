@@ -5,6 +5,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { fixture, cleanup } from "./memory-test-fixture";
 import { SessionMemory } from "./memory-documents";
 import { snapshotView } from "./memory-snapshot";
+import type { PresentedAssistant } from "./message-presentation";
 
 const image: ImageContent = {
   type: "image",
@@ -15,17 +16,23 @@ const image: ImageContent = {
 test("leaf zoom retrieves only the selected archived message's images without polluting memory views", async () => {
   const f = await fixture();
   let state = await f.open({ viewBytes: 10_000 });
+  const reply: PresentedAssistant = {
+    ...fauxAssistantMessage([
+      { type: "thinking", thinking: "private reasoning" },
+      fauxText("look at screenshot"),
+      fauxToolCall("read", { path: "screenshot.png" }),
+    ]),
+    battyPresentation: {
+      sites: [{ kind: "site", id: "site", name: "Example", url: "/private", public: false }],
+    },
+  };
   await state.main.commit(
     (tx) =>
       tx.appendEntry(state.main.id, {
         kind: "pi.user",
         model: [
           { role: "system", content: "instructions", timestamp: 1 },
-          fauxAssistantMessage([
-            { type: "thinking", thinking: "private reasoning" },
-            fauxText("look at screenshot"),
-            fauxToolCall("read", { path: "screenshot.png" }),
-          ]),
+          reply,
           {
             role: "toolResult",
             toolCallId: "read-image",
@@ -78,7 +85,7 @@ test("leaf zoom retrieves only the selected archived message's images without po
       id: 0,
       n: 1,
       images: [],
-      text: `0+0|[${await state.memory.date(0)}] talk: look at screenshot`,
+      text: `0+0|[${await state.memory.date(0)}] talk: look at screenshot\n[Batty delivery receipt: attached site "Example"]`,
     },
     {
       id: 1,

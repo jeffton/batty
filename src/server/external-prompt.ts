@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import type { ExternalAssistantMessage } from "@earendil-works/pi-durable";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
+import { attachmentDeliveryReceipt, type PresentedAssistant } from "./message-presentation";
 import { prepareProviderImage } from "./provider-images";
 
 type PromptPart = TextContent | ImageContent;
@@ -74,11 +75,10 @@ export async function externalPrompt(
     anchor?.externalSessionId === previous.externalSessionId &&
     anchor.timestamp === previous.timestamp
   ) {
-    return {
-      sessionId: previous.externalSessionId,
-      contextKey,
-      prompt: await renderMessages(history.slice(last + 1)),
-    };
+    const receipt = attachmentDeliveryReceipt((previous as PresentedAssistant).battyPresentation);
+    const prompt = await renderMessages(history.slice(last + 1));
+    if (receipt) prompt.unshift({ type: "text", text: receipt });
+    return { sessionId: previous.externalSessionId, contextKey, prompt };
   }
   return {
     contextKey,

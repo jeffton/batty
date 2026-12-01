@@ -113,7 +113,6 @@ export function createCodemodeTool(
 
           async function executeNested(input: unknown, signal: AbortSignal) {
             signal.throwIfAborted();
-            if (interruption) throw new Error(interruption.message);
             // Inputs fixed before memory was read cannot be derived from that read.
             const independentOfMainMemory = !usedMainMemory;
             const index = String(ordinal++);
@@ -136,6 +135,7 @@ export function createCodemodeTool(
               // Existing callers must consume their legacy receipts, never repeat side effects.
               const legacy = (await api.snapshot(CodemodeCalls, api.taskId, ctx))?.calls[index];
               signal.throwIfAborted();
+              if (interruption) throw new Error(interruption.message);
               let value: CodemodeResult;
               if (legacy) {
                 if (

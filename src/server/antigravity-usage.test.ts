@@ -59,10 +59,27 @@ process.stdin.on("end", () => {
                   ],
                 },
                 {
-                  name: "Other Models",
+                  name: "Claude and GPT models",
                   buckets: [
                     {
-                      id: "other-5h",
+                      id: "3p-weekly",
+                      name: "Weekly Limit Remaining",
+                      window: "weekly",
+                      remaining_fraction: 1,
+                    },
+                    {
+                      id: "3p-5h",
+                      name: "Five Hour Limit Remaining",
+                      window: "5h",
+                      remaining_fraction: 1,
+                    },
+                  ],
+                },
+                {
+                  name: "Studio",
+                  buckets: [
+                    {
+                      id: "studio-5h",
                       name: "Five Hour Limit Remaining",
                       window: "5h",
                       remaining_fraction: 1,
@@ -98,10 +115,10 @@ process.stdin.on("end", () => {
             ],
           },
           {
-            name: "Other Models",
+            name: "Studio",
             windows: [
               {
-                id: "other-5h",
+                id: "studio-5h",
                 label: "Five Hour Limit Remaining",
                 windowSeconds: 18_000,
                 usedPercent: 0,

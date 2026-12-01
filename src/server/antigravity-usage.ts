@@ -37,19 +37,25 @@ function parseAntigravityUsage(stdout: string): AntigravityUsage {
 
   return {
     status: "available",
-    groups: command.data.groups.map(({ name, buckets }) => ({
-      name,
-      windows: buckets.map((bucket) => {
-        const resetsAt = Date.parse(bucket.reset_time ?? "");
-        return {
-          id: bucket.id,
-          label: bucket.name,
-          windowSeconds: windowSeconds.get(bucket.window),
-          usedPercent: (1 - bucket.remaining_fraction) * 100,
-          resetsAt: resetsAt > 0 ? resetsAt : null,
-        };
-      }),
-    })),
+    groups: command.data.groups.flatMap(({ name, buckets }) => {
+      const firstParty = buckets.filter(({ id }) => !id.startsWith("3p-"));
+      if (!firstParty.length) return [];
+      return [
+        {
+          name,
+          windows: firstParty.map((bucket) => {
+            const resetsAt = Date.parse(bucket.reset_time ?? "");
+            return {
+              id: bucket.id,
+              label: bucket.name,
+              windowSeconds: windowSeconds.get(bucket.window),
+              usedPercent: (1 - bucket.remaining_fraction) * 100,
+              resetsAt: resetsAt > 0 ? resetsAt : null,
+            };
+          }),
+        },
+      ];
+    }),
   };
 }
 

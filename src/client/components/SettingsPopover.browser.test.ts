@@ -57,8 +57,10 @@ test("Antigravity usage is streamed independently of opening the shared popover"
                 ],
               },
               {
-                name: "Claude and GPT models",
-                windows: [{ id: "c-5h", usedPercent: 0, windowSeconds: 18000, resetsAt: null }],
+                name: "Studio",
+                windows: [
+                  { id: "studio-5h", usedPercent: 0, windowSeconds: 18000, resetsAt: null },
+                ],
               },
             ],
           });

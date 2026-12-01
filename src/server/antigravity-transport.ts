@@ -4,29 +4,45 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-const agent = "batty-mcp";
-const definition = `---
-name: ${agent}
-description: Batty agent with access only to the tools supplied by Batty.
-tools: []
-commandExecutionPolicy: off
-inheritMcp: false
-inheritCustomizations: false
----
-
-Use only the Batty MCP tools provided for this turn. Batty tools have the user's
-workspace context; this Antigravity directory is not the user's workspace.
-Do not attempt direct file access, command execution, web access or native
-delegation. Use the corresponding Batty tools when present.
+const toolPolicy = (offeredTools: readonly string[]) => `
+const { readFileSync } = require("node:fs");
+const offered = new Set(${JSON.stringify(offeredTools)});
+const { toolCall } = JSON.parse(readFileSync(0, "utf8"));
+const permit = toolCall.name === "call_mcp_tool"
+  ? toolCall.args.ServerName === "batty" && offered.has(toolCall.args.ToolName)
+  : toolCall.name.startsWith("mcp_batty_") && offered.has(toolCall.name.slice("mcp_batty_".length));
+process.stdout.write(JSON.stringify(permit
+  ? { decision: "allow" }
+  : { decision: "deny", reason: "Use the equivalent Batty MCP tool in the assigned workspace." }));
 `;
 
-export async function createAntigravityWorkspace(root = tmpdir()) {
+export async function createAntigravityWorkspace(
+  offeredTools: readonly string[] = [],
+  root = tmpdir(),
+) {
   const cwd = await mkdtemp(join(root, "batty-antigravity-"));
-  const directory = join(cwd, ".agents", "agents", agent);
+  const directory = join(cwd, ".agents");
+  const policyFile = join(directory, "batty-tool-policy.cjs");
+  const hooks = {
+    batty: {
+      PreToolUse: [
+        {
+          matcher: "*",
+          hooks: [
+            {
+              type: "command",
+              command: "node ./batty-tool-policy.cjs",
+            },
+          ],
+        },
+      ],
+    },
+  };
   const close = () => rm(cwd, { force: true, recursive: true });
   try {
-    await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, "agent.md"), definition, { mode: 0o600 });
+    await mkdir(directory);
+    await writeFile(policyFile, toolPolicy(offeredTools), { mode: 0o600 });
+    await writeFile(join(directory, "hooks.json"), JSON.stringify(hooks), { mode: 0o600 });
     return { cwd, close };
   } catch (error) {
     await close();
@@ -72,7 +88,7 @@ export class AntigravityTransport {
   ) {
     this.child = spawn(
       executable,
-      ["acp", "--process-per-session", "--include-default-customizations=false", "--agent", agent],
+      ["acp", "--process-per-session", "--include-default-customizations=false"],
       {
         cwd,
         env: antigravityEnvironment(),

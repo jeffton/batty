@@ -1,22 +1,20 @@
 // @vitest-environment node
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runAntigravityTurn, type AntigravityTurnOptions } from "./antigravity-acp";
+import { createAntigravityWorkspace } from "./antigravity-transport";
 
 const fixture = `#!/usr/bin/env node
 const readline = require("node:readline");
 const { strict: assert } = require("node:assert");
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
 assert.equal(process.env.GEMINI_API_KEY, undefined);
 assert.equal(process.env.BATTY_FIXTURE_SECRET, undefined);
-const profile = readFileSync(join(".agents", "agents", "batty-mcp", "agent.md"), "utf8");
-assert.ok(profile.split("\\n").includes("tools: []"));
-assert.match(profile, /^inheritMcp: false$/m);
-assert.match(profile, /^inheritCustomizations: false$/m);
-assert.equal(process.argv.at(-1), "batty-mcp");
+assert.deepEqual(process.argv.slice(2), [
+  "acp", "--process-per-session", "--include-default-customizations=false"
+]);
 const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\\n");
 const reply = (id, result) => send({ id, result });
 const sessionId = "fixture-session";
@@ -130,6 +128,38 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   }
 });
 `;
+
+test("the workspace hook allows only tools offered on the private Batty server", async () => {
+  const workspace = await createAntigravityWorkspace(["subagent"]);
+  try {
+    const config = JSON.parse(await readFile(join(workspace.cwd, ".agents", "hooks.json"), "utf8"));
+    const [{ matcher, hooks }] = config.batty.PreToolUse;
+    expect(matcher).toBe("*");
+    const decision = (name: string, args: Record<string, unknown> = {}) =>
+      JSON.parse(
+        execSync(hooks[0].command, {
+          cwd: join(workspace.cwd, ".agents"),
+          input: JSON.stringify({ toolCall: { name, args } }),
+          encoding: "utf8",
+        }),
+      ).decision;
+    expect(decision("mcp_batty_subagent")).toBe("allow");
+    expect(decision("call_mcp_tool", { ServerName: "batty", ToolName: "subagent" })).toBe("allow");
+    for (const native of [
+      "read_file",
+      "write_file",
+      "run_command",
+      "invoke_subagent",
+      "mcp_batty_extra",
+    ]) {
+      expect(decision(native)).toBe("deny");
+    }
+    expect(decision("call_mcp_tool", { ServerName: "other", ToolName: "subagent" })).toBe("deny");
+    expect(decision("call_mcp_tool", { ServerName: "batty", ToolName: "unknown" })).toBe("deny");
+  } finally {
+    await workspace.close();
+  }
+});
 
 async function withFixture(
   run: (base: Pick<AntigravityTurnOptions, "executable">) => Promise<void>,

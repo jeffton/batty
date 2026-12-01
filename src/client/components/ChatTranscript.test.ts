@@ -187,8 +187,26 @@ test("direct cron reply controls reveal only their own source session", async ()
       role: "assistant" as const,
       timestamp: 4,
       turnPhase: "final" as const,
-      blocks: [{ type: "text" as const, text: id }],
-      directDelivery: { kind: "cron" as const, sessionId: `worker-${id}`, runId: id },
+      blocks: [{ type: "text" as const, text: id === "run" ? id : " " }],
+      ...(id === "swim"
+        ? {
+            sites: [
+              {
+                kind: "site" as const,
+                id: "swim-site",
+                name: "Forecast",
+                url: "/forecast",
+                public: false,
+              },
+            ],
+          }
+        : {}),
+      directDelivery: {
+        kind: "cron" as const,
+        sessionId: `worker-${id}`,
+        runId: id,
+        title: id === "run" ? "Running forecast" : "Swim forecast",
+      },
     })),
   ];
   const entriesFor = (openDetailsSectionKey?: string) =>
@@ -206,6 +224,7 @@ test("direct cron reply controls reveal only their own source session", async ()
     },
     global: {
       stubs: {
+        SharedSitesList: true,
         SubagentSessionPopover: {
           props: ["sessionId"],
           template: '<div class="source-session">{{ sessionId }}</div>',
@@ -215,12 +234,12 @@ test("direct cron reply controls reveal only their own source session", async ()
   });
   try {
     const articles = wrapper.findAll("article");
-    expect(articles.map((article) => article.text())).toEqual([
-      "Question",
-      "First answer",
-      "run",
-      "swim",
-    ]);
+    expect(articles[0]!.text()).toBe("Question");
+    expect(articles[1]!.text()).toBe("First answer");
+    expect(articles[2]!.get(".message__source").text()).toBe("Cron: Running forecast");
+    expect(articles[3]!.get(".message__source").text()).toBe("Cron: Swim forecast");
+    expect(articles[2]!.get(".markdown-body").text()).toBe("run");
+    expect(articles[3]!.find(".markdown-body").exists()).toBe(false);
     await articles[2]!.get('button[aria-label="Show details"]').trigger("click");
     expect(wrapper.emitted("toggleDetails")).toEqual([["turn:run"]]);
     await wrapper.setProps({ tailEntries: entriesFor("turn:run") });

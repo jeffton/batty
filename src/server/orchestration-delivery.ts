@@ -24,6 +24,7 @@ import {
 
 import { NO_REPLY_SENTINEL } from "../shared/agent-notification.js";
 import { readAttachmentText } from "@/shared/message-attachments";
+import type { CronResultSource } from "@/shared/types";
 import { presentInputNotice } from "./worker-message-attachments";
 
 import {
@@ -353,36 +354,50 @@ export function createDeliveryTask(services: OrchestrationServices) {
             ? task.input.mainId
             : state!.workers[task.input.workerId]!.parentId;
           const target = (await runtime.conversation(targetId, ctx))!;
+          const run = task.input.runId ? state!.runs[task.input.runId]! : undefined;
+          const cron: CronResultSource | undefined = run && {
+            sessionId: run.sessionId,
+            runId: run.id,
+            jobId: run.jobId,
+            ...(run.job ? { title: run.job.title } : {}),
+          };
+          const sourceLine = cron
+            ? `Cron job${cron.title ? `: ${JSON.stringify(cron.title)}` : ""} (job ID: ${cron.jobId}, run ID: ${cron.runId}, session ID: ${cron.sessionId})`
+            : undefined;
           const content = encodeRuntimeNotice({
-            kind: task.input.runId ? "cron" : "subagent",
+            kind: cron ? "cron" : "subagent",
             text: [
-              `[${task.input.runId ? "cron" : "subagent"} ${task.input.workerId} result]`,
-              ...(task.input.runId
+              ...(cron
                 ? [
+                    `[cron ${cron.sessionId} result]`,
+                    sourceLine,
                     task.input.delivery === "direct"
                       ? "delivery=direct — scheduled run failed; no direct result was delivered to the user. This is an internal failure report; the main assistant is responsible for handling it."
                       : "delivery=assistant — internal result, not delivered to the user. The main assistant is responsible for delivering the requested output.",
+                    ...(cron.title
+                      ? ["Name the cron job as the source when relaying this result to the user."]
+                      : []),
                   ]
-                : []),
+                : [`[subagent ${task.input.workerId} result]`]),
               describePresentation(text, presentation),
             ].join("\n"),
             data: {
               ...(presentation ? { runtimePresentation: presentation } : {}),
               runtimeNotice: {
-                text: `${task.input.runId ? "Cron" : "Subagent"} ${task.input.workerId} result`,
+                text: cron?.title
+                  ? `Cron: ${cron.title}`
+                  : `${cron ? "Cron" : "Subagent"} ${task.input.workerId} result`,
                 markdown: text,
               },
-              [task.input.runId ? "cron" : "subagent"]: {
-                sessionId: task.input.workerId,
-                prompt: task.input.prompt,
-                ...(task.input.runId
-                  ? {
-                      runId: task.input.runId,
+              ...(cron
+                ? {
+                    cron: {
+                      ...cron,
                       delivery: task.input.delivery ?? "assistant",
                       deliveredToUser: false,
-                    }
-                  : {}),
-              },
+                    },
+                  }
+                : { subagent: { sessionId: task.input.workerId, prompt: task.input.prompt } }),
             },
           });
           const requestId = `batty-report:${task.id}`;
@@ -411,7 +426,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
                 content,
               });
             }, ctx);
-          } else if (task.input.delivery === "direct" && !failed) {
+          } else if (cron && task.input.delivery === "direct" && !failed) {
             // Append without submit: even passive submissions wake a busy conversation.
             // The receipt and entry commit together, making retries duplicate-free.
             await runtime.commit(async (tx) => {
@@ -426,7 +441,8 @@ export function createDeliveryTask(services: OrchestrationServices) {
                     content: encodeRuntimeNotice({
                       kind: "cron",
                       text: [
-                        `[cron ${task.input.workerId} completed output]`,
+                        `[cron ${cron.sessionId} completed output]`,
+                        sourceLine,
                         "delivery=direct — already delivered to the user; do not redeliver. The output and attachments are retained as context.",
                         text,
                         "This output and its attachments are already visible to the user. Do not resend attachments from this output.",
@@ -435,8 +451,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
                         directDelivery: { text },
                         ...(presentation ? { runtimePresentation: presentation } : {}),
                         cron: {
-                          sessionId: task.input.workerId,
-                          runId: task.input.runId!,
+                          ...cron,
                           delivery: "direct",
                           deliveredToUser: true,
                         },
@@ -445,7 +460,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
                     timestamp: runtime.now(),
                   },
                 ],
-                data: { cron: { sessionId: task.input.workerId, runId: task.input.runId! } },
+                data: { cron: { ...cron } },
               });
               receipt.directDelivered = true;
             }, ctx);

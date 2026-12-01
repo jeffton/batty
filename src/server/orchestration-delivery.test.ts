@@ -344,8 +344,13 @@ test.each(
   const { faux, orchestration, open, registry } = await fixture();
   let entered = false;
   let release!: () => void;
+  let cronEntered = false;
+  let releaseCron!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
+  });
+  const cronGate = new Promise<void>((resolve) => {
+    releaseCron = resolve;
   });
   registry.install(
     defineExtension({
@@ -360,6 +365,17 @@ test.each(
             entered = true;
             await gate;
             return { output: [{ type: "text", text: "released" }] };
+          },
+        }),
+        defineTool({
+          name: "hold_cron",
+          description: "Hold cron delivery until the job is renamed",
+          parameters: Type.Object({}),
+          replay: "safe",
+          execute: async () => {
+            cronEntered = true;
+            await cronGate;
+            return { output: [{ type: "text", text: "cron released" }] };
           },
         }),
       ],
@@ -386,6 +402,8 @@ test.each(
       if (last.role === "user" && JSON.stringify(last.content).includes("hold main"))
         return fauxAssistantMessage([fauxToolCall("hold", {})], { stopReason: "toolUse" });
       if (last.role === "user" && JSON.stringify(last.content).includes("scheduled work"))
+        return fauxAssistantMessage([fauxToolCall("hold_cron", {})], { stopReason: "toolUse" });
+      if (last.role === "toolResult" && last.toolName === "hold_cron")
         return fauxAssistantMessage([fauxText("cron final")]);
       return fauxAssistantMessage([
         fauxText(last.role === "toolResult" ? "main finished first" : "cron acknowledged"),
@@ -408,6 +426,10 @@ test.each(
       (await tx.doc(OrchestrationDoc)).jobs[job.id]!.nextAt = Date.now() - 1;
     }, context);
     await orchestration.tick();
+    await until(async () => cronEntered);
+    await orchestration.updateJob(job.id, { title: "Renamed during the run" });
+    if (busy) await orchestration.removeJob(job.id);
+    releaseCron();
     await until(async () => (await orchestration.listRunLogs(job.id))[0]?.status === "completed");
     if (busy) {
       await main.commit(async (tx) => {
@@ -423,6 +445,7 @@ test.each(
         expect(JSON.stringify((await main.context(context)).messages)).not.toContain("cron final");
     }
   } finally {
+    releaseCron();
     release();
   }
   await submission?.wait(context);
@@ -444,10 +467,22 @@ test.each(
       ? "delivery=direct — already delivered to the user; do not redeliver"
       : "delivery=assistant — internal result, not delivered to the user",
   );
-  expect(resultNotice.data?.cron).toMatchObject({
+  const run = (await orchestration.listRunLogs(job.id))[0]!;
+  const source = {
+    title: job.title,
+    jobId: job.id,
+    runId: run.id,
+    sessionId: run.sessionId,
+  };
+  expect(resultNotice.text).toContain(`Cron job: "${job.title}"`);
+  expect(resultNotice.text).toContain(`run ID: ${run.id}, session ID: ${run.sessionId}`);
+  expect(resultNotice.text).not.toContain("Renamed during the run");
+  expect(resultNotice.data?.cron).toEqual({
+    ...source,
     delivery,
     deliveredToUser: delivery === "direct",
   });
+  expect(resultNotice.text).not.toContain(job.prompt);
   // The same delivery contract reaches the next model request after reconnect and
   // the OptChat leaf projection; it is not just UI-only metadata.
   const expectedText = resultNotice.text;
@@ -455,7 +490,7 @@ test.each(
   ({ harness, main } = await open());
   faux.setResponses([
     (request) => {
-      expect(JSON.stringify(request.messages)).toContain(expectedText.replaceAll("\n", "\\n"));
+      expect(JSON.stringify(request.messages)).toContain(JSON.stringify(expectedText).slice(1, -1));
       return fauxAssistantMessage([fauxText("next turn")]);
     },
   ]);
@@ -465,17 +500,27 @@ test.each(
     true,
   );
   const replies = messages.filter((message) => message.role === "assistant");
+  const transcript = entryMessages((await main.context(context)).entries);
   if (delivery === "direct") {
     expect(mainRequests).toBe(busy ? 2 : 0);
-    expect(
-      entryMessages((await main.context(context)).entries).some(
-        (message) =>
-          message.role === "assistant" &&
-          JSON.stringify(message.blocks) === JSON.stringify([fauxText("cron final")]),
-      ),
-    ).toBe(true);
+    expect(transcript).toContainEqual(
+      expect.objectContaining({
+        blocks: [fauxText("cron final")],
+        role: "assistant",
+        directDelivery: expect.objectContaining({ kind: "cron", ...source }),
+      }),
+    );
     return;
   }
+  expect(resultNotice.text).toContain("Name the cron job as the source");
+  expect(transcript).toContainEqual(
+    expect.objectContaining({
+      role: "custom",
+      data: expect.objectContaining({
+        runtimeNotice: { text: `Cron: ${job.title}`, markdown: "cron final" },
+      }),
+    }),
+  );
   expect(replies.at(-1)).toMatchObject({ content: [fauxText("cron acknowledged")] });
   if (busy) expect(replies.at(-2)).toMatchObject({ content: [fauxText("main finished first")] });
 });
@@ -606,7 +651,13 @@ test.each(["NO_REPLY", "error"])("direct cron handles %s", async (output) => {
     expect(failure.text).toContain(
       "delivery=direct — scheduled run failed; no direct result was delivered",
     );
-    expect(failure.data?.cron).toMatchObject({ delivery: "direct", deliveredToUser: false });
+    expect(failure.text).toContain(`Cron job: "${job.title}"`);
+    expect(failure.data?.cron).toMatchObject({
+      title: job.title,
+      jobId: job.id,
+      delivery: "direct",
+      deliveredToUser: false,
+    });
     expect(failure.data?.directDelivery).toBeUndefined();
   }
 });

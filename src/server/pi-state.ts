@@ -2,6 +2,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { isPiShellToolName } from "@/shared/pi-tools";
 import type {
+  CronResultSource,
   SentFileDescriptor,
   SessionState,
   ToolExecutionDetails,
@@ -312,7 +313,7 @@ export function normalizeMessage(
           stopReason: "stop",
           directDelivery:
             notice.kind === "cron"
-              ? { kind: "cron", ...(notice.data!.cron as { sessionId: string; runId: string }) }
+              ? { kind: "cron", ...(notice.data!.cron as CronResultSource) }
               : { kind: "system" },
           blocks: [{ type: "text", text: direct.text }],
           sentFiles: presentation?.sentFiles,

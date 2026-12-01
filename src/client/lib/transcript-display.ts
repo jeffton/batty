@@ -154,15 +154,15 @@ export function buildTranscriptDisplayEntries(
   const deliveryDetails = (entry: TranscriptMessageView): TranscriptMessageView | undefined => {
     const message = entry.message;
     if (message.role !== "assistant" || message.directDelivery?.kind !== "cron") return undefined;
-    const { sessionId, runId } = message.directDelivery;
+    const { kind: _kind, ...cron } = message.directDelivery;
     return {
       message: {
         id: `${message.id}:delivery`,
         role: "custom",
         timestamp: message.timestamp,
         customType: `${BATTY_RUNTIME_NOTICE_CUSTOM_TYPE}:cron`,
-        text: `Cron ${sessionId} result`,
-        data: { cron: { sessionId, runId } },
+        text: `Cron ${cron.sessionId} result`,
+        data: { cron },
       },
       toolStatesByCallId: new Map(),
     };

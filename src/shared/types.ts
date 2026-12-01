@@ -76,13 +76,20 @@ export interface ToolExecutionDetails {
 
 export type UiAssistantTurnPhase = "pending" | "intermediate" | "final";
 
+export interface CronResultSource {
+  sessionId: string;
+  runId: string;
+  jobId?: string;
+  title?: string;
+}
+
 export interface UiAssistantMessage {
   id: string;
   role: "assistant";
   timestamp: number;
   turnPhase: UiAssistantTurnPhase;
   runTaskId?: string;
-  directDelivery?: { kind: "system" } | { kind: "cron"; sessionId: string; runId: string };
+  directDelivery?: { kind: "system" } | ({ kind: "cron" } & CronResultSource);
   historicalPresentation?: true;
   blocks: UiContentBlock[];
   model?: string;

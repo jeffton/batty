@@ -5,6 +5,7 @@ import {
   type Cursor,
   type Harness,
 } from "@earendil-works/pi-durable";
+import { neonModel } from "./external-models";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
@@ -41,6 +42,8 @@ export function modelChange(model?: string, effort?: string): AgentChange {
       throw new Error(`Invalid thinking level: ${effort}`);
     (change as { thinkingLevel: ModelThinkingLevel }).thinkingLevel = effort as ModelThinkingLevel;
   }
+  const neon = change.model && neonModel(change.model);
+  if (neon) return { ...change, thinkingLevel: neon.level };
   return change;
 }
 export function workerTools(agent: Agent): string[] {

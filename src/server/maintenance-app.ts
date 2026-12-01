@@ -8,9 +8,12 @@ import { verifyAuthToken } from "./auth";
 import { createLoginRateLimiter } from "./login-rate-limit";
 import { createMaintenanceChat, type MaintenanceMessage } from "./maintenance-chat";
 import { readMaintenance } from "./maintenance-state";
+import { ANTIGRAVITY } from "./external-models";
 import { readStoredOptions } from "./options";
 import { PasskeyAuthService } from "./passkeys";
 import { registerLoginRoutes, requestOrigin } from "./routes/auth";
+
+const agyOffline = "Chat is unavailable while Batty’s Antigravity runner is offline.";
 
 export async function createMaintenanceApp(
   root: string,
@@ -82,6 +85,7 @@ export async function createMaintenanceApp(
       startedAt,
       updatedAt,
       model: `${model.provider}/${model.modelId}`,
+      ...(model.provider === ANTIGRAVITY ? { chatUnavailable: agyOffline } : {}),
     };
   });
 
@@ -107,6 +111,7 @@ export async function createMaintenanceApp(
       const state = await readMaintenance(root);
       if (!state || state.id !== request.body.id)
         return reply.code(409).send({ error: "This maintenance session ended" });
+      if (state.model.provider === ANTIGRAVITY) return reply.code(503).send({ error: agyOffline });
       const { messages } = request.body;
       if (messages.at(-1)?.role !== "user")
         return reply.code(400).send({ error: "A question is required" });

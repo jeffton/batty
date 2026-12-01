@@ -15,6 +15,7 @@ type Status =
       message: string;
       progress: number | null;
       model: string;
+      chatUnavailable?: string;
     };
 
 const owner = ref<Extract<Status, { authenticated: true }>>();
@@ -150,7 +151,8 @@ onUnmounted(() => {
       </div>
       <p v-if="statusError" class="error">{{ statusError }}</p>
     </div>
-    <section v-if="owner" class="chat" aria-labelledby="chat-title">
+    <p v-if="owner?.chatUnavailable" class="quiet">{{ owner.chatUnavailable }}</p>
+    <section v-else-if="owner" class="chat" aria-labelledby="chat-title">
       <div class="chat-title">
         <h2 id="chat-title">Ask about maintenance</h2>
         <p>Not saved</p>

@@ -59,6 +59,21 @@ test("context uses the last request, including cached tokens, independently of h
     expect((await index.contextUsage(1, model)).contextTokens).toBeNull();
     await append([response({ input: 0, output: 0 })]);
     expect((await index.contextUsage(1, model)).contextTokens).toBeNull();
+    const external = { provider: "antigravity", id: "gemini-4-neon-high" };
+    const externalAnswer = { provider: external.provider, model: external.id };
+    await append([response({ input: 11000, output: 800 }, externalAnswer)]);
+    expect((await index.contextUsage(1, external)).contextTokens).toBeNull();
+    await append([
+      response(
+        { input: 11000, output: 800 },
+        { ...externalAnswer, externalContextUsage: { used: 4000, size: 20000 } },
+      ),
+    ]);
+    expect(await index.contextUsage(1, external)).toEqual({
+      contextTokens: 4000,
+      contextPercent: 20,
+      contextWindow: 20000,
+    });
     const plan = await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN
       SELECT record FROM entries e WHERE e.conversation_id = 1 AND EXISTS (
         SELECT 1 FROM json_each(json_extract(e.record, '$.model')) m

@@ -51,7 +51,7 @@ export async function createHistoryIndex(db: SqliteDatabase) {
   return {
     async contextUsage(
       conversationId: number,
-      model?: { provider: string; id: string; contextWindow: number },
+      model?: { provider: string; id: string; contextWindow?: number },
     ) {
       // Read the latest request's provider measurement, independently of the
       // displayed history page. Never sum usage across turns or count cache hits
@@ -61,11 +61,13 @@ export async function createHistoryIndex(db: SqliteDatabase) {
         model: string;
         stopReason: string;
         usage: string | null;
+        externalContext: string | null;
       }>(
         `SELECT json_extract(message.value, '$.provider') AS provider,
           json_extract(message.value, '$.model') AS model,
           json_extract(message.value, '$.stopReason') AS stopReason,
-          json_extract(message.value, '$.usage') AS usage
+          json_extract(message.value, '$.usage') AS usage,
+          json_extract(message.value, '$.externalContextUsage') AS externalContext
          FROM (SELECT json_extract(e.record, '$.model') AS messages FROM entries e
            WHERE e.conversation_id = ? AND EXISTS (
              SELECT 1 FROM json_each(json_extract(e.record, '$.model')) candidate
@@ -84,6 +86,11 @@ export async function createHistoryIndex(db: SqliteDatabase) {
         ["error", "aborted", "deferred"].includes(row.stopReason)
       )
         return unknown;
+      if (model.contextWindow === undefined) {
+        if (!row.externalContext) return unknown;
+        const { used, size } = JSON.parse(row.externalContext) as { used: number; size: number };
+        return { contextWindow: size, contextTokens: used, contextPercent: (used / size) * 100 };
+      }
       const usage = JSON.parse(row.usage) as {
         input: number;
         cacheRead: number;

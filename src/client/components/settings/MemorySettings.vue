@@ -65,7 +65,7 @@ async function saveMemoryModel(modelId: string): Promise<void> {
       @refresh-models="store.refreshModels"
       popover-id="settings-memory-model-popover"
       anchor-name="--settings-memory-model-anchor"
-      :models="store.models"
+      :models="store.models.filter((model) => !model.agentOnly)"
       :current-model-id="store.settings.memoryModel"
       :current-thinking-level="store.settings.memoryReasoning"
       :thinking-options="[]"

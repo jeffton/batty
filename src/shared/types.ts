@@ -407,6 +407,7 @@ export interface ModelOption {
   reasoning: boolean;
   thinkingLevels: string[];
   supportsImages: boolean;
+  agentOnly?: boolean;
 }
 
 export interface AuthStatus {

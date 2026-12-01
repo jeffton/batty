@@ -23,6 +23,8 @@ import {
   type LiveState,
   type InboxState,
 } from "@earendil-works/pi-durable";
+import { createExternalEngine } from "./external-engine";
+import { listExternalModels, neonModel } from "./external-models";
 import { openDiffContentSqliteDatabase } from "./diff-content-sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -74,12 +76,14 @@ export const context = BACKGROUND_CONTEXT;
 const PAGE_SIZE = 120;
 
 function defaultAgentModel(config: AppConfig) {
+  const model = {
+    provider: config.defaultProvider ?? "openai-codex",
+    modelId: config.defaultModel ?? "gpt-6.1-sol",
+  };
   return {
-    model: {
-      provider: config.defaultProvider ?? "openai-codex",
-      modelId: config.defaultModel ?? "gpt-6.1-sol",
-    },
-    thinkingLevel: (config.defaultThinkingLevel ?? "medium") as ModelThinkingLevel,
+    model,
+    thinkingLevel:
+      neonModel(model)?.level ?? ((config.defaultThinkingLevel ?? "medium") as ModelThinkingLevel),
   };
 }
 
@@ -219,6 +223,9 @@ export class Runtime {
       {
         models,
         registry,
+        externalTurn: createExternalEngine((conversationId, messages) =>
+          memory.validateRequest({ messages }, { conversationId }),
+        ),
         settings: {
           extensions: baseExtensions,
           compaction: { enabled: true },
@@ -308,7 +315,7 @@ export class Runtime {
   }
 
   async listModels(): Promise<ModelOption[]> {
-    return (await this.models.getAvailable()).map((model) => ({
+    const models = (await this.models.getAvailable()).map((model) => ({
       id: `${model.provider}/${model.id}`,
       label: `${model.name} · ${model.provider}`,
       provider: model.provider,
@@ -316,6 +323,7 @@ export class Runtime {
       thinkingLevels: getSupportedThinkingLevels(model),
       supportsImages: model.input.includes("image"),
     }));
+    return [...models, ...(await listExternalModels())];
   }
 
   nextRevision(): number {
@@ -340,6 +348,7 @@ export class Runtime {
     const workspaces = await listWorkspaces(this.config);
     const workspace = workspaces.find((item) => item.path === agent.cwd);
     const model = agent.model && this.models.getModel(agent.model.provider, agent.model.modelId);
+    const external = neonModel(agent.model);
     const boundary = !includeHistory
       ? undefined
       : after !== undefined
@@ -429,9 +438,13 @@ export class Runtime {
       workspaceId: workspace?.id ?? "batty2",
       cwd: agent.cwd ?? this.config.selfPath,
       model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined,
-      modelLabel: model?.name,
-      thinkingLevel: agent.thinkingLevel,
-      availableThinkingLevels: model ? getSupportedThinkingLevels(model) : ["off"],
+      modelLabel: external?.name ?? model?.name,
+      thinkingLevel: external?.level ?? agent.thinkingLevel,
+      availableThinkingLevels: external
+        ? [external.level]
+        : model
+          ? getSupportedThinkingLevels(model)
+          : ["off"],
       isStreaming: Boolean(live?.run),
       runFailure: failureLabel
         ? `${failureLabel}${failure?.detail ? `: ${failure.detail}` : ""}`
@@ -453,8 +466,8 @@ export class Runtime {
             ],
       ),
       updatedAt: all.at(-1)?.timestamp ?? Date.now(),
-      ...(await this.historyIndex.contextUsage(conversation.id, model)),
       contextWindow: model?.contextWindow ?? null,
+      ...(await this.historyIndex.contextUsage(conversation.id, external ?? model)),
       totalMessageCount,
       hasMoreMessages: totalMessageCount > all.length,
       historyAfter: after,

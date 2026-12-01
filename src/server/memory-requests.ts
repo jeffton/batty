@@ -4,6 +4,8 @@ import type { Context } from "@earendil-works/chord/context";
 import { type ImageContent, type Message, type TextContent } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { getCurrentSystemMessage, normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { ANTIGRAVITY, NEON_ADMISSION_WINDOW } from "./external-models";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import {
   defineExtension,
@@ -372,8 +374,8 @@ export function createMemoryRequests({
             const checkpoint = task.state.checkpoint as unknown as GenerationCheckpoint;
             if (checkpoint.phase !== "request")
               throw new Error("Memory admission outside model request");
-            const model = api.models.getModel(checkpoint.model.provider, checkpoint.model.modelId)!;
-            const reserve = Math.min(DEFAULT_COMPACTION_POLICY.reserveTokens, model.maxTokens);
+            const model = api.models.getModel(checkpoint.model.provider, checkpoint.model.modelId);
+            const reserve = DEFAULT_COMPACTION_POLICY.reserveTokens;
             const system = tail[0]?.role === "system" ? tail.slice(0, 1) : [];
             // This synthetic prefix replaces canonical history. Its newer timestamp
             // tells the SDK not to reuse assistant usage measured for another prefix.
@@ -388,12 +390,15 @@ export function createMemoryRequests({
             ];
             // Use the provider SDK's estimator and safety margin, leaving the same
             // answer reserve as native compaction (up to the model's output limit).
-            const fits = (view: string) =>
-              clampMaxTokensToContext(
-                model,
-                normalizeContext({ messages: makeMessages(view) }),
-                model.maxTokens,
-              ) >= reserve;
+            const fits = (view: string) => {
+              const request = normalizeContext({ messages: makeMessages(view) });
+              if (checkpoint.model.provider === ANTIGRAVITY)
+                return estimateContextTokens(request).tokens + reserve <= NEON_ADMISSION_WINDOW;
+              return (
+                clampMaxTokensToContext(model!, request, model!.maxTokens) >=
+                Math.min(reserve, model!.maxTokens)
+              );
+            };
             while (!fits(packet.view) && archiving) {
               // Ordinary turns never join inference. At the actual model limit
               // there is no admissible request to send: await the existing job,
@@ -523,8 +528,15 @@ export function createMemoryRequests({
       const entries = await history(session.boundary, maximum, BACKGROUND_CONTEXT);
       archiveLater(entries, maximum + 1, session.boundary);
     },
-    validateRequest(request: { messages: readonly Message[] }, options?: { sessionId?: string }) {
-      if (options?.sessionId !== rootSessionId()) return;
+    validateRequest(
+      request: { messages: readonly Message[] },
+      options?: { sessionId?: string; conversationId?: number },
+    ) {
+      const mainRequest =
+        options?.conversationId !== undefined
+          ? options.conversationId === main().id
+          : options?.sessionId === rootSessionId();
+      if (!mainRequest) return;
       const admitted = request.messages.some(
         (message) =>
           message.role === "user" &&

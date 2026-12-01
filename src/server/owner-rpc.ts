@@ -11,6 +11,7 @@ import { RpcError, rpcRegistry, type RpcHandler } from "../shared/rpc";
 import type { AppSettingsStatus, CronRunLog } from "../shared/types";
 import { isSubscriptionProvider } from "../shared/provider-auth";
 import { Runtime, context } from "./runtime";
+import { ANTIGRAVITY, neonModel } from "./external-models";
 import type { TranscriptImages } from "./transcript-images";
 import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
@@ -227,11 +228,15 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   });
   add("settings.default-model", async ({ modelId, thinkingLevel }) => {
     const slash = modelId.indexOf("/");
+    const external = neonModel({
+      provider: modelId.slice(0, slash),
+      modelId: modelId.slice(slash + 1),
+    });
     const settings = await setDefaultModel(
       config.battyDir,
       modelId.slice(0, slash),
       modelId.slice(slash + 1),
-      thinkingLevel,
+      external?.level ?? thinkingLevel,
     );
     Object.assign(config, {
       defaultProvider: settings.defaultProvider,
@@ -248,6 +253,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     return settingsStatus();
   });
   add("settings.memory-model", async ({ modelId }) => {
+    if (modelId.startsWith(`${ANTIGRAVITY}/`)) badInput("Memory compression requires a Pi model");
     config.memoryModel = (await setMemoryModel(config.battyDir, modelId)).memoryModel;
     return settingsStatus();
   });

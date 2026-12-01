@@ -126,6 +126,16 @@ try {
   assert.equal(toolRead.context, state.context);
   assert.deepEqual(failures, []);
 
+  await writeMaintenance(root, {
+    ...state,
+    model: { provider: "antigravity", modelId: "gemini-4-neon-high", thinkingLevel: "high" },
+  });
+  await page.reload();
+  await page.getByText(/Antigravity runner is offline/).waitFor();
+  assert.equal(await question.count(), 0);
+  assert.equal(await page.getByRole("progressbar").getAttribute("value"), "37");
+  await writeMaintenance(root, state);
+
   // A fresh mobile tab cannot see private status until a real WebAuthn sign-in.
   const mobile = await browser.newContext({
     viewport: { width: 390, height: 700 },

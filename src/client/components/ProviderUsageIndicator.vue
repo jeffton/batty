@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { Gauge } from "@lucide/vue";
-import { computed, onUnmounted, ref, useId, watch } from "vue";
+import { computed, onUnmounted, ref, useId } from "vue";
 import BasePopover from "@/client/components/BasePopover.vue";
 import AntigravityUsageDetails from "./AntigravityUsageDetails.vue";
-import { getAntigravityUsage } from "@/client/lib/api";
+import UsageWindowRows from "./UsageWindowRows.vue";
 import { usageWindowDisplay } from "@/client/lib/provider-usage";
 import type { AntigravityUsage, ProviderUsageUpdate } from "@/shared/types";
 
@@ -11,6 +11,7 @@ const props = defineProps<{
   model?: string;
   update?: ProviderUsageUpdate;
   antigravityEnabled?: boolean;
+  antigravityUsage?: AntigravityUsage;
 }>();
 const activeModel = computed(() =>
   props.model?.startsWith(`${props.update?.provider}/`)
@@ -26,40 +27,11 @@ const windows = computed(() => {
 });
 const error = computed(() => update.value?.error ?? "");
 const now = ref(Date.now());
-const rows = computed(() =>
-  windows.value.map((window) => ({
-    id: window.id,
-    ...usageWindowDisplay(window, now.value),
-  })),
-);
+const rows = computed(() => windows.value.map((window) => usageWindowDisplay(window, now.value)));
 const chartHeight = computed(() => Math.max(28, rows.value.length * 10 + 4));
 const popoverId = `usage-${useId()}`;
 const anchorName = `--${popoverId}`;
 const visible = computed(() => rows.value.length || error.value || props.antigravityEnabled);
-const open = ref(false);
-const antigravityUsage = ref<AntigravityUsage>();
-
-function handleToggle(event: Event) {
-  open.value = (event as ToggleEvent).newState === "open";
-}
-
-watch(visible, (shown) => {
-  if (!shown) open.value = false;
-});
-
-watch([open, () => props.antigravityEnabled], async ([open, enabled], _, cleanup) => {
-  antigravityUsage.value = undefined;
-  if (!open || !enabled) return;
-  const request = new AbortController();
-  cleanup(() => request.abort());
-  try {
-    const usage = await getAntigravityUsage(request.signal);
-    if (!request.signal.aborted) antigravityUsage.value = usage;
-  } catch {
-    if (!request.signal.aborted) antigravityUsage.value = { status: "unavailable" };
-  }
-});
-
 const clock = setInterval(() => {
   now.value = Date.now();
 }, 15_000);
@@ -89,6 +61,7 @@ onUnmounted(() => clearInterval(clock));
           :rx="Math.min(2, (11 * row.remaining) / 100)"
         />
         <path
+          v-if="row.pace !== undefined"
           class="usage__pointer"
           :transform="`translate(${22 * row.pace}, 5)`"
           d="M 0 0 L 2 3 L -2 3 Z"
@@ -107,17 +80,13 @@ onUnmounted(() => clearInterval(clock));
     align-viewport-right
     :style="{ 'position-anchor': anchorName }"
     aria-label="Usage limits"
-    @toggle="handleToggle"
   >
     <section v-if="rows.length || error" class="usage-details__section">
       <div class="usage-details__heading">OpenAI</div>
       <p v-if="error" class="usage-details__error">{{ error }}</p>
-      <div v-for="row in rows" :key="row.id" class="usage-details__window">
-        <div>{{ row.label }} · {{ row.paceLabel }}</div>
-        <div class="usage-details__reset">{{ row.resetLabel }}</div>
-      </div>
+      <UsageWindowRows :rows="rows" />
     </section>
-    <AntigravityUsageDetails v-if="antigravityEnabled" :usage="antigravityUsage" />
+    <AntigravityUsageDetails v-if="antigravityEnabled" :usage="antigravityUsage" :now="now" />
   </BasePopover>
 </template>
 
@@ -163,13 +132,6 @@ onUnmounted(() => clearInterval(clock));
 }
 .usage-details__heading {
   font-weight: 600;
-}
-.usage-details__window {
-  line-height: 1.5;
-}
-.usage-details__reset {
-  color: var(--color-text-subtle);
-  font-size: 0.75rem;
 }
 .usage-details__error {
   margin: 0;

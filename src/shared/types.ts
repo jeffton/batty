@@ -445,8 +445,9 @@ export interface ProviderAuthStartResponse {
 export interface ProviderUsageWindow {
   id: string;
   usedPercent: number;
-  windowSeconds: number;
-  resetsAt: number;
+  windowSeconds?: number;
+  label?: string;
+  resetsAt: number | null;
 }
 
 export interface ProviderUsage {
@@ -459,10 +460,10 @@ export type AntigravityUsage =
       status: "available";
       groups: {
         name: string;
-        windows: { id: string; label: string; remaining: number; resetsAt: number | null }[];
+        windows: ProviderUsageWindow[];
       }[];
     }
-  | { status: "disabled" | "not-installed" | "signed-out" | "unavailable" };
+  | { status: "loading" | "disabled" | "not-installed" | "signed-out" | "unavailable" };
 
 export interface ProviderUsageUpdate {
   provider: string;
@@ -568,6 +569,7 @@ export type ServerEvent = (
   | { type: "provider-auth-attempt"; attempt: ProviderAuthAttemptStatus }
   | { type: "mcp-auth-attempt"; attempt: McpAuthAttempt }
   | { type: "provider-usage"; update: ProviderUsageUpdate }
+  | { type: "antigravity-usage"; usage: AntigravityUsage }
   | { type: "reset"; state: SessionState }
   | { type: "state"; state: SessionStateMetadata }
   | { type: "assistant"; assistant?: Extract<UiMessage, { role: "assistant" }> }

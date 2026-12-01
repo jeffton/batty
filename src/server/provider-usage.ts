@@ -1,8 +1,14 @@
 import type { Credential } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { ProviderUsage, ProviderUsageUpdate, ProviderUsageWindow } from "@/shared/types";
+import type {
+  AntigravityUsage,
+  ProviderUsage,
+  ProviderUsageUpdate,
+  ProviderUsageWindow,
+} from "@/shared/types";
+import { readAntigravityUsage } from "./antigravity-usage";
+import { UsageCache, USAGE_CACHE_TTL_MS } from "./usage-cache";
 
-const CACHE_TTL_MS = 60_000;
 const OPENAI_CODEX_PROVIDER = "openai-codex";
 const WHAM_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 
@@ -26,16 +32,6 @@ interface WhamAdditionalRateLimit {
 interface WhamUsageResponse {
   rate_limit?: WhamRateLimit;
   additional_rate_limits?: WhamAdditionalRateLimit[];
-}
-
-interface AccountSnapshot {
-  accountId?: string;
-  snapshot: ProviderUsageUpdate;
-}
-
-interface CachedUsage {
-  snapshot: ProviderUsageUpdate;
-  expiresAt: number;
 }
 
 function toUsageWindow(id: string, window: WhamUsageWindow): ProviderUsageWindow {
@@ -73,36 +69,60 @@ function toUsage(response: WhamUsageResponse): ProviderUsage {
   return { windows: windowsForRateLimit(response.rate_limit), modelWindows };
 }
 
+const noOpenAIUsage: ProviderUsageUpdate = {
+  provider: OPENAI_CODEX_PROVIDER,
+  usage: { windows: [] },
+};
+
 export class ProviderUsageService {
-  private readonly cache = new Map<string, CachedUsage>();
-  private readonly subscribers = new Set<{
-    callback: (snapshot: ProviderUsageUpdate) => void;
-    lastSnapshot?: string;
-  }>();
-  private pending?: Promise<AccountSnapshot>;
-  private timer?: ReturnType<typeof setTimeout>;
-  private timerAt?: number;
-  private snapshot?: ProviderUsageUpdate;
-  private snapshotAccount?: string;
+  private readonly fetchUsage: typeof fetch;
+  private readonly openAI: UsageCache<ProviderUsageUpdate>;
+  readonly antigravity: UsageCache<AntigravityUsage>;
+  private antigravityScope?: string;
+  private antigravityEpoch = 0;
 
   constructor(
     private readonly modelRuntime: Pick<ModelRuntime, "getAuth">,
     private readonly readCredential: (providerId: string) => Credential | undefined,
-    private readonly fetchUsage: typeof fetch = fetch,
-    private readonly now: () => number = Date.now,
-  ) {}
+    {
+      fetchUsage = fetch,
+      now = Date.now,
+      antigravityEnabled = false,
+      fetchAntigravityUsage = readAntigravityUsage,
+    }: {
+      fetchUsage?: typeof fetch;
+      now?: () => number;
+      antigravityEnabled?: boolean;
+      fetchAntigravityUsage?: () => Promise<AntigravityUsage>;
+    } = {},
+  ) {
+    this.fetchUsage = fetchUsage;
+    if (antigravityEnabled) this.antigravityScope = "0";
+    this.openAI = new UsageCache(
+      () => this.accountId(),
+      () => noOpenAIUsage,
+      (account, previous) => this.refresh(account, previous?.usage),
+      now,
+    );
+    this.antigravity = new UsageCache(
+      () => this.antigravityScope,
+      (scope) => ({ status: scope === undefined ? "disabled" : "loading" }),
+      () => fetchAntigravityUsage(),
+      now,
+    );
+  }
+
+  setAntigravityEnabled(enabled: boolean) {
+    if (enabled === (this.antigravityScope !== undefined)) return;
+    this.antigravityScope = enabled ? String(++this.antigravityEpoch) : undefined;
+    this.antigravity.scopeChanged();
+  }
 
   async getUsage(provider: string, model: string): Promise<ProviderUsage> {
-    if (provider !== OPENAI_CODEX_PROVIDER) {
-      return { windows: [] };
-    }
-    const { accountId, snapshot } = await this.reconcile();
-    if (accountId !== this.accountId()) {
-      return this.getUsage(provider, model);
-    }
-    if (snapshot.error) {
-      throw new Error(snapshot.error);
-    }
+    if (provider !== OPENAI_CODEX_PROVIDER) return { windows: [] };
+    const { scope, snapshot } = await this.openAI.get();
+    if (scope !== this.accountId()) return this.getUsage(provider, model);
+    if (snapshot.error) throw new Error(snapshot.error);
     const usage = snapshot.usage!;
     return {
       windows: [...usage.windows, ...(usage.modelWindows?.[model.toLowerCase()] ?? [])],
@@ -110,79 +130,7 @@ export class ProviderUsageService {
   }
 
   subscribe(callback: (snapshot: ProviderUsageUpdate) => void): () => void {
-    const subscriber: {
-      callback: (snapshot: ProviderUsageUpdate) => void;
-      lastSnapshot?: string;
-    } = { callback };
-    this.subscribers.add(subscriber);
-    this.clearChangedAccount(this.accountId());
-    if (this.snapshot && subscriber.lastSnapshot !== JSON.stringify(this.snapshot)) {
-      subscriber.lastSnapshot = JSON.stringify(this.snapshot);
-      callback(this.snapshot);
-    }
-    void this.reconcile();
-    return () => {
-      this.subscribers.delete(subscriber);
-      if (this.subscribers.size === 0 && this.timer) {
-        clearTimeout(this.timer);
-        this.timer = undefined;
-        this.timerAt = undefined;
-      }
-    };
-  }
-
-  private reconcile(): Promise<AccountSnapshot> {
-    this.clearChangedAccount(this.accountId());
-    if (!this.pending) {
-      this.pending = this.readSnapshot().finally(() => {
-        this.pending = undefined;
-        this.scheduleRefresh();
-      });
-    }
-    return this.pending.then((result) =>
-      result.accountId === this.accountId() ? result : this.reconcile(),
-    );
-  }
-
-  private scheduleRefresh(): void {
-    if (this.subscribers.size === 0) {
-      return;
-    }
-    const accountId = this.accountId();
-    const expiresAt = accountId === undefined ? undefined : this.cache.get(accountId)?.expiresAt;
-    if (this.timer && (expiresAt === undefined || expiresAt === this.timerAt)) {
-      return;
-    }
-    if (this.timer) {
-      clearTimeout(this.timer);
-    }
-    this.timerAt = expiresAt ?? this.now() + CACHE_TTL_MS;
-    this.timer = setTimeout(
-      () => {
-        this.timer = undefined;
-        this.timerAt = undefined;
-        void this.reconcile();
-      },
-      Math.max(0, this.timerAt - this.now()),
-    );
-  }
-
-  private publish(snapshot: ProviderUsageUpdate, accountId: string | undefined): void {
-    this.snapshot = snapshot;
-    this.snapshotAccount = accountId;
-    const serialized = JSON.stringify(snapshot);
-    for (const subscriber of this.subscribers) {
-      if (subscriber.lastSnapshot !== serialized) {
-        subscriber.lastSnapshot = serialized;
-        subscriber.callback(snapshot);
-      }
-    }
-  }
-
-  private clearChangedAccount(accountId: string | undefined): void {
-    if (this.snapshot && this.snapshotAccount !== accountId) {
-      this.publish({ provider: OPENAI_CODEX_PROVIDER, usage: { windows: [] } }, accountId);
-    }
+    return this.openAI.subscribe(callback);
   }
 
   private accountId(): string | undefined {
@@ -192,26 +140,6 @@ export class ProviderUsageService {
       : undefined;
   }
 
-  private async readSnapshot(): Promise<AccountSnapshot> {
-    // Authentication may complete after logout or an account switch. Never publish
-    // that account's result to clients viewing the replacement account.
-    for (;;) {
-      const accountId = this.accountId();
-      this.clearChangedAccount(accountId);
-      const cached = accountId === undefined ? undefined : this.cache.get(accountId);
-      const snapshot =
-        accountId === undefined
-          ? { provider: OPENAI_CODEX_PROVIDER, usage: { windows: [] } }
-          : cached && cached.expiresAt > this.now()
-            ? cached.snapshot
-            : await this.refresh(accountId, cached?.snapshot.usage);
-      if (accountId === this.accountId()) {
-        this.publish(snapshot, accountId);
-        return { accountId, snapshot };
-      }
-    }
-  }
-
   private async refresh(
     accountId: string,
     lastUsage?: ProviderUsage,
@@ -219,7 +147,7 @@ export class ProviderUsageService {
     let snapshot: ProviderUsageUpdate;
     try {
       const auth = await this.modelRuntime.getAuth(OPENAI_CODEX_PROVIDER, {
-        minOAuthValidityMs: CACHE_TTL_MS,
+        minOAuthValidityMs: USAGE_CACHE_TTL_MS,
       });
       const credential = this.readCredential(OPENAI_CODEX_PROVIDER);
       if (accountId !== this.accountId()) {
@@ -250,7 +178,6 @@ export class ProviderUsageService {
         error: error instanceof Error ? error.message : String(error),
       };
     }
-    this.cache.set(accountId, { snapshot, expiresAt: this.now() + CACHE_TTL_MS });
     return snapshot;
   }
 }

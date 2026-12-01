@@ -12,7 +12,6 @@ import type { AppSettingsStatus, CronRunLog } from "../shared/types";
 import { isSubscriptionProvider } from "../shared/provider-auth";
 import { Runtime, context } from "./runtime";
 import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
-import { readAntigravityUsage } from "./antigravity-usage";
 import type { TranscriptImages } from "./transcript-images";
 import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
@@ -194,13 +193,6 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   });
   add("provider.status", () => runtime.providerAuth.getStatus());
   add("provider.usage", ({ provider, model }) => runtime.providerUsage.getUsage(provider, model));
-  add("provider.antigravity-usage", async (_input, rpc) => {
-    const enabled = () => config.antigravityEnabled !== false;
-    const disabled = { status: "disabled" } as const;
-    if (!enabled()) return disabled;
-    const usage = await readAntigravityUsage(rpc.signal);
-    return enabled() ? usage : disabled;
-  });
   add("provider.start", ({ providerId }) => {
     if (!isSubscriptionProvider(providerId)) badInput("Unsupported subscription provider");
     return runtime.providerAuth.start(providerId);
@@ -233,6 +225,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     if (typeof enabled !== "boolean") badInput("Expected a boolean");
     await setAntigravityEnabled(config.battyDir, enabled);
     config.antigravityEnabled = enabled;
+    runtime.providerUsage.setAntigravityEnabled(enabled);
     return settingsStatus();
   });
   add("settings.appearance", async ({ title, color }) => {

@@ -201,9 +201,6 @@ export function getBootstrap(): Promise<BootstrapPayload> {
 export function getModels() {
   return query("models.list", {});
 }
-export function getAntigravityUsage(signal: AbortSignal) {
-  return query("provider.antigravity-usage", {}, signal);
-}
 export function getProviderAuthStatus() {
   return query("provider.status", {});
 }

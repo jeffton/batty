@@ -1,6 +1,6 @@
 import type { AuthResult, Credential } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import type { ProviderUsageUpdate } from "@/shared/types";
+import type { AntigravityUsage, ProviderUsageUpdate } from "@/shared/types";
 import { ProviderUsageService } from "./provider-usage";
 
 const PROVIDER = "openai-codex";
@@ -28,11 +28,15 @@ function response(used = 25) {
   });
 }
 
-function setup() {
+function setup(antigravity?: { enabled: boolean; read: () => Promise<AntigravityUsage> }) {
   let stored: Credential | undefined = credential();
   const getAuth = vi.fn<() => Promise<AuthResult | undefined>>().mockResolvedValue(AUTH);
   const fetchUsage = vi.fn<typeof fetch>().mockImplementation(async () => response());
-  const service = new ProviderUsageService({ getAuth: () => getAuth() }, () => stored, fetchUsage);
+  const service = new ProviderUsageService({ getAuth: () => getAuth() }, () => stored, {
+    fetchUsage,
+    antigravityEnabled: antigravity?.enabled,
+    fetchAntigravityUsage: antigravity?.read,
+  });
   return {
     service,
     getAuth,
@@ -76,6 +80,59 @@ test("API clients and subscribers share authentication, fetches and the minute b
   expect(fetchUsage).toHaveBeenCalledTimes(1);
   stopFirst();
   stopSecond();
+});
+
+test("Antigravity shares its refresh budget across app streams, caches errors, and stops without subscribers", async () => {
+  const available: AntigravityUsage = { status: "available", groups: [] };
+  const read = vi.fn<() => Promise<AntigravityUsage>>().mockResolvedValue(available);
+  const { service, fetchUsage } = setup({ enabled: true, read });
+  const a = vi.fn();
+  const b = vi.fn();
+  const stopA = service.antigravity.subscribe(a);
+  const stopB = service.antigravity.subscribe(b);
+  await settle();
+  expect(read).toHaveBeenCalledOnce();
+  expect(fetchUsage).not.toHaveBeenCalled();
+  expect(a).toHaveBeenLastCalledWith(available);
+  expect(b).toHaveBeenLastCalledWith(available);
+
+  await vi.advanceTimersByTimeAsync(MINUTE - 1);
+  stopA();
+  const stopC = service.antigravity.subscribe(vi.fn());
+  expect(read).toHaveBeenCalledOnce();
+  read.mockResolvedValueOnce({ status: "unavailable" });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(b).toHaveBeenLastCalledWith({ status: "unavailable" });
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(b).toHaveBeenLastCalledWith(available);
+  stopB();
+  stopC();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(5 * MINUTE);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("toggling Antigravity drops an in-flight snapshot without reading quotas while disabled", async () => {
+  const pending = Promise.withResolvers<AntigravityUsage>();
+  const read = vi
+    .fn<() => Promise<AntigravityUsage>>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue({ status: "signed-out" });
+  const { service } = setup({ enabled: true, read });
+  const send = vi.fn();
+  const stop = service.antigravity.subscribe(send);
+  service.setAntigravityEnabled(false);
+  expect(send).toHaveBeenLastCalledWith({ status: "disabled" });
+  pending.resolve({ status: "available", groups: [] });
+  await vi.advanceTimersByTimeAsync(3 * MINUTE);
+  expect(read).toHaveBeenCalledOnce();
+  expect(send.mock.calls).toEqual([[{ status: "disabled" }]]);
+  service.setAntigravityEnabled(true);
+  await settle();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenLastCalledWith({ status: "signed-out" });
+  stop();
 });
 
 test("snapshots expose all model windows, while API results select the matching model", async () => {

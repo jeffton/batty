@@ -103,6 +103,7 @@ async function logout() {
         :model="store.activeSession?.model"
         :update="store.providerUsage"
         :antigravity-enabled="store.settings.antigravityEnabled"
+        :antigravity-usage="store.antigravityUsage"
       />
       <SessionHeaderStatus
         :context-tokens="store.activeSession?.contextTokens"

@@ -349,6 +349,10 @@ export const useAppStore = defineStore("app", {
             this.providerUsage = event.update;
             return;
           }
+          if (event.type === "antigravity-usage") {
+            this.antigravityUsage = event.usage;
+            return;
+          }
           if (event.type === "orchestration-changed") {
             this.orchestrationVersion++;
             if (event.cron) this.cronVersion++;
@@ -387,6 +391,7 @@ export const useAppStore = defineStore("app", {
       this.authenticated = false;
       this.activeSession = undefined;
       this.providerUsage = undefined;
+      this.antigravityUsage = undefined;
       this.providerAuthAttempts = {};
       this.mcpAuthAttempts = {};
     },

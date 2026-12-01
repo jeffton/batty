@@ -32,12 +32,16 @@ export function observeAppStatus(
   const unsubscribeUsage = runtime.providerUsage.subscribe((update) =>
     send({ type: "provider-usage", update }),
   );
+  const unsubscribeAntigravityUsage = runtime.providerUsage.antigravity.subscribe((usage) =>
+    send({ type: "antigravity-usage", usage }),
+  );
   const close = () => {
     if (closed) return;
     closed = true;
     unsubscribeProvider();
     unsubscribeMcp();
     unsubscribeUsage();
+    unsubscribeAntigravityUsage();
     signal.removeEventListener("abort", close);
   };
   signal.addEventListener("abort", close, { once: true });

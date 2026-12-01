@@ -31,7 +31,6 @@ process.stdin.on("end", () => {
 `,
         { mode: 0o700 },
       );
-      const signal = AbortSignal.timeout(6000);
       await writeFile(
         account,
         JSON.stringify({
@@ -45,12 +44,14 @@ process.stdin.on("end", () => {
                   buckets: [
                     {
                       id: "gemini-weekly",
+                      name: "Weekly Limit Remaining",
                       window: "weekly",
                       remaining_fraction: 0.906,
                       reset_time: "2026-12-08T12:22:37Z",
                     },
                     {
                       id: "gemini-5h",
+                      name: "Five Hour Limit Remaining",
                       window: "5h",
                       remaining_fraction: 0.697,
                       reset_time: "2026-12-01T22:52:37+05:30",
@@ -62,6 +63,7 @@ process.stdin.on("end", () => {
                   buckets: [
                     {
                       id: "other-5h",
+                      name: "Five Hour Limit Remaining",
                       window: "5h",
                       remaining_fraction: 1,
                       reset_time: "1970-01-01T00:00:00Z",
@@ -73,7 +75,7 @@ process.stdin.on("end", () => {
           },
         }),
       );
-      expect(await readAntigravityUsage(signal, executable)).toEqual({
+      expect(await readAntigravityUsage(executable)).toEqual({
         status: "available",
         groups: [
           {
@@ -81,29 +83,39 @@ process.stdin.on("end", () => {
             windows: [
               {
                 id: "gemini-weekly",
-                label: "Weekly",
-                remaining: 91,
+                label: "Weekly Limit Remaining",
+                windowSeconds: 604_800,
+                usedPercent: expect.closeTo(9.4, 8),
                 resetsAt: Date.parse("2026-12-08T12:22:37Z"),
               },
               {
                 id: "gemini-5h",
-                label: "5h",
-                remaining: 70,
+                label: "Five Hour Limit Remaining",
+                windowSeconds: 18_000,
+                usedPercent: expect.closeTo(30.3, 8),
                 resetsAt: Date.parse("2026-12-01T17:22:37Z"),
               },
             ],
           },
           {
             name: "Other Models",
-            windows: [{ id: "other-5h", label: "5h", remaining: 100, resetsAt: null }],
+            windows: [
+              {
+                id: "other-5h",
+                label: "Five Hour Limit Remaining",
+                windowSeconds: 18_000,
+                usedPercent: 0,
+                resetsAt: null,
+              },
+            ],
           },
         ],
       });
       await writeFile(account, "signed-out");
-      expect(await readAntigravityUsage(signal, executable)).toEqual({ status: "signed-out" });
+      expect(await readAntigravityUsage(executable)).toEqual({ status: "signed-out" });
       await writeFile(account, "unexpected format");
-      expect(await readAntigravityUsage(signal, executable)).toEqual({ status: "unavailable" });
-      expect(await readAntigravityUsage(signal, join(dir, "missing"))).toEqual({
+      expect(await readAntigravityUsage(executable)).toEqual({ status: "unavailable" });
+      expect(await readAntigravityUsage(join(dir, "missing"))).toEqual({
         status: "not-installed",
       });
     } finally {

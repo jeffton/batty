@@ -14,6 +14,7 @@ test("main status streams replay build/auth state, share usage subscription and 
   const stopProvider = vi.fn();
   const stopMcp = vi.fn();
   const stopUsage = vi.fn();
+  const stopAntigravity = vi.fn();
   const runtime = {
     providerAuth: {
       subscribeAttempts(callback: typeof providerChanged) {
@@ -32,6 +33,12 @@ test("main status streams replay build/auth state, share usage subscription and 
       },
     },
     providerUsage: {
+      antigravity: {
+        subscribe(callback: (usage: { status: "disabled" }) => void) {
+          callback({ status: "disabled" });
+          return stopAntigravity;
+        },
+      },
       subscribe(callback: typeof usageChanged) {
         usageChanged = callback;
         callback({ provider: "openai-codex", usage: { windows: [] } });
@@ -50,6 +57,7 @@ test("main status streams replay build/auth state, share usage subscription and 
       mcp: [{ attemptId: "mcp", serverName: "example", status: "pending" }],
     },
     { type: "provider-usage", update: { provider: "openai-codex", usage: { windows: [] } } },
+    { type: "antigravity-usage", usage: { status: "disabled" } },
   ]);
   providerChanged({ attemptId: "provider", completed: false, error: "expired" });
   mcpChanged({ attemptId: "mcp", serverName: "example", status: "completed" });
@@ -57,7 +65,7 @@ test("main status streams replay build/auth state, share usage subscription and 
   await settle();
   expect(
     events()
-      .slice(3)
+      .slice(4)
       .map((event) => event.type),
   ).toEqual(["provider-auth-attempt", "mcp-auth-attempt", "provider-usage"]);
   controller.abort();
@@ -65,6 +73,7 @@ test("main status streams replay build/auth state, share usage subscription and 
   expect(stopProvider).toHaveBeenCalledOnce();
   expect(stopMcp).toHaveBeenCalledOnce();
   expect(stopUsage).toHaveBeenCalledOnce();
+  expect(stopAntigravity).toHaveBeenCalledOnce();
   const count = send.mock.calls.length;
   usageChanged({ provider: "openai-codex", usage: { windows: [] } });
   await settle();
@@ -78,7 +87,7 @@ test("native status replay waits for consumption and drops queued events on canc
   const runtime = {
     providerAuth: { subscribeAttempts: () => vi.fn(), listAuthAttempts: () => [] },
     tools: { mcp: { subscribeAttempts: () => vi.fn(), listAuthAttempts: () => [] } },
-    providerUsage: { subscribe: () => vi.fn() },
+    providerUsage: { subscribe: () => vi.fn(), antigravity: { subscribe: () => vi.fn() } },
   } as unknown as Runtime;
   observeAppStatus(runtime, "build", send, controller.signal, vi.fn());
   await settle();

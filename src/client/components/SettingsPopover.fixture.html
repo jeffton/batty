@@ -101,6 +101,7 @@
         .use(pinia)
         .mount("#app");
       document.getElementById(view)?.showPopover();
+      if (new URLSearchParams(location.search).has("usage")) store.openStream();
     </script>
   </body>
 </html>

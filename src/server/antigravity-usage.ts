@@ -25,6 +25,11 @@ interface UsageResult {
   };
 }
 
+const windowSeconds = new Map([
+  ["5h", 5 * 3600],
+  ["weekly", 7 * 86400],
+]);
+
 function parseAntigravityUsage(stdout: string): AntigravityUsage {
   const { status, command } = JSON.parse(stdout) as UsageResult;
   if (status !== "SUCCESS" || command?.name !== "usage" || !command.data.groups.length)
@@ -38,9 +43,9 @@ function parseAntigravityUsage(stdout: string): AntigravityUsage {
         const resetsAt = Date.parse(bucket.reset_time ?? "");
         return {
           id: bucket.id,
-          label:
-            bucket.window === "5h" ? "5h" : bucket.window === "weekly" ? "Weekly" : bucket.name,
-          remaining: Math.round(bucket.remaining_fraction * 100),
+          label: bucket.name,
+          windowSeconds: windowSeconds.get(bucket.window),
+          usedPercent: (1 - bucket.remaining_fraction) * 100,
           resetsAt: resetsAt > 0 ? resetsAt : null,
         };
       }),
@@ -48,22 +53,17 @@ function parseAntigravityUsage(stdout: string): AntigravityUsage {
   };
 }
 
-export async function readAntigravityUsage(
-  signal: AbortSignal,
-  executable = "agy",
-): Promise<AntigravityUsage> {
+export async function readAntigravityUsage(executable = "agy"): Promise<AntigravityUsage> {
   try {
     const command = exec(executable, ["-p", "/usage", "--output-format", "json"], {
       cwd: homedir(),
       env: antigravityEnvironment(),
-      signal,
       timeout: 10_000,
     });
     command.child.stdin?.end();
     const { stdout } = await command;
     return parseAntigravityUsage(stdout);
   } catch (error) {
-    signal.throwIfAborted();
     const { code, stderr } = error as { code?: string | number; stderr?: string };
     if (code === "ENOENT") return { status: "not-installed" };
     if (stderr?.includes("authentication required")) return { status: "signed-out" };

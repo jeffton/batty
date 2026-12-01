@@ -297,7 +297,9 @@ export class Runtime {
       memory,
       resources,
       providerAuth,
-      new ProviderUsageService(models, (id) => readStoredCredential(id, authPath)),
+      new ProviderUsageService(models, (id) => readStoredCredential(id, authPath), {
+        antigravityEnabled: config.antigravityEnabled !== false,
+      }),
       historyIndex,
     );
     // bind() admits due cron jobs and can resume all persisted tasks. Install

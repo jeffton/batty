@@ -73,7 +73,9 @@ else process.exitCode = 1;
       for (const refresh of [true, false]) {
         expect((await active.listModels(refresh)).models.map(({ id }) => id)).not.toContain(model);
       }
-      expect(await call("provider.antigravity-usage")).toEqual({ status: "disabled" });
+      expect((await active.providerUsage.antigravity.get()).snapshot).toEqual({
+        status: "disabled",
+      });
       await expect(
         call("main.submit", { kind: "prompt", text: "blocked", files: [] }),
       ).rejects.toThrow("Antigravity is disabled");

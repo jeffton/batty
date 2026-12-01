@@ -1,4 +1,5 @@
 import type {
+  AntigravityUsage,
   AppSettingsStatus,
   AuthStatus,
   ProviderAuthStatus,
@@ -31,6 +32,7 @@ export function createAppState() {
     mcpAuthAttempts: {} as Record<string, McpAuthAttempt>,
     authAttemptsVersion: 0,
     providerUsage: undefined as ProviderUsageUpdate | undefined,
+    antigravityUsage: undefined as AntigravityUsage | undefined,
     serverBuildId: undefined as string | undefined,
     settings: {
       braveSearchConfigured: false,

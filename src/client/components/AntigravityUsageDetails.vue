@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { AntigravityUsage } from "@/shared/types";
-import { formatShortDateTime } from "@/client/lib/formatting";
+import { usageWindowDisplay } from "@/client/lib/provider-usage";
+import UsageWindowRows from "./UsageWindowRows.vue";
 
-defineProps<{ usage?: AntigravityUsage }>();
+defineProps<{ usage?: AntigravityUsage; now: number }>();
 
 const messages = {
+  loading: "Loading quotas…",
   disabled: "Disabled in Settings → Auth.",
   "not-installed": "Antigravity CLI is not installed.",
   "signed-out": "Run agy on the Batty host to sign in.",
@@ -15,26 +17,19 @@ const messages = {
 <template>
   <section class="antigravity-usage">
     <h3>Antigravity CLI</h3>
-    <p v-if="!usage" aria-live="polite">Loading quotas…</p>
-    <p v-else-if="usage.status !== 'available'" aria-live="polite">{{ messages[usage.status] }}</p>
-    <template v-else>
-      <div v-for="group in usage.groups" :key="group.name">
+    <template v-if="usage?.status === 'available'">
+      <div v-for="group in usage.groups" :key="group.name" class="antigravity-usage__group">
         <h4>{{ group.name }}</h4>
-        <div class="antigravity-usage__windows">
-          <div v-for="window in group.windows" :key="window.id">
-            <span>{{ window.label }} · {{ window.remaining }}% left</span>
-            <div v-if="window.resetsAt !== null" class="antigravity-usage__reset">
-              Resets {{ formatShortDateTime(window.resetsAt) }}
-            </div>
-          </div>
-        </div>
+        <UsageWindowRows :rows="group.windows.map((window) => usageWindowDisplay(window, now))" />
       </div>
     </template>
+    <p v-else aria-live="polite">{{ messages[usage?.status ?? "loading"] }}</p>
   </section>
 </template>
 
 <style scoped>
-.antigravity-usage {
+.antigravity-usage,
+.antigravity-usage__group {
   display: grid;
   gap: 0.4rem;
 }
@@ -51,16 +46,7 @@ const messages = {
   font-weight: 500;
   color: var(--color-text-strong);
 }
-.antigravity-usage p,
-.antigravity-usage__reset {
+.antigravity-usage p {
   color: var(--color-text-subtle);
-}
-.antigravity-usage__windows {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.25rem 0.55rem;
-}
-.antigravity-usage__reset {
-  font-size: 0.75rem;
 }
 </style>

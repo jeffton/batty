@@ -29,79 +29,98 @@ afterAll(async () => {
   if (server) await closeBrowserFixtureServer(server);
 });
 
-test("Antigravity quotas load on opening the shared popover and follow the Auth switch on mobile", async () => {
+test("Antigravity usage is streamed independently of opening the shared popover", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  const time = Date.parse("2026-12-01T10:00:00Z");
   let usageRequests = 0;
-  let enabled = true;
+  let publish!: (usage: unknown) => void;
   try {
+    await page.clock.setFixedTime(time);
+    await fixtureOperation(server, page, "session.watch", async () => ({
+      value: {},
+      events: new ReadableStream({
+        start(controller) {
+          publish = (usage) => controller.enqueue({ type: "antigravity-usage", usage });
+          publish({
+            status: "available",
+            groups: [
+              {
+                name: "Gemini Models",
+                windows: [
+                  { id: "g-5h", usedPercent: 30, windowSeconds: 18000, resetsAt: time + 9_000_000 },
+                  {
+                    id: "g-weekly",
+                    usedPercent: 15,
+                    windowSeconds: 604800,
+                    resetsAt: time + 604_800_000,
+                  },
+                ],
+              },
+              {
+                name: "Claude and GPT models",
+                windows: [{ id: "c-5h", usedPercent: 0, windowSeconds: 18000, resetsAt: null }],
+              },
+            ],
+          });
+        },
+      }),
+    }));
     await fixtureOperation(server, page, "environment.list", async () => ({
       value: { names: [] },
     }));
     await fixtureOperation(server, page, "settings.antigravity", async (input) => {
-      enabled = (input as { enabled: boolean }).enabled;
+      const { enabled } = input as { enabled: boolean };
+      publish({ status: enabled ? "signed-out" : "disabled" });
       return { value: { antigravityEnabled: enabled } };
     });
     await fixtureOperation(server, page, "provider.antigravity-usage", async () => {
       usageRequests++;
-      expect(enabled).toBe(true);
-      return {
-        value:
-          usageRequests === 1
-            ? {
-                status: "available",
-                groups: [
-                  {
-                    name: "Gemini Models",
-                    windows: [
-                      {
-                        id: "g-5h",
-                        label: "5h",
-                        remaining: 70,
-                        resetsAt: Date.parse("2026-12-01T17:22:37Z"),
-                      },
-                      {
-                        id: "g-weekly",
-                        label: "Weekly",
-                        remaining: 91,
-                        resetsAt: Date.parse("2026-12-08T12:22:37Z"),
-                      },
-                    ],
-                  },
-                  {
-                    name: "Claude and GPT models",
-                    windows: [
-                      { id: "c-5h", label: "5h", remaining: 100, resetsAt: null },
-                      { id: "c-weekly", label: "Weekly", remaining: 100, resetsAt: null },
-                    ],
-                  },
-                ],
-              }
-            : { status: "signed-out" },
-      };
+      return { value: { status: "unavailable" } };
     });
     await page.goto(`${url}?shell&usage`);
     const usage = page.getByRole("button", { name: "Usage limits", exact: true });
-    await usage.waitFor();
-    expect(usageRequests).toBe(0);
-    await usage.click();
     const details = page.locator(".usage-details:popover-open");
-    await details.getByText("Gemini Models", { exact: true }).waitFor();
-    expect(await details.getByText("OpenAI", { exact: true }).isVisible()).toBe(true);
-    expect(await details.getByText("5h · 70% left", { exact: true }).isVisible()).toBe(true);
-    expect(await details.getByText("Weekly · 91% left", { exact: true }).isVisible()).toBe(true);
-    expect(await details.getByText("Claude and GPT models", { exact: true }).isVisible()).toBe(
-      true,
-    );
-    expect(await details.locator(".antigravity-usage__reset").count()).toBe(2);
-    const box = (await details.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(390);
-    if (captureScreenshots) {
-      await fs.mkdir("tmp/ui-screenshots", { recursive: true });
-      await page.screenshot({ path: "tmp/ui-screenshots/antigravity-usage.png" });
+    await page.locator(".antigravity-usage__group").first().waitFor({ state: "attached" });
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      await usage.click();
+      expect(await details.getByText("OpenAI", { exact: true }).isVisible()).toBe(true);
+      expect(
+        await details.getByText("5h: 70% remaining · 20% surplus", { exact: true }).isVisible(),
+      ).toBe(true);
+      expect(
+        await details.getByText("7d: 85% remaining · 15% in deficit", { exact: true }).isVisible(),
+      ).toBe(true);
+      expect(await details.getByText("Resets in 2h 30m", { exact: true }).isVisible()).toBe(true);
+      const untimed = details.locator(".antigravity-usage__group").last();
+      expect(await untimed.getByText("5h: 100% remaining", { exact: true }).isVisible()).toBe(true);
+      expect(await untimed.locator(".usage-details__reset").count()).toBe(0);
+      const box = (await details.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      if (captureScreenshots) {
+        await fs.mkdir("tmp/ui-screenshots", { recursive: true });
+        await page.screenshot({ path: `tmp/ui-screenshots/antigravity-usage-${width}.png` });
+      }
+      await page.keyboard.press("Escape");
     }
+
+    publish({
+      status: "available",
+      groups: [
+        {
+          name: "Gemini Models",
+          windows: [
+            { id: "g-5h", usedPercent: 50, windowSeconds: 18000, resetsAt: time + 9_000_000 },
+          ],
+        },
+      ],
+    });
+    await usage.click();
+    await details.getByText("5h: 50% remaining · On pace", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
 
+    await page.setViewportSize({ width: 390, height: 850 });
     const toggle = page.getByRole("switch", { name: "Antigravity CLI", exact: true });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("tab", { name: "Auth", exact: true }).click();
@@ -109,14 +128,14 @@ test("Antigravity quotas load on opening the shared popover and follow the Auth 
     await toggle.click();
     await expect.poll(() => toggle.isEnabled()).toBe(true);
     expect(await toggle.isChecked()).toBe(false);
-    expect(usageRequests).toBe(1);
+    expect(await page.locator(".antigravity-usage").count()).toBe(0);
     await toggle.click();
     await expect.poll(() => toggle.isEnabled()).toBe(true);
     expect(await toggle.isChecked()).toBe(true);
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await usage.click();
     await details.getByText("Run agy on the Batty host to sign in.", { exact: true }).waitFor();
-    expect(usageRequests).toBe(2);
+    expect(usageRequests).toBe(0);
   } finally {
     await page.close();
   }

@@ -2,29 +2,36 @@ import type { ProviderUsageWindow } from "@/shared/types";
 
 export function usageWindowDisplay(window: ProviderUsageWindow, now: number) {
   const remaining = Math.min(100, Math.max(0, 100 - window.usedPercent));
-  const resetMs = Math.max(0, window.resetsAt - now);
-  const pace = Math.min(1, resetMs / (window.windowSeconds * 1000));
-  const hours = window.windowSeconds / 3600;
-  const duration = hours >= 24 ? `${hours / 24}d` : `${hours}h`;
-  const difference = remaining - pace * 100;
-  const deviation = Math.round(Math.abs(difference));
+  const resetMs = window.resetsAt === null ? undefined : window.resetsAt - now;
+  const seconds = window.windowSeconds;
+  const hours = seconds === undefined ? undefined : seconds / 3600;
+  const duration =
+    hours === undefined ? window.label : hours >= 24 ? `${hours / 24}d` : `${hours}h`;
+  const pace =
+    resetMs !== undefined && resetMs > 0 && seconds
+      ? Math.min(1, resetMs / (seconds * 1000))
+      : undefined;
+  const difference = pace === undefined ? undefined : remaining - pace * 100;
+  const deviation = Math.round(Math.abs(difference ?? 0));
   const paceLabel =
-    deviation === 0
-      ? "On pace"
-      : difference < 0
-        ? `${deviation}% in deficit`
-        : `${deviation}% surplus`;
-  const resetMinutes = Math.floor(resetMs / 60_000);
+    difference === undefined
+      ? undefined
+      : deviation === 0
+        ? "On pace"
+        : `${deviation}% ${difference < 0 ? "in deficit" : "surplus"}`;
+  const resetMinutes = Math.floor(Math.max(0, resetMs ?? 0) / 60_000);
   const resetHours = Math.floor(resetMinutes / 60);
   const resetDuration =
     resetHours >= 24
       ? `${Math.floor(resetHours / 24)}d ${resetHours % 24}h`
       : `${resetHours}h ${String(resetMinutes % 60).padStart(2, "0")}m`;
   return {
+    id: window.id,
     remaining,
     pace,
-    label: `${duration}: ${remaining.toFixed(0)}% remaining`,
+    label: `${duration ? `${duration}: ` : ""}${remaining.toFixed(0)}% remaining`,
     paceLabel,
-    resetLabel: `Resets in ${resetDuration}`,
+    resetLabel:
+      resetMs === undefined ? undefined : resetMs <= 0 ? "Reset due" : `Resets in ${resetDuration}`,
   };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { fixtureProcesses, processIdentity, text, waitFor } from "./verify-antigravity-fixture.mjs";
 
 export async function verifyRestart(fixture, stage, scope) {
@@ -172,7 +172,34 @@ export async function verifyRestart(fixture, stage, scope) {
         const { id, process } = await beginTool(gate, done);
         await restart(() => sameCli(process));
         if (scope?.startsWith("long-")) {
-          await delay(185_000);
+          const spool = path.join(fixture.root, ".batty/antigravity-turns");
+          const [job] = await readdir(spool);
+          const directory = path.join(spool, job);
+          const receipt = await waitFor(
+            "AGY MCP reply deadline",
+            async () => {
+              try {
+                return JSON.parse(await readFile(path.join(directory, "receipt.json"), "utf8"));
+              } catch (error) {
+                if (error.code !== "ENOENT") throw error;
+              }
+            },
+            210_000,
+          );
+          assert.equal(receipt.status, "mcp-deadline");
+          const events = (await readFile(path.join(directory, "events.jsonl"), "utf8"))
+            .trimEnd()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          assert(
+            events.some(
+              (event) =>
+                event.type === "tool" &&
+                event.name === (scope === "long-codemode" ? "codemode" : "bash") &&
+                receipt.toolIds.includes(event.id),
+            ),
+          );
+          assert(!(await readdir(directory)).includes("cancel-tools"));
           await restart();
         } else await sameCli(process);
         assert(fixture.held(gate), "the original tool connection must still be held");

@@ -788,7 +788,7 @@ export class BrowserService {
       signal?.throwIfAborted();
     } catch (error) {
       try {
-        if (!created && signal?.aborted) await browser.close();
+        if (this.shuttingDown && !created && signal?.aborted) await browser.close();
         else await closePersistentBrowser(directory, browser);
       } catch (cleanupError) {
         throw new AggregateError([error, cleanupError], "Browser startup and cleanup failed");

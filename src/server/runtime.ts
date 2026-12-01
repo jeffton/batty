@@ -228,9 +228,8 @@ export class Runtime {
       {
         models,
         registry,
-        externalTurn: createExternalEngine(
-          keeperRoot,
-          (conversationId, messages) => memory.validateRequest({ messages }, { conversationId }),
+        externalTurn: createExternalEngine(keeperRoot, (conversationId, messages) =>
+          memory.validateRequest({ messages }, { conversationId }),
         ),
         settings: {
           extensions: baseExtensions,

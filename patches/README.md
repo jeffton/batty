@@ -10,7 +10,7 @@ Upstream: https://github.com/microsoft/playwright/issues/43638. Remove the patch
 
 ## pi-durable 1.7.0: external agent turns
 
-A small extension to `Harness.open` dispatches matching model references to a host-owned whole-turn runner inside `pi.generation`. The runner receives the prepared prompt and callable native `pi.tool` tasks, and publishes deltas through `pi.live`. Inbox admission, terminal answers, worker joins and hook delivery remain Pi Durable operations. External requests interrupted after dispatch fail rather than retrying an agent that may already have performed side effects. This is not a Pi AI provider or a replacement for the scheduler. Retire this patch when Pi Durable has an equivalent external-turn hook.
+`Harness.open` dispatches matching model references to a host-owned whole-turn runner inside `pi.generation`. The generation checkpoints the external event cursor with each live text update or native tool receipt. On restart the runner reconnects to its original helper; it does not resend the prompt. Pi owns inbox admission, tool replay policy, terminal answers, worker joins and hook delivery. If the helper is lost or an unsafe tool has an unknown outcome, the generation stops with a visible interruption. This is not a Pi AI provider or a replacement for the scheduler. Retire this patch when Pi Durable has an equivalent external-turn hook.
 
 ## pi-durable 1.7.0: recent-work retention and context estimation
 

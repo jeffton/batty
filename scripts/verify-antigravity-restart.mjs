@@ -215,14 +215,17 @@ export async function verifyRestart(fixture, stage, scope) {
           keeper?.args.some((arg) => arg.includes("antigravity") && arg.includes("keeper")),
           "ACP has no verified isolated keeper parent",
         );
-        await restart(async () => {
-          assert.equal((await processIdentity(keeper.pid))?.started, keeper.started);
-          process.kill(keeper.pid, "SIGKILL");
-          await waitFor("isolated keeper exited", async () => !(await processIdentity(keeper.pid)));
-        });
+        assert.equal((await processIdentity(keeper.pid))?.started, keeper.started);
+        process.kill(keeper.pid, "SIGKILL");
+        await waitFor("isolated keeper exited", async () => !(await processIdentity(keeper.pid)));
         await terminal(id, done, gate);
-        await waitFor("orphaned ACP process exited after keeper death", () => agyExited(cli));
+        await waitFor(
+          "orphaned ACP process exited after keeper death",
+          () => agyExited(cli),
+          15_000,
+        );
         fixture.release(gate);
+        await restart();
         const followup = await fixture.submit(
           [
             "Do not use tools or repeat any previous tool calls. Reply with AGY-READY-AFTER-FAILURE.",

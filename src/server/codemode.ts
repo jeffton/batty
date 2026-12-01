@@ -13,6 +13,7 @@ import {
   defineDoc,
   defineTool,
   NestedCallDoc,
+  type ToolDiagnostic,
   type ToolExecutionApi,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
@@ -67,6 +68,7 @@ export function createCodemodeTool(
       const ordinaryOutputs = new Set<string>();
       const forwardedImages: ImageContent[] = [];
       const ordinaryImages = new Set<ImageContent>();
+      let interruption: ToolDiagnostic | undefined;
       let usedMainMemory = false;
       let ordinal = 0;
       const activeCalls = new Set<Promise<unknown>>();
@@ -111,6 +113,7 @@ export function createCodemodeTool(
 
           async function executeNested(input: unknown, signal: AbortSignal) {
             signal.throwIfAborted();
+            if (interruption) throw new Error(interruption.message);
             // Inputs fixed before memory was read cannot be derived from that read.
             const independentOfMainMemory = !usedMainMemory;
             const index = String(ordinal++);
@@ -198,6 +201,9 @@ export function createCodemodeTool(
                     await cancel;
                   }
                 }
+                interruption ??= nested.diagnostics.find(
+                  ({ code }) => code === "interrupted" || code === "restart_limit",
+                );
                 if (nested.isError || nested.structuredOutput === undefined)
                   throw new Error(
                     nested.diagnostics
@@ -315,7 +321,7 @@ export function createCodemodeTool(
           timeoutMs: parsed.options.timeoutMs,
           store: saved,
         });
-        if (result.ok)
+        if (result.ok && !interruption)
           await api.commit(async (tx) => {
             const state = await tx.doc(CodemodeStore, api.conversationId);
             for (const key of result.storeWrites.delete) delete state.values[key];
@@ -344,7 +350,8 @@ export function createCodemodeTool(
         const battyFileChanges = effects("battyFileChanges");
         return {
           output: limited,
-          isError: !result.ok,
+          isError: !result.ok || Boolean(interruption),
+          ...(interruption ? { diagnostics: [interruption] } : {}),
           details: {
             calls,
             sandboxCalls: result.calls,

@@ -207,6 +207,43 @@ it("joins host admission cleanup even when the sandbox worker has already exited
   expect(cancelled).toBe(true);
 });
 
+it("retains an interrupted nested receipt even when the script catches it and retries", async () => {
+  const diagnostic = { code: "interrupted", severity: "error", message: "Outcome unknown" };
+  let dispatches = 0;
+  const tool = createCodemodeTool(
+    async () => [
+      {
+        name: "write",
+        description: "write",
+        parameters: Type.Object({}),
+        execute: async () => ({}),
+      },
+    ],
+    new Set(),
+    async () => {},
+  );
+  const api = {
+    callId: "call",
+    taskId: 1,
+    conversationId: 1,
+    snapshot: async () => undefined,
+    memo: async (_key: string, value: unknown) => value,
+    executeTool: async () => {
+      dispatches++;
+      return { isError: true, diagnostics: [diagnostic] };
+    },
+  } as unknown as ToolExecutionApi;
+  const result = await tool.execute(
+    {
+      code: "for (let i=0; i<2; i++) { try { await tools.write({}); } catch {} } return 'ignored'",
+    },
+    api,
+    BACKGROUND_CONTEXT,
+  );
+  expect(dispatches).toBe(1);
+  expect(result).toMatchObject({ isError: true, diagnostics: [diagnostic] });
+});
+
 it("does not dispatch a tool when cancellation happens during legacy receipt lookup", async () => {
   const controller = new AbortController();
   let dispatches = 0;

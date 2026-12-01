@@ -60,7 +60,12 @@ export const jobOwner = (directory: string) => readReceipt<JobOwner>(join(direct
 export const terminalReceipt = (directory: string) =>
   readReceipt<KeeperReceipt>(join(directory, KEEPER_RECEIPT));
 
-export async function startKeeper(directory: string, request: KeeperRequest, contextKey: string, taskId: TaskId) {
+export async function startKeeper(
+  directory: string,
+  request: KeeperRequest,
+  contextKey: string,
+  taskId: TaskId,
+) {
   await mkdir(directory, { mode: 0o700 });
   const dev = import.meta.url.endsWith(".ts");
   const entry = new URL(`./antigravity-keeper.${dev ? "ts" : "mjs"}`, import.meta.url);
@@ -113,7 +118,10 @@ export async function releaseKeeper(directory: string) {
   await rm(directory, { recursive: true, force: true });
 }
 
-export async function releaseFinishedKeepers(root: string, isFinished: (id: TaskId) => Promise<boolean>) {
+export async function releaseFinishedKeepers(
+  root: string,
+  isFinished: (id: TaskId) => Promise<boolean>,
+) {
   if (!existsSync(root)) return;
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;

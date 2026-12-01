@@ -173,7 +173,12 @@ export function createExternalEngine(
         }));
         await mkdir(root, { mode: 0o700, recursive: true });
         turn.signal.throwIfAborted();
-        await startKeeper(directory, { modelId, sessionId, prompt, tools }, contextKey, turn.taskId);
+        await startKeeper(
+          directory,
+          { modelId, sessionId, prompt, tools },
+          contextKey,
+          turn.taskId,
+        );
       }
       const stop = () => {
         void stopKeeper(directory).catch((error: unknown) =>

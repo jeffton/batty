@@ -228,8 +228,10 @@ export class Runtime {
       {
         models,
         registry,
-        externalTurn: createExternalEngine(keeperRoot, (conversationId, messages) =>
-          memory.validateRequest({ messages }, { conversationId }),
+        externalTurn: createExternalEngine(
+          keeperRoot,
+          (conversationId, messages) => memory.validateRequest({ messages }, { conversationId }),
+          () => config.antigravityEnabled !== false,
         ),
         settings: {
           extensions: baseExtensions,
@@ -326,7 +328,11 @@ export class Runtime {
   async listModels(refreshExternal = true): Promise<ModelCatalog> {
     const [available, external] = await Promise.all([
       this.models.getAvailable(),
-      refreshExternal ? this.antigravityModels.list() : this.antigravityModels.snapshot(),
+      this.config.antigravityEnabled === false
+        ? { models: [] }
+        : refreshExternal
+          ? this.antigravityModels.list()
+          : this.antigravityModels.snapshot(),
     ]);
     const models = available.map((model) => ({
       id: `${model.provider}/${model.id}`,
@@ -336,6 +342,7 @@ export class Runtime {
       thinkingLevels: getSupportedThinkingLevels(model),
       supportsImages: model.input.includes("image"),
     }));
+    if (this.config.antigravityEnabled === false) return { models };
     return { ...external, models: [...models, ...external.models] };
   }
 

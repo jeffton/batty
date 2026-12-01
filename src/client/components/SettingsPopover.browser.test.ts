@@ -29,6 +29,99 @@ afterAll(async () => {
   if (server) await closeBrowserFixtureServer(server);
 });
 
+test("Antigravity quotas load on opening the shared popover and follow the Auth switch on mobile", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  let usageRequests = 0;
+  let enabled = true;
+  try {
+    await fixtureOperation(server, page, "environment.list", async () => ({
+      value: { names: [] },
+    }));
+    await fixtureOperation(server, page, "settings.antigravity", async (input) => {
+      enabled = (input as { enabled: boolean }).enabled;
+      return { value: { antigravityEnabled: enabled } };
+    });
+    await fixtureOperation(server, page, "provider.antigravity-usage", async () => {
+      usageRequests++;
+      expect(enabled).toBe(true);
+      return {
+        value:
+          usageRequests === 1
+            ? {
+                status: "available",
+                groups: [
+                  {
+                    name: "Gemini Models",
+                    windows: [
+                      {
+                        id: "g-5h",
+                        label: "5h",
+                        remaining: 70,
+                        resetsAt: Date.parse("2026-12-01T17:22:37Z"),
+                      },
+                      {
+                        id: "g-weekly",
+                        label: "Weekly",
+                        remaining: 91,
+                        resetsAt: Date.parse("2026-12-08T12:22:37Z"),
+                      },
+                    ],
+                  },
+                  {
+                    name: "Claude and GPT models",
+                    windows: [
+                      { id: "c-5h", label: "5h", remaining: 100, resetsAt: null },
+                      { id: "c-weekly", label: "Weekly", remaining: 100, resetsAt: null },
+                    ],
+                  },
+                ],
+              }
+            : { status: "signed-out" },
+      };
+    });
+    await page.goto(`${url}?shell&usage`);
+    const usage = page.getByRole("button", { name: "Usage limits", exact: true });
+    await usage.waitFor();
+    expect(usageRequests).toBe(0);
+    await usage.click();
+    const details = page.locator(".usage-details:popover-open");
+    await details.getByText("Gemini Models", { exact: true }).waitFor();
+    expect(await details.getByText("OpenAI", { exact: true }).isVisible()).toBe(true);
+    expect(await details.getByText("5h · 70% left", { exact: true }).isVisible()).toBe(true);
+    expect(await details.getByText("Weekly · 91% left", { exact: true }).isVisible()).toBe(true);
+    expect(await details.getByText("Claude and GPT models", { exact: true }).isVisible()).toBe(
+      true,
+    );
+    expect(await details.locator(".antigravity-usage__reset").count()).toBe(2);
+    const box = (await details.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    if (captureScreenshots) {
+      await fs.mkdir("tmp/ui-screenshots", { recursive: true });
+      await page.screenshot({ path: "tmp/ui-screenshots/antigravity-usage.png" });
+    }
+    await page.keyboard.press("Escape");
+
+    const toggle = page.getByRole("switch", { name: "Antigravity CLI", exact: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Auth", exact: true }).click();
+    expect(await toggle.isChecked()).toBe(true);
+    await toggle.click();
+    await expect.poll(() => toggle.isEnabled()).toBe(true);
+    expect(await toggle.isChecked()).toBe(false);
+    expect(usageRequests).toBe(1);
+    await toggle.click();
+    await expect.poll(() => toggle.isEnabled()).toBe(true);
+    expect(await toggle.isChecked()).toBe(true);
+    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+    await usage.click();
+    await details.getByText("Run agy on the Batty host to sign in.", { exact: true }).waitFor();
+    expect(usageRequests).toBe(2);
+  } finally {
+    await page.close();
+  }
+});
+
 test("Remote settings generates tokens and adds peers with URL and token in chromium", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
   const requests: Record<string, string>[] = [];

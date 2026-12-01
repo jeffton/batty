@@ -78,7 +78,11 @@ export const bootstrap = {
   authenticated: true,
   auth: {},
   providerAuth: { providers: [] },
-  settings: { braveSearchConfigured: false, appearance: { title: "Batty", color: "neutral" } },
+  settings: {
+    antigravityEnabled: false,
+    braveSearchConfigured: false,
+    appearance: { title: "Batty", color: "neutral" },
+  },
   models: [],
   workspaces: [],
 } as unknown as BootstrapPayload;

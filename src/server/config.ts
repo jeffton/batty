@@ -26,6 +26,7 @@ export interface AppConfig {
   webPushSubject: string;
   pushTitle: string;
   braveSearchKey?: string;
+  antigravityEnabled?: boolean;
   browserTailscaleSshDestination?: string;
   browserMaxTabs: number;
   defaultProvider?: string;
@@ -136,6 +137,7 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     pushTitle: options.pushTitle,
     workingHours: options.workingHours,
     braveSearchKey: options.braveSearchKey,
+    antigravityEnabled: options.antigravityEnabled,
     browserTailscaleSshDestination: options.browserTailscaleSshDestination,
     browserMaxTabs: options.browserMaxTabs ?? DEFAULT_BROWSER_MAX_TABS,
     defaultProvider: options.defaultProvider,

@@ -66,6 +66,23 @@
         store.providerAuth.providers.find((provider) => provider.id === "google").connected = true;
         store.settings.braveSearchConfigured = true;
       }
+      if (new URLSearchParams(location.search).has("usage")) {
+        store.settings.antigravityEnabled = true;
+        store.providerUsage = {
+          provider: "openai-codex",
+          usage: {
+            windows: [
+              { id: "5h", usedPercent: 25, windowSeconds: 18000, resetsAt: Date.now() + 1800000 },
+              {
+                id: "weekly",
+                usedPercent: 10,
+                windowSeconds: 604800,
+                resetsAt: Date.now() + 3600000,
+              },
+            ],
+          },
+        };
+      }
       store.bootstrap = async () => {};
       store.refreshProviderAuthStatus = async () => {};
       const view = new URLSearchParams(location.search).get("view") ?? "settings";

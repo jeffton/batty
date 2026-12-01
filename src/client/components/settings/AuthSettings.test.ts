@@ -114,7 +114,7 @@ describe("Auth settings forms", () => {
       await wrapper.get("form").trigger("submit");
       await flushPromises();
       expect(save).toHaveBeenLastCalledWith("google", "draft-key");
-      expect(wrapper.find("input").exists()).toBe(false);
+      expect(wrapper.find('input[placeholder="Paste Gemini API key"]').exists()).toBe(false);
       await wrapper.get('[aria-label="Edit Gemini API key"]').trigger("click");
       expect(wrapper.get<HTMLInputElement>("input").element.value).toBe("");
     } finally {

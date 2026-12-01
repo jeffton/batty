@@ -4,6 +4,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vite-plus";
 
 const mockedServerTests = [
+  "src/server/antigravity-settings.test.ts",
   "src/server/durable-bash.test.ts",
   "src/server/native-browser-video-process.test.ts",
   "src/server/browser-display.test.ts",

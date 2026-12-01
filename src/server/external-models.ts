@@ -5,6 +5,7 @@ import type { ModelCatalog } from "@/shared/types";
 import { antigravityEnvironment } from "./antigravity-transport";
 
 export const ANTIGRAVITY = "antigravity";
+export const ANTIGRAVITY_DISABLED = "Antigravity is disabled in Settings → Auth";
 
 const exec = promisify(execFile);
 

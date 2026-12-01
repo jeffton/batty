@@ -4,6 +4,7 @@ import {
   getModels,
   getProviderAuthStatus,
   setAppearance as setAppearanceRequest,
+  setAntigravityEnabled as setAntigravityEnabledRequest,
   setAssistantWorkspace as setAssistantWorkspaceRequest,
   setPushTitle as setPushTitleRequest,
   setBattyAgentsFile as setBattyAgentsFileRequest,
@@ -23,8 +24,12 @@ import type { AppActionContext } from "./app-state";
 export const providerSettingsActions = {
   async refreshModels(this: AppActionContext): Promise<void> {
     const catalog = await getModels();
-    this.models = catalog.models;
-    this.antigravityDiscoveryError = catalog.antigravityDiscoveryError;
+    this.models = this.settings.antigravityEnabled
+      ? catalog.models
+      : catalog.models.filter((model) => model.provider !== "antigravity");
+    this.antigravityDiscoveryError = this.settings.antigravityEnabled
+      ? catalog.antigravityDiscoveryError
+      : undefined;
   },
 
   async refreshProviderAuthStatus(this: AppActionContext): Promise<void> {
@@ -82,6 +87,14 @@ export const providerSettingsActions = {
     this.settings = await setAppearanceRequest(appearance);
     applyAppAppearance(this.settings.appearance);
     getAppServiceWorkerController()?.postMessage({ type: "refresh-app-shell" });
+  },
+
+  async setAntigravityEnabled(this: AppActionContext, enabled: boolean): Promise<void> {
+    this.settings = await setAntigravityEnabledRequest(enabled);
+    if (!enabled) {
+      this.models = this.models.filter((model) => model.provider !== "antigravity");
+      this.antigravityDiscoveryError = undefined;
+    }
   },
 
   async setBraveSearchApiKey(this: AppActionContext, apiKey: string): Promise<void> {

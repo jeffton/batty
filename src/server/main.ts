@@ -131,6 +131,7 @@ const buildId =
 function settingsStatus() {
   return {
     braveSearchConfigured: Boolean(config.braveSearchKey),
+    antigravityEnabled: config.antigravityEnabled !== false,
     cloudBrowserAvailable: browserAvailable,
     defaultProvider: config.defaultProvider,
     defaultModel: config.defaultModel,

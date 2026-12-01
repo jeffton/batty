@@ -34,6 +34,7 @@ export function createAppState() {
     serverBuildId: undefined as string | undefined,
     settings: {
       braveSearchConfigured: false,
+      antigravityEnabled: false,
       appearance: { title: DEFAULT_APP_TITLE, color: DEFAULT_APP_COLOR },
     } as AppSettingsStatus,
     models: [] as ModelOption[],

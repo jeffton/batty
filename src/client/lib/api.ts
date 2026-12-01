@@ -201,6 +201,9 @@ export function getBootstrap(): Promise<BootstrapPayload> {
 export function getModels() {
   return query("models.list", {});
 }
+export function getAntigravityUsage(signal: AbortSignal) {
+  return query("provider.antigravity-usage", {}, signal);
+}
 export function getProviderAuthStatus() {
   return query("provider.status", {});
 }
@@ -316,6 +319,9 @@ export function setDefaultModel(modelId: string, thinkingLevel: string) {
 }
 export function setAppearance(appearance: AppAppearance) {
   return value("settings.appearance", appearance);
+}
+export function setAntigravityEnabled(enabled: boolean) {
+  return value("settings.antigravity", { enabled });
 }
 export function setBraveSearchApiKey(apiKey: string) {
   return value("settings.brave-search", { apiKey });

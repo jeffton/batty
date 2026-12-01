@@ -454,6 +454,16 @@ export interface ProviderUsage {
   modelWindows?: Record<string, ProviderUsageWindow[]>;
 }
 
+export type AntigravityUsage =
+  | {
+      status: "available";
+      groups: {
+        name: string;
+        windows: { id: string; label: string; remaining: number; resetsAt: number | null }[];
+      }[];
+    }
+  | { status: "disabled" | "not-installed" | "signed-out" | "unavailable" };
+
 export interface ProviderUsageUpdate {
   provider: string;
   usage?: ProviderUsage;
@@ -474,6 +484,7 @@ export interface AppSettingsStatus {
   pushTitle: string;
   memoryReasoning: string;
   braveSearchConfigured: boolean;
+  antigravityEnabled: boolean;
   defaultProvider?: string;
   defaultModel?: string;
   defaultThinkingLevel?: string;

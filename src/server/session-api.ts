@@ -11,6 +11,7 @@ import type { OwnerRpcServices } from "./owner-rpc";
 import { Runtime, context } from "./runtime";
 import { retainInput } from "./input-receipts";
 import { readAttachmentText } from "@/shared/message-attachments";
+import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
 import {
   attachmentFailureText,
   resolveMessageAttachments,
@@ -190,6 +191,8 @@ export function createSessionOperations(
         badInput("Invalid prompt");
       if (input.correlationId && /^[a-f0-9-]{36}$/.test(input.correlationId))
         services.logSubmission?.(input.correlationId);
+      if (config.defaultProvider === ANTIGRAVITY && config.antigravityEnabled === false)
+        badInput(`${ANTIGRAVITY_DISABLED}. Select a different main model or re-enable it.`);
       const parsed = readAttachmentText(input.text);
       if (decodeRuntimeNotice(input.text) || decodeRuntimeNotice(parsed.text))
         badInput("Reserved runtime notice");

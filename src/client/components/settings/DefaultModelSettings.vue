@@ -21,6 +21,9 @@ const defaultModelId = computed(() =>
 const defaultModel = computed(() =>
   store.models.find((model) => model.id === defaultModelId.value),
 );
+const unavailableDefault = computed(
+  () => store.settings.defaultProvider === "antigravity" && !store.settings.antigravityEnabled,
+);
 const defaultThinkingOptions = computed(() => resolveModelThinkingOptions(defaultModel.value));
 const defaultThinkingLevel = computed(() =>
   normalizeModelThinkingLevel(defaultModel.value, store.settings.defaultThinkingLevel),
@@ -92,11 +95,15 @@ watch(
       @set-thinking-level="saveDefaultThinkingLevel"
     />
     <div
-      v-if="defaultModelError || store.antigravityDiscoveryError"
+      v-if="defaultModelError || store.antigravityDiscoveryError || unavailableDefault"
       class="settings-popover__error"
       role="alert"
     >
-      {{ defaultModelError || store.antigravityDiscoveryError }}
+      {{
+        defaultModelError ||
+        store.antigravityDiscoveryError ||
+        "Antigravity is disabled. Choose a different main model or enable it in Auth."
+      }}
     </div>
   </div>
 </template>

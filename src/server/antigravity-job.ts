@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { TaskId } from "@earendil-works/pi-durable";
 import { antigravityEnvironment } from "./antigravity-transport";
+import { ANTIGRAVITY_DISABLED } from "./external-models";
 import {
   KEEPER_EVENTS,
   KEEPER_RECEIPT,
@@ -65,8 +66,10 @@ export async function startKeeper(
   request: KeeperRequest,
   contextKey: string,
   taskId: TaskId,
+  enabled: () => boolean,
 ) {
   await mkdir(directory, { mode: 0o700 });
+  if (!enabled()) throw new Error(ANTIGRAVITY_DISABLED);
   const dev = import.meta.url.endsWith(".ts");
   const entry = new URL(`./antigravity-keeper.${dev ? "ts" : "mjs"}`, import.meta.url);
   const child = spawn(

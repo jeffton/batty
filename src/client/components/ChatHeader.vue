@@ -99,7 +99,11 @@ async function logout() {
       title="Cloud browser"
     />
     <div class="header__controls">
-      <ProviderUsageIndicator :model="store.activeSession?.model" :update="store.providerUsage" />
+      <ProviderUsageIndicator
+        :model="store.activeSession?.model"
+        :update="store.providerUsage"
+        :antigravity-enabled="store.settings.antigravityEnabled"
+      />
       <SessionHeaderStatus
         :context-tokens="store.activeSession?.contextTokens"
         :context-window="store.activeSession?.contextWindow"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Check, ExternalLink, LogIn, Save } from "@lucide/vue";
 import SettingsCredential from "./SettingsCredential.vue";
+import AntigravitySettings from "./AntigravitySettings.vue";
 import CopyStoredValue from "./CopyStoredValue.vue";
 import SettingsField from "./SettingsField.vue";
 import { computed, reactive, ref, watch } from "vue";
@@ -405,5 +406,7 @@ watch(
         </div>
       </form>
     </SettingsCredential>
+
+    <AntigravitySettings />
   </section>
 </template>

@@ -56,6 +56,7 @@ export interface OwnerInputs {
   "workspace.cron.logs": { workspaceId: string };
   "provider.status": Record<string, never>;
   "provider.usage": { provider: string; model: string };
+  "provider.antigravity-usage": Record<string, never>;
   "provider.start": { providerId: string };
   "provider.attempt": { attemptId: string };
   "provider.complete": { attemptId: string; callbackUrl: string };
@@ -63,6 +64,7 @@ export interface OwnerInputs {
   "provider.logout": { providerId: string };
   "settings.assistant-workspace": { workspaceId: string };
   "settings.brave-search": { apiKey: string };
+  "settings.antigravity": { enabled: boolean };
   "settings.appearance": { title: string; color: import("./appearance").AppColor };
   "settings.default-model": { modelId: string; thinkingLevel: string };
   "settings.memory-language": { language: string };
@@ -163,6 +165,7 @@ export interface OwnerOutputs {
   "workspace.cron.logs": Ui.CronRunLog[];
   "provider.status": Ui.ProviderAuthStatus;
   "provider.usage": Ui.ProviderUsage;
+  "provider.antigravity-usage": Ui.AntigravityUsage;
   "provider.start": Ui.ProviderAuthStartResponse;
   "provider.attempt": Ui.ProviderAuthAttemptStatus;
   "provider.complete": Ui.ProviderAuthStatus;
@@ -170,6 +173,7 @@ export interface OwnerOutputs {
   "provider.logout": Ui.ProviderAuthStatus;
   "settings.assistant-workspace": { workspaces: Ui.WorkspaceInfo[] };
   "settings.brave-search": Ui.AppSettingsStatus;
+  "settings.antigravity": Ui.AppSettingsStatus;
   "settings.appearance": Ui.AppSettingsStatus;
   "settings.default-model": Ui.AppSettingsStatus;
   "settings.memory-language": Ui.AppSettingsStatus;

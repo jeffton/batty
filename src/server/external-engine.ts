@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ExternalTurnRequest, ExternalTurnRunner } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
-import { ANTIGRAVITY } from "./external-models";
+import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
 import { externalPrompt } from "./external-prompt";
 import { projectRuntimeNoticeRequest } from "./runtime-notices";
 import { prepareProviderImage } from "./provider-images";
@@ -147,6 +147,7 @@ async function followTurn(turn: ExternalTurnRequest, directory: string) {
 export function createExternalEngine(
   root: string,
   validateMemory: (id: number, messages: readonly Message[]) => void,
+  enabled: () => boolean,
 ): ExternalTurnRunner {
   return {
     matches: ({ provider }) => provider === ANTIGRAVITY,
@@ -156,6 +157,7 @@ export function createExternalEngine(
     async run(turn) {
       const directory = keeperDirectory(root, turn.runId);
       if (!turn.recovering) {
+        if (!enabled()) throw new Error(ANTIGRAVITY_DISABLED);
         if (!turn.cwd) throw new Error("Antigravity requires a workspace");
         const messages = projectRuntimeNoticeRequest({ messages: [...turn.messages] }).messages;
         validateMemory(turn.conversationId, messages);
@@ -178,6 +180,7 @@ export function createExternalEngine(
           { modelId, sessionId, prompt, tools },
           contextKey,
           turn.taskId,
+          enabled,
         );
       }
       const stop = () => {

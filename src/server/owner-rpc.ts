@@ -11,7 +11,8 @@ import { RpcError, rpcRegistry, type RpcHandler } from "../shared/rpc";
 import type { AppSettingsStatus, CronRunLog } from "../shared/types";
 import { isSubscriptionProvider } from "../shared/provider-auth";
 import { Runtime, context } from "./runtime";
-import { ANTIGRAVITY } from "./external-models";
+import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
+import { readAntigravityUsage } from "./antigravity-usage";
 import type { TranscriptImages } from "./transcript-images";
 import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
@@ -19,6 +20,7 @@ import { readEnvironmentFile, updateEnvironmentFile } from "./config";
 import {
   stateDirPath,
   setAppearance,
+  setAntigravityEnabled,
   setBraveSearchKey,
   setDefaultModel,
   setMemoryLanguage,
@@ -192,6 +194,13 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   });
   add("provider.status", () => runtime.providerAuth.getStatus());
   add("provider.usage", ({ provider, model }) => runtime.providerUsage.getUsage(provider, model));
+  add("provider.antigravity-usage", async (_input, rpc) => {
+    const enabled = () => config.antigravityEnabled !== false;
+    const disabled = { status: "disabled" } as const;
+    if (!enabled()) return disabled;
+    const usage = await readAntigravityUsage(rpc.signal);
+    return enabled() ? usage : disabled;
+  });
   add("provider.start", ({ providerId }) => {
     if (!isSubscriptionProvider(providerId)) badInput("Unsupported subscription provider");
     return runtime.providerAuth.start(providerId);
@@ -220,6 +229,12 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     config.braveSearchKey = (await setBraveSearchKey(config.battyDir, apiKey)).braveSearchKey;
     return settingsStatus();
   });
+  add("settings.antigravity", async ({ enabled }) => {
+    if (typeof enabled !== "boolean") badInput("Expected a boolean");
+    await setAntigravityEnabled(config.battyDir, enabled);
+    config.antigravityEnabled = enabled;
+    return settingsStatus();
+  });
   add("settings.appearance", async ({ title, color }) => {
     const settings = await setAppearance(config.battyDir, title, color);
     config.appTitle = settings.appTitle;
@@ -230,6 +245,8 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     const slash = modelId.indexOf("/");
     if (slash < 1 || !modelId.slice(slash + 1).trim()) badInput("Model must be provider/modelId");
     const provider = modelId.slice(0, slash);
+    if (provider === ANTIGRAVITY && config.antigravityEnabled === false)
+      badInput(ANTIGRAVITY_DISABLED);
     const settings = await setDefaultModel(
       config.battyDir,
       provider,

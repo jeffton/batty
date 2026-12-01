@@ -90,7 +90,7 @@ describe("Settings popover lifecycle", () => {
     await flushPromises();
     expect(auth.text()).toContain("Invalid search key");
     await toggle("closed");
-    expect(auth.find("input").exists()).toBe(false);
+    expect(auth.find('input[placeholder="Paste Brave Search API key"]').exists()).toBe(false);
     await toggle("open");
     await auth.get("button").trigger("click");
     expect(auth.text()).not.toContain("Invalid search key");

@@ -1,17 +1,28 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, useId } from "vue";
+import { Gauge } from "@lucide/vue";
+import { computed, onUnmounted, ref, useId, watch } from "vue";
 import BasePopover from "@/client/components/BasePopover.vue";
+import AntigravityUsageDetails from "./AntigravityUsageDetails.vue";
+import { getAntigravityUsage } from "@/client/lib/api";
 import { usageWindowDisplay } from "@/client/lib/provider-usage";
-import type { ProviderUsageUpdate } from "@/shared/types";
+import type { AntigravityUsage, ProviderUsageUpdate } from "@/shared/types";
 
-const props = defineProps<{ model?: string; update?: ProviderUsageUpdate }>();
+const props = defineProps<{
+  model?: string;
+  update?: ProviderUsageUpdate;
+  antigravityEnabled?: boolean;
+}>();
+const activeModel = computed(() =>
+  props.model?.startsWith(`${props.update?.provider}/`)
+    ? props.model.slice(props.model.indexOf("/") + 1).toLowerCase()
+    : undefined,
+);
 const update = computed(() =>
-  props.model?.startsWith(`${props.update?.provider}/`) ? props.update : undefined,
+  activeModel.value || props.antigravityEnabled ? props.update : undefined,
 );
 const windows = computed(() => {
   const usage = update.value?.usage;
-  const model = props.model?.slice(props.model.indexOf("/") + 1).toLowerCase();
-  return [...(usage?.windows ?? []), ...(usage?.modelWindows?.[model ?? ""] ?? [])];
+  return [...(usage?.windows ?? []), ...(usage?.modelWindows?.[activeModel.value ?? ""] ?? [])];
 });
 const error = computed(() => update.value?.error ?? "");
 const now = ref(Date.now());
@@ -24,6 +35,30 @@ const rows = computed(() =>
 const chartHeight = computed(() => Math.max(28, rows.value.length * 10 + 4));
 const popoverId = `usage-${useId()}`;
 const anchorName = `--${popoverId}`;
+const visible = computed(() => rows.value.length || error.value || props.antigravityEnabled);
+const open = ref(false);
+const antigravityUsage = ref<AntigravityUsage>();
+
+function handleToggle(event: Event) {
+  open.value = (event as ToggleEvent).newState === "open";
+}
+
+watch(visible, (shown) => {
+  if (!shown) open.value = false;
+});
+
+watch([open, () => props.antigravityEnabled], async ([open, enabled], _, cleanup) => {
+  antigravityUsage.value = undefined;
+  if (!open || !enabled) return;
+  const request = new AbortController();
+  cleanup(() => request.abort());
+  try {
+    const usage = await getAntigravityUsage(request.signal);
+    if (!request.signal.aborted) antigravityUsage.value = usage;
+  } catch {
+    if (!request.signal.aborted) antigravityUsage.value = { status: "unavailable" };
+  }
+});
 
 const clock = setInterval(() => {
   now.value = Date.now();
@@ -33,7 +68,7 @@ onUnmounted(() => clearInterval(clock));
 
 <template>
   <button
-    v-if="rows.length || error"
+    v-if="visible"
     type="button"
     :class="['usage', 'chrome-button', 'chrome-button--icon', { 'usage--error': error }]"
     :aria-label="error ? 'Usage limits unavailable' : 'Usage limits'"
@@ -60,10 +95,11 @@ onUnmounted(() => clearInterval(clock));
         />
       </g>
     </svg>
-    <span v-else aria-hidden="true">!</span>
+    <span v-else-if="error" aria-hidden="true">!</span>
+    <Gauge v-else :size="17" aria-hidden="true" />
   </button>
   <BasePopover
-    v-if="rows.length || error"
+    v-if="visible"
     :id="popoverId"
     class="usage-details"
     floating
@@ -71,13 +107,17 @@ onUnmounted(() => clearInterval(clock));
     align-viewport-right
     :style="{ 'position-anchor': anchorName }"
     aria-label="Usage limits"
+    @toggle="handleToggle"
   >
-    <div class="usage-details__heading">Usage limits</div>
-    <p v-if="error" class="usage-details__error">{{ error }}</p>
-    <div v-for="row in rows" :key="row.id" class="usage-details__window">
-      <div>{{ row.label }} · {{ row.paceLabel }}</div>
-      <div class="usage-details__reset">{{ row.resetLabel }}</div>
-    </div>
+    <section v-if="rows.length || error" class="usage-details__section">
+      <div class="usage-details__heading">OpenAI</div>
+      <p v-if="error" class="usage-details__error">{{ error }}</p>
+      <div v-for="row in rows" :key="row.id" class="usage-details__window">
+        <div>{{ row.label }} · {{ row.paceLabel }}</div>
+        <div class="usage-details__reset">{{ row.resetLabel }}</div>
+      </div>
+    </section>
+    <AntigravityUsageDetails v-if="antigravityEnabled" :usage="antigravityUsage" />
   </BasePopover>
 </template>
 
@@ -111,6 +151,15 @@ onUnmounted(() => clearInterval(clock));
   padding: 0.75rem;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.usage-details__section {
+  display: grid;
+  gap: 0.4rem;
+}
+.usage-details__section + * {
+  border-top: 1px solid var(--color-border-soft);
+  padding-top: 0.6rem;
 }
 .usage-details__heading {
   font-weight: 600;

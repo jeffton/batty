@@ -32,6 +32,7 @@ export interface StoredAppOptions {
   webPushSubject?: string;
   pushTitle?: string;
   braveSearchKey?: string;
+  antigravityEnabled?: boolean;
   browserTailscaleSshDestination?: string;
   browserMaxTabs?: number;
   pinnedWorkspaceIds?: string[];
@@ -56,6 +57,7 @@ export interface AppOptions {
   webPushSubject: string;
   pushTitle: string;
   braveSearchKey?: string;
+  antigravityEnabled?: boolean;
   browserTailscaleSshDestination?: string;
   browserMaxTabs?: number;
   pinnedWorkspaceIds: string[];
@@ -191,6 +193,7 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     webPushSubject:
       typeof options?.webPushSubject === "string" ? options.webPushSubject.trim() : "",
     braveSearchKey: normalizeOptionalString(options?.braveSearchKey),
+    antigravityEnabled: options?.antigravityEnabled,
     browserTailscaleSshDestination: normalizeOptionalString(
       options?.browserTailscaleSshDestination,
     ),
@@ -241,18 +244,43 @@ export async function writeStoredOptions(
   options: StoredAppOptions,
 ): Promise<void> {
   await fs.mkdir(stateDirPath(projectRoot), { recursive: true });
-  await fs.writeFile(optionsFilePath(projectRoot), `${JSON.stringify(options, null, 2)}\n`, "utf8");
+  const file = optionsFilePath(projectRoot);
+  const pending = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(pending, `${JSON.stringify(options, null, 2)}\n`, { mode: 0o600 });
+    await fs.rename(pending, file);
+  } finally {
+    await fs.rm(pending, { force: true });
+  }
 }
 
-export async function loadAppOptions(projectRoot: string): Promise<AppOptions> {
-  const stored = await readStoredOptions(projectRoot);
-  const normalized = normalizeStoredOptions(stored);
+const optionsUpdates = new Map<string, Promise<void>>();
 
-  if (JSON.stringify(stored) !== JSON.stringify(normalized)) {
-    await writeStoredOptions(projectRoot, normalized);
-  }
+function updateAppOptions(
+  projectRoot: string,
+  update: (options: AppOptions) => AppOptions,
+): Promise<AppOptions> {
+  const file = path.resolve(optionsFilePath(projectRoot));
+  const result = (optionsUpdates.get(file) ?? Promise.resolve()).then(async () => {
+    const stored = await readStoredOptions(projectRoot);
+    const next = update(normalizeStoredOptions(stored));
+    if (JSON.stringify(stored) !== JSON.stringify(next))
+      await writeStoredOptions(projectRoot, next);
+    return next;
+  });
+  const settled = result.then(
+    () => {},
+    () => {},
+  );
+  optionsUpdates.set(file, settled);
+  void settled.then(() => {
+    if (optionsUpdates.get(file) === settled) optionsUpdates.delete(file);
+  });
+  return result;
+}
 
-  return normalized;
+export function loadAppOptions(projectRoot: string): Promise<AppOptions> {
+  return updateAppOptions(projectRoot, (options) => options);
 }
 
 export async function ensureOptionsFile(projectRoot: string): Promise<AppOptions> {
@@ -267,110 +295,60 @@ export async function ensureOptionsFile(projectRoot: string): Promise<AppOptions
   return normalized;
 }
 
-export async function setWorkspacePinned(
-  projectRoot: string,
-  workspaceId: string,
-  pinned: boolean,
-): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextPinnedWorkspaceIds = pinned
-    ? [...new Set([...options.pinnedWorkspaceIds, workspaceId])]
-    : options.pinnedWorkspaceIds.filter((id) => id !== workspaceId);
-
-  const nextOptions: AppOptions = {
+export function setWorkspacePinned(projectRoot: string, workspaceId: string, pinned: boolean) {
+  return updateAppOptions(projectRoot, (options) => ({
     ...options,
-    pinnedWorkspaceIds: nextPinnedWorkspaceIds,
-  };
-
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+    pinnedWorkspaceIds: pinned
+      ? [...new Set([...options.pinnedWorkspaceIds, workspaceId])]
+      : options.pinnedWorkspaceIds.filter((id) => id !== workspaceId),
+  }));
 }
 
-export async function setAssistantWorkspace(
-  projectRoot: string,
-  workspaceId: string | undefined,
-): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextOptions: AppOptions = {
-    ...options,
-    assistantWorkspaceId: workspaceId,
-  };
-
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+export function setAssistantWorkspace(projectRoot: string, assistantWorkspaceId?: string) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, assistantWorkspaceId }));
 }
 
-export async function setDefaultModel(
+export function setDefaultModel(
   projectRoot: string,
   defaultProvider: string,
   defaultModel: string,
   defaultThinkingLevel: string,
-): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextOptions: AppOptions = {
+) {
+  return updateAppOptions(projectRoot, (options) => ({
     ...options,
     defaultProvider: normalizeOptionalString(defaultProvider),
     defaultModel: normalizeOptionalString(defaultModel),
     defaultThinkingLevel: normalizeThinkingLevel(defaultThinkingLevel),
-  };
-
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+  }));
 }
 
-export async function setPushTitle(projectRoot: string, pushTitle: string): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextOptions = { ...options, pushTitle };
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+export function setPushTitle(projectRoot: string, pushTitle: string) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, pushTitle }));
 }
 
-export async function setMemoryLanguage(
-  projectRoot: string,
-  memoryLanguage: string,
-): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextOptions = { ...options, memoryLanguage };
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, memoryLanguage }));
 }
 
-export async function setMemoryModel(
-  projectRoot: string,
-  memoryModel: string,
-): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextOptions = { ...options, memoryModel };
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+export function setMemoryModel(projectRoot: string, memoryModel: string) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, memoryModel }));
 }
 
-export async function setAppearance(
-  projectRoot: string,
-  appTitle: string,
-  appColor: AppColor,
-): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextOptions: AppOptions = {
+export function setAppearance(projectRoot: string, appTitle: string, appColor: AppColor) {
+  return updateAppOptions(projectRoot, (options) => ({
     ...options,
     appTitle: normalizeAppTitle(appTitle),
     appColor: normalizeAppColor(appColor),
-  };
-
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+  }));
 }
 
-export async function setBraveSearchKey(
-  projectRoot: string,
-  apiKey: string | undefined,
-): Promise<AppOptions> {
-  const options = await loadAppOptions(projectRoot);
-  const nextOptions: AppOptions = {
+export function setAntigravityEnabled(projectRoot: string, antigravityEnabled: boolean) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, antigravityEnabled }));
+}
+
+export function setBraveSearchKey(projectRoot: string, apiKey: string | undefined) {
+  return updateAppOptions(projectRoot, (options) => ({
     ...options,
     braveSearchKey: normalizeOptionalString(apiKey),
-  };
-
-  await writeStoredOptions(projectRoot, nextOptions);
-  return nextOptions;
+  }));
 }

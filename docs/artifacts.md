@@ -12,7 +12,7 @@ Use `import_files` or `sites` with `action: "create"` to get refs. To attach the
 
 In a worker report, the `artifactRefs` tool argument also selects attachments. The parent sees those refs, but must select them again in the reply that delivers them to the user. A selection can include `browserId` for a live browser in the current workspace; it does not start a browser or extend its lifetime. Markers in code examples are displayed as text.
 
-Batty replaces selection markers with attachment cards. The assistant sees a delivery receipt in recent context and when looking up an archived reply with text, not the marker or attachment payload.
+Batty replaces selection markers with attachment cards. In the model context, Batty reports actual deliveries separately from reply text, including when looking up an archived reply with text. The delivery metadata contains attachment names, not selection markers, links, or payloads.
 
 Only selected files cross installations. File refs also work as explicit inputs to a worker assignment.
 

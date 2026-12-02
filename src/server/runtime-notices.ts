@@ -3,8 +3,9 @@ import type { Context, Message } from "@earendil-works/pi-ai";
 import type { ContextView } from "@earendil-works/pi-durable";
 import { readAttachmentText } from "@/shared/message-attachments";
 import {
-  attachmentDeliveryReceipt,
+  attachmentDelivery,
   describePresentation,
+  formatAttachmentDelivery,
   type PresentedAssistant,
   type PresentedUserText,
 } from "./message-presentation";
@@ -82,71 +83,105 @@ function modelNoticeText(text: string): string {
   return result + text.slice(offset);
 }
 
-/** Both generation and completeSimple (native compaction) dispatch through this boundary. */
-export function projectRuntimeNoticeRequest(request: Context): Context {
+export function projectRuntimeNoticeMessage(message: Message): Message {
+  if (message.role === "assistant") {
+    const { battyPresentation: _presentation, ...modelMessage } = message as PresentedAssistant;
+    const content = modelMessage.content
+      .map((part) =>
+        part.type === "text" ? { ...part, text: readAttachmentText(part.text).text } : part,
+      )
+      .filter((part) => part.type !== "text" || part.text);
+    return { ...modelMessage, content };
+  }
+  if (message.role !== "user") return message;
   return {
-    ...request,
-    messages: request.messages.map((message) => {
-      if (message.role === "assistant") {
-        const { battyPresentation, ...modelMessage } = message as PresentedAssistant;
-        const content = modelMessage.content
-          .map((part) =>
-            part.type === "text" ? { ...part, text: readAttachmentText(part.text).text } : part,
-          )
-          .filter((part) => part.type !== "text" || part.text);
-        const receipt = attachmentDeliveryReceipt(battyPresentation);
-        if (receipt) {
-          const firstTool = content.findIndex((part) => part.type === "toolCall");
-          content.splice(firstTool === -1 ? content.length : firstTool, 0, {
-            type: "text",
-            text: receipt,
-          });
-        }
-        return { ...modelMessage, content };
-      }
-      if (message.role !== "user") return message;
-      return {
-        ...message,
-        content:
-          typeof message.content === "string"
-            ? modelNoticeText(message.content)
-            : message.content.map((block) => {
-                if (block.type !== "text") return block;
-                const { battyPresentation, ...text } = block as PresentedUserText;
-                return {
-                  ...text,
-                  text: battyPresentation
-                    ? describePresentation(
-                        text.text ||
-                          (battyPresentation.sites?.some((site) => site.kind === "browser")
-                            ? "A live browser is attached."
-                            : ""),
-                        battyPresentation,
-                      )
-                    : modelNoticeText(text.text),
-                };
-              }),
-      };
-    }),
+    ...message,
+    content:
+      typeof message.content === "string"
+        ? modelNoticeText(message.content)
+        : message.content.map((block) => {
+            if (block.type !== "text") return block;
+            const { battyPresentation, ...text } = block as PresentedUserText;
+            return {
+              ...text,
+              text: battyPresentation
+                ? describePresentation(
+                    text.text ||
+                      (battyPresentation.sites?.some((site) => site.kind === "browser")
+                        ? "A live browser is attached."
+                        : ""),
+                    battyPresentation,
+                  )
+                : modelNoticeText(text.text),
+            };
+          }),
   };
 }
 
-/** Estimate the same notice text sent to the provider without changing durable artifacts. */
+function deliveryFrame(message: Message): Message | undefined {
+  if (message.role !== "assistant") return undefined;
+  const delivery = attachmentDelivery(message as PresentedAssistant);
+  if (delivery)
+    return {
+      role: "user",
+      content: formatAttachmentDelivery(delivery),
+      timestamp: message.timestamp,
+    };
+}
+
+function modelHistory(
+  messages: readonly Message[],
+  project = projectRuntimeNoticeMessage,
+  estimate = false,
+): Message[] {
+  const history: Message[] = [];
+  let pending: Message | undefined;
+  for (const original of messages) {
+    if (pending && original.role !== "toolResult" && original.role !== "system") {
+      history.push(pending);
+      pending = undefined;
+    }
+    const message = project(original);
+    const delivery = deliveryFrame(original);
+    if (message.role === "assistant" && delivery && !estimate) {
+      const last = message.content.findLastIndex((part) => part.type !== "thinking");
+      if (last !== -1) history.push({ ...message, content: message.content.slice(0, last + 1) });
+    } else {
+      history.push(message);
+    }
+    if (delivery) pending = delivery;
+  }
+  if (
+    pending &&
+    (!estimate || messages.findLast((message) => message.role !== "system")?.role !== "assistant")
+  )
+    history.push(pending);
+  return history;
+}
+
+export function projectRuntimeNoticeRequest(request: Context): Context {
+  return { ...request, messages: modelHistory(request.messages) };
+}
+
 export function projectRuntimeNoticeContext(view: ContextView): ContextView {
   const projected = new Map<Message, Message>();
-  const project = (message: Message): Message => {
-    if (message.role !== "user" && message.role !== "assistant") return message;
+  const project = (message: Message) => {
     let result = projected.get(message);
     if (!result) {
-      result = projectRuntimeNoticeRequest({ messages: [message] }).messages[0]!;
+      result = projectRuntimeNoticeMessage(message);
       projected.set(message, result);
     }
     return result;
   };
   return {
     ...view,
-    messages: view.messages.map(project),
-    contributions: view.contributions.map((messages) => messages.map(project)),
+    messages: modelHistory(view.messages, project, true),
+    contributions: view.contributions.map((messages) =>
+      messages.flatMap((original) => {
+        const delivery = deliveryFrame(original);
+        return delivery ? [project(original), delivery] : [project(original)];
+      }),
+    ),
   };
 }
 

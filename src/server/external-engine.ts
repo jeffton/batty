@@ -7,7 +7,6 @@ import type { Message } from "@earendil-works/pi-ai";
 import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
 import { antigravityEffort } from "./antigravity-effort";
 import { externalPrompt } from "./external-prompt";
-import { projectRuntimeNoticeRequest } from "./runtime-notices";
 import { prepareProviderImage } from "./provider-images";
 import {
   KEEPER_CANCEL_TOOLS,
@@ -196,12 +195,11 @@ export function createExternalEngine(
       if (!turn.recovering) {
         if (!enabled()) throw new Error(ANTIGRAVITY_DISABLED);
         if (!turn.cwd) throw new Error("Antigravity requires a workspace");
-        const messages = projectRuntimeNoticeRequest({ messages: [...turn.messages] }).messages;
-        validateMemory(turn.conversationId, messages);
+        validateMemory(turn.conversationId, turn.messages);
         const modelId = turn.model.modelId;
         const effort = antigravityEffort(turn.thinkingLevel);
         const { prompt, sessionId, contextKey } = await externalPrompt(
-          messages,
+          turn.messages,
           turn.previousAnswer,
           modelId,
           turn.cwd,

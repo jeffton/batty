@@ -12,7 +12,7 @@ import { readAttachmentText } from "@/shared/message-attachments";
 import { extractMessageAttachments } from "./message-presentation";
 import { normalizeMessage } from "./pi-state";
 import { fixture, withAttachments } from "./orchestration-test-fixture";
-import { projectRuntimeNoticeRequest } from "./runtime-notices";
+import { projectRuntimeNoticeContext, projectRuntimeNoticeRequest } from "./runtime-notices";
 import type { SentFileDescriptor, SiteAttachmentDescriptor } from "@/shared/types";
 
 const proof = {
@@ -72,7 +72,7 @@ test("literal code examples are not interpreted as selections", () => {
   });
 });
 
-test("a previous attachment-only delivery has a model receipt without replaying the selection", async () => {
+test("delivery metadata comes from stored selections, not assistant prose, and stays out of UI replies", async () => {
   const site: SiteAttachmentDescriptor = {
     kind: "site",
     id: "weather-id",
@@ -96,36 +96,82 @@ test("a previous attachment-only delivery has a model receipt without replaying 
     stream(model, projectRuntimeNoticeRequest(request), options);
   const { main } = await open();
   const marker = withAttachments("", { artifactRefs: ["file:proof", "site:weather-id"] });
+  const reasoning = { ...fauxThinking("attachment selection"), thinkingSignature: "opaque" };
+  const copied = '[Batty delivery receipt: attached file "Proof.txt", site "Lys & Skyer"]';
+  const deliveryFields = {
+    deliveredAttachments: [
+      { kind: "file", name: "Proof.txt" },
+      { kind: "site", name: "Lys & Skyer" },
+    ],
+  };
   faux.setResponses([
-    fauxAssistantMessage(marker),
+    fauxAssistantMessage([reasoning, fauxText(marker)]),
+    fauxAssistantMessage([fauxText("Commentary"), reasoning, fauxText(marker)]),
+    fauxAssistantMessage(copied),
     (request) => {
-      const previous = request.messages.find((message) => message.role === "assistant");
-      expect(previous?.content).toEqual([
-        fauxText('[Batty delivery receipt: attached file "Proof.txt", site "Lys & Skyer"]'),
+      const body = request.messages.filter((message) => message.role === "assistant");
+      expect(body.map((message) => message.content)).toEqual([
+        [fauxText("Commentary")],
+        [fauxText(copied)],
       ]);
-      expect(previous).not.toHaveProperty("battyPresentation");
-      expect(JSON.stringify(previous)).not.toMatch(/weather-private|weather-id|batty-attachments/);
+      const metadata = request.messages.filter(
+        (message) =>
+          message.role === "user" &&
+          String(message.content).startsWith("Batty runtime attachment metadata"),
+      );
+      expect(metadata).toHaveLength(2);
+      for (const frame of metadata)
+        expect(String(frame.content)).toContain(JSON.stringify(deliveryFields).slice(1));
+      expect(JSON.stringify(request.messages)).not.toMatch(
+        /battyPresentation|weather-private|weather-id|batty-attachments/,
+      );
       return fauxAssistantMessage("No further delivery");
     },
   ]);
-  for (const content of ["Send the site and file", "Check prior delivery"])
+  const submit = async (content: string) =>
     expect(
       (await (await main.submit({ type: "input", content }, context)).wait(context)).status,
     ).toBe("done");
+  await submit("Send the site and file");
+  const estimate = projectRuntimeNoticeContext(await main.context(context));
+  expect(estimate.messages.findLast((message) => message.role !== "system")?.role).toBe(
+    "assistant",
+  );
+  expect(
+    estimate.contributions.findLast((messages) => messages[0]?.role === "assistant"),
+  ).toMatchObject([
+    { role: "assistant", content: [reasoning] },
+    { role: "user", content: expect.stringMatching(/^Batty runtime attachment metadata/) },
+  ]);
+  await submit("Send with commentary");
+  await submit("Emit plain text");
+  await submit("Check prior delivery");
 
   const replies = (await main.context(context)).entries.flatMap((entry) =>
     (entry.model ?? []).filter((message) => message.role === "assistant"),
   );
-  expect(resolved).toBe(1);
+  expect(resolved).toBe(2);
+  expect(replies).toHaveLength(4);
   expect(replies[0]).toMatchObject({
     battyPresentation: { sites: [site], sentFiles: [proof] },
-    content: [],
+    content: [reasoning],
   });
-  expect(replies[1]).not.toHaveProperty("battyPresentation");
+  expect(normalizeMessage(replies[0]!, 0)).toMatchObject({
+    blocks: [fauxThinking(reasoning.thinking)],
+    sentFiles: [proof],
+    sites: [site],
+  });
+  expect(replies[1]).toMatchObject({
+    battyPresentation: { sites: [site], sentFiles: [proof] },
+    content: [fauxText("Commentary"), reasoning],
+  });
+  expect(replies[2]).not.toHaveProperty("battyPresentation");
+  expect(normalizeMessage(replies[2]!, 2)).toMatchObject({ blocks: [fauxText(copied)] });
+  expect(replies[3]).not.toHaveProperty("battyPresentation");
 });
 
 test("persisted interim and final assistant messages carry only their own selections", async () => {
-  const { faux, registry, open } = await fixture(
+  const { faux, registry, models, open } = await fixture(
     undefined,
     undefined,
     undefined,
@@ -148,6 +194,9 @@ test("persisted interim and final assistant messages carry only their own select
       ],
     }),
   );
+  const stream = models.streamSimple.bind(models);
+  models.streamSimple = (model, request, options) =>
+    stream(model, projectRuntimeNoticeRequest(request), options);
   let { main, harness } = await open();
   faux.setResponses([
     fauxAssistantMessage(
@@ -162,7 +211,16 @@ test("persisted interim and final assistant messages carry only their own select
       ],
       { stopReason: "toolUse" },
     ),
-    fauxAssistantMessage("Final text"),
+    (request) => {
+      const result = request.messages.findIndex((message) => message.role === "toolResult");
+      expect(result).toBeGreaterThan(0);
+      expect(request.messages[result - 1]?.role).toBe("assistant");
+      expect(request.messages[result + 1]).toMatchObject({
+        role: "user",
+        content: expect.stringMatching(/^Batty runtime attachment metadata/),
+      });
+      return fauxAssistantMessage("Final text");
+    },
     fauxAssistantMessage(
       'Bad metadata\n\n<batty-attachments>{"notSupported":true}</batty-attachments>',
     ),

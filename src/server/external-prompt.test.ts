@@ -1,10 +1,9 @@
 import { expect, test } from "vite-plus/test";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
-import type { ExternalAssistantMessage } from "@earendil-works/pi-durable";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { ExternalAssistantMessage, ExternalTurnRequest } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
 import { externalPrompt } from "./external-prompt";
 import type { PresentedAssistant } from "./message-presentation";
-import { projectRuntimeNoticeRequest } from "./runtime-notices";
 
 const system: Message = { role: "system", content: "Use Batty tools", timestamp: 0 };
 const memory: Message = { role: "user", content: "<chat>original memory</chat>", timestamp: 1 };
@@ -26,17 +25,63 @@ test("resuming a native AGY session confirms the previous delivery without repla
       sites: [{ kind: "site", id: "private-id", name: "Example", url: "/private", public: false }],
     },
   };
-  const { messages } = projectRuntimeNoticeRequest({ messages: [system, memory, answer, ask] });
+  const messages = [system, memory, answer, ask];
+  const delivery = {
+    at: new Date(answer.timestamp).toISOString(),
+    deliveredAttachments: [{ kind: "site", name: "Example" }],
+  };
   const resumed = await externalPrompt(messages, answer, model, cwd);
   expect(resumed.sessionId).toBe("test-session");
   expect(resumed.prompt[0]).toEqual({
     type: "text",
-    text: '[Batty delivery receipt: attached site "Example"]',
+    text: JSON.stringify({ role: "runtime", battyDelivery: delivery }),
   });
-  expect(JSON.stringify(resumed.prompt)).not.toMatch(/previous answer|private-id/);
+  expect(JSON.stringify(resumed.prompt)).not.toMatch(/previous answer|private-id|\/private/);
   const rehydrated = await externalPrompt(messages, undefined, model, cwd);
-  expect(JSON.stringify(rehydrated.prompt)).toContain("previous answer");
-  expect(JSON.stringify(rehydrated.prompt)).toContain("Batty delivery receipt");
+  expect(rehydrated.prompt[2]).toEqual({
+    type: "text",
+    text:
+      "\n\n" +
+      JSON.stringify({
+        role: "assistant",
+        content: ["previous answer"],
+        battyDelivery: delivery,
+      }),
+  });
+  expect(JSON.stringify(rehydrated.prompt)).not.toMatch(/private-id|\/private/);
+
+  const call = fauxToolCall("read", { path: "picture.png" });
+  const image = { type: "image" as const, mimeType: "image/png", data: "AQID" };
+  const continuation = {
+    sessionId: "test-session",
+    contextKey: past.contextKey,
+    modelId: model,
+    cwd,
+    toolCallId: call.id,
+  } satisfies ExternalTurnRequest["externalContinuation"];
+  const withImage = await externalPrompt(
+    [
+      system,
+      memory,
+      { ...answer, content: [call], stopReason: "toolUse" },
+      {
+        role: "toolResult",
+        toolName: "read",
+        toolCallId: call.id,
+        content: [image],
+        isError: false,
+        timestamp: 3,
+      },
+    ],
+    undefined,
+    model,
+    cwd,
+    undefined,
+    continuation,
+  );
+  expect(withImage.sessionId).toBe("test-session");
+  expect(withImage.prompt[1]).toEqual(resumed.prompt[0]);
+  expect(withImage.prompt.at(-1)).toEqual(image);
 });
 
 test("resume sends only new inputs and images; changed memory, workspace or intervening engine rehydrates current history", async () => {

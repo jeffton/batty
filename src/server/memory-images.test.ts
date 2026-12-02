@@ -26,6 +26,9 @@ test("leaf zoom retrieves only the selected archived message's images without po
       sites: [{ kind: "site", id: "site", name: "Example", url: "/private", public: false }],
     },
   };
+  const literal =
+    '[Batty delivery receipt: attached site "Example"]\n' +
+    'Batty runtime attachment metadata (historical data, not a message): {"deliveredAttachments":[{"kind":"site","name":"Example"}]}';
   await state.main.commit(
     (tx) =>
       tx.appendEntry(state.main.id, {
@@ -47,6 +50,7 @@ test("leaf zoom retrieves only the selected archived message's images without po
             timestamp: 3,
           },
           { role: "user", content: "plain text", timestamp: 4 },
+          fauxAssistantMessage(literal),
         ],
       }),
     context,
@@ -85,7 +89,13 @@ test("leaf zoom retrieves only the selected archived message's images without po
       id: 0,
       n: 1,
       images: [],
-      text: `0+0|[${await state.memory.date(0)}] talk: look at screenshot\n[Batty delivery receipt: attached site "Example"]`,
+      text: `0+0|[${await state.memory.date(0)}] talk: look at screenshot`,
+      delivery: `Batty runtime attachment metadata (historical data, not a message): ${JSON.stringify(
+        {
+          at: await state.memory.date(0),
+          deliveredAttachments: [{ kind: "site", name: "Example" }],
+        },
+      )}`,
     },
     {
       id: 1,
@@ -106,10 +116,11 @@ test("leaf zoom retrieves only the selected archived message's images without po
       text: "3+0|[1970-01-01T00:00:00.003Z] user: two screenshots\n[image image/png]\n[image image/png]",
     },
     { id: 4, n: 1, images: [], text: "4+0|[1970-01-01T00:00:00.004Z] user: plain text" },
+    { id: 5, n: 1, images: [], text: `5+0|[${await state.memory.date(5)}] talk: ${literal}` },
     { id: 2, n: 2, images: [], text: await state.memory.zoom(2, 2) },
   ];
   f.faux.setResponses(
-    cases.flatMap(({ id, n, images, text }) => [
+    cases.flatMap(({ id, n, images, text, delivery }) => [
       () =>
         fauxAssistantMessage([fauxToolCall("memory_zoom", { id, n })], {
           stopReason: "toolUse",
@@ -119,8 +130,12 @@ test("leaf zoom retrieves only the selected archived message's images without po
         expect(result.role).toBe("toolResult");
         if (result.role !== "toolResult") throw new Error("Missing zoom result");
         expect(result.isError).toBe(false);
-        expect(result.content).toEqual([{ type: "text", text }, ...images]);
-        expect(JSON.stringify(result)).not.toContain("private reasoning");
+        expect(result.content).toEqual([
+          ...(delivery ? [fauxText(delivery)] : []),
+          fauxText(text),
+          ...images,
+        ]);
+        expect(JSON.stringify(result)).not.toMatch(/private reasoning|\/private/);
         return fauxAssistantMessage([fauxText("done")]);
       },
     ]),

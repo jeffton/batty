@@ -31,7 +31,11 @@ import {
   type MemorySnapshot,
 } from "./memory-documents";
 import { SESSION_TAIL_BYTES, rolloverBoundary, sessionMessages } from "./session-tail";
-import { decodeRuntimeNotice, projectRuntimeNoticeContext } from "./runtime-notices";
+import {
+  decodeRuntimeNotice,
+  projectRuntimeNoticeContext,
+  projectRuntimeNoticeRequest,
+} from "./runtime-notices";
 import { conversationPolicy } from "./conversation-policy";
 import { isMainMemoryView } from "./main-memory-policy";
 import { workerMemoryView } from "./memory-snapshot";
@@ -212,7 +216,7 @@ export function createMemoryRequests({
       defineTool({
         name: "memory_zoom",
         description:
-          "Open prepared main-memory line id+n into its two child summaries with UTC timestamp ranges; n=1 returns the original UTC timestamp, uncompressed non-thought text, original images and attachment receipt from that message. No reasoning or full message metadata. From a search/recall ID, use memory_zoom(id - 1, 1) or memory_zoom(id + 1, 1) to read neighboring original messages, also across summary boundaries. Neighbors may be tool calls or runtime notes.",
+          "Open prepared main-memory line id+n into its two child summaries with UTC timestamp ranges; n=1 returns any separate Batty delivery metadata before the original UTC timestamp and non-thought text, plus original images from that message. No reasoning or full message metadata. From a search/recall ID, use memory_zoom(id - 1, 1) or memory_zoom(id + 1, 1) to read neighboring original messages, also across summary boundaries. Neighbors may be tool calls or runtime notes.",
         parameters: Type.Object({ id: Type.Integer(), n: Type.Integer() }),
         replay: "safe",
         outputLimits: { maxBytes: Number.MAX_SAFE_INTEGER, maxLines: Number.MAX_SAFE_INTEGER },
@@ -391,7 +395,9 @@ export function createMemoryRequests({
             // answer reserve as native compaction (up to the model's output limit).
             const fits = (view: string) => {
               if (checkpoint.model.provider === ANTIGRAVITY) return true;
-              const request = normalizeContext({ messages: makeMessages(view) });
+              const request = normalizeContext(
+                projectRuntimeNoticeRequest({ messages: makeMessages(view) }),
+              );
               return (
                 clampMaxTokensToContext(model!, request, model!.maxTokens) >=
                 Math.min(reserve, model!.maxTokens)

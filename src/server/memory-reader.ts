@@ -4,7 +4,11 @@ import type { EntryId, Storage } from "@earendil-works/pi-durable";
 import type { MemoryIndex, MemorySnapshot } from "./memory-documents";
 import { projectEntry, type MemoryLeaf } from "./memory-projection";
 import { key, utf8Bytes, type Part } from "./memory-view";
-import { attachmentDeliveryReceipt, type PresentedAssistant } from "./message-presentation";
+import {
+  attachmentDelivery,
+  formatAttachmentDelivery,
+  type PresentedAssistant,
+} from "./message-presentation";
 
 export function createMemoryReader({
   load,
@@ -79,10 +83,8 @@ export function createMemoryReader({
         )
           output.push(...message.content.filter((part) => part.type === "image"));
         if (leaf.kind === "talk" && message.role === "assistant") {
-          const receipt = attachmentDeliveryReceipt(
-            (message as PresentedAssistant).battyPresentation,
-          );
-          if (receipt) line.text += "\n" + receipt;
+          const delivery = attachmentDelivery(message as PresentedAssistant);
+          if (delivery) output.unshift({ type: "text", text: formatAttachmentDelivery(delivery) });
         }
         return output;
       }

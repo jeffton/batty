@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import type { ExternalAssistantMessage, ExternalTurnRequest } from "@earendil-works/pi-durable";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
-import { attachmentDeliveryReceipt, type PresentedAssistant } from "./message-presentation";
+import { attachmentDelivery, type PresentedAssistant } from "./message-presentation";
+import { projectRuntimeNoticeMessage } from "./runtime-notices";
 import { prepareProviderImage } from "./provider-images";
 
 type PromptPart = TextContent | ImageContent;
@@ -15,8 +16,13 @@ const instructions = [
 
 async function renderMessages(messages: readonly Message[]): Promise<PromptPart[]> {
   const parts: PromptPart[] = [];
-  for (const message of messages) {
-    if (message.role === "system") continue;
+  for (const original of messages) {
+    if (original.role === "system") continue;
+    const message = projectRuntimeNoticeMessage(original);
+    const delivery =
+      original.role === "assistant"
+        ? attachmentDelivery(original as PresentedAssistant)
+        : undefined;
     const blocks =
       typeof message.content === "string"
         ? [{ type: "text" as const, text: message.content }]
@@ -31,7 +37,7 @@ async function renderMessages(messages: readonly Message[]): Promise<PromptPart[
       }
       return [];
     });
-    if (!content.length) continue;
+    if (!content.length && !delivery) continue;
     const entry =
       message.role === "toolResult"
         ? {
@@ -41,11 +47,19 @@ async function renderMessages(messages: readonly Message[]): Promise<PromptPart[
             isError: message.isError,
             content,
           }
-        : { role: message.role, content };
+        : { role: message.role, content, ...(delivery ? { battyDelivery: delivery } : {}) };
     parts.push({ type: "text", text: "\n\n" + JSON.stringify(entry) });
     for (const image of images) parts.push(await prepareProviderImage(image));
   }
   return parts;
+}
+
+function deliveryFrame(message?: Message): TextContent[] {
+  const delivery =
+    message?.role === "assistant" ? attachmentDelivery(message as PresentedAssistant) : undefined;
+  return delivery
+    ? [{ type: "text", text: JSON.stringify({ role: "runtime", battyDelivery: delivery }) }]
+    : [];
 }
 
 export async function externalPrompt(
@@ -61,7 +75,12 @@ export async function externalPrompt(
   // The OptChat hook puts the admitted main or worker memory packet first.
   const contextKey = createHash("sha256")
     .update(
-      JSON.stringify([instructions, system, history[0]?.content, ...(effort ? [effort] : [])]),
+      JSON.stringify([
+        instructions,
+        system,
+        history[0] && projectRuntimeNoticeMessage(history[0]).content,
+        ...(effort ? [effort] : []),
+      ]),
     )
     .digest("hex");
   const last = history.findLastIndex((message) => message.role === "assistant");
@@ -84,6 +103,7 @@ export async function externalPrompt(
           type: "text" as const,
           text: "Continue the outstanding task. This is the committed result of the Batty tool you just called, with its images below. Do not repeat the call to retrieve these images.",
         },
+        ...deliveryFrame(anchor),
         ...(await renderMessages([receipt])),
       ],
     };
@@ -98,10 +118,11 @@ export async function externalPrompt(
     anchor?.externalSessionId === previous.externalSessionId &&
     anchor.timestamp === previous.timestamp
   ) {
-    const receipt = attachmentDeliveryReceipt((previous as PresentedAssistant).battyPresentation);
-    const prompt = await renderMessages(history.slice(last + 1));
-    if (receipt) prompt.unshift({ type: "text", text: receipt });
-    return { sessionId: previous.externalSessionId, contextKey, prompt };
+    return {
+      sessionId: previous.externalSessionId,
+      contextKey,
+      prompt: [...deliveryFrame(anchor), ...(await renderMessages(history.slice(last + 1)))],
+    };
   }
   return {
     contextKey,

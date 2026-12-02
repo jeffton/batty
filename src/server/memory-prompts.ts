@@ -107,8 +107,8 @@ From any original search/recall ID, memory_zoom(id - 1, 1) and
 memory_zoom(id + 1, 1) retrieve neighboring originals, even across summary
 boundaries. A neighbor may be a tool call or runtime note. Fetch neighbors
 when context is needed; automatic recall does not include them.
-memory_zoom(id, 1) gives the original UTC timestamp, uncompressed non-thought
-text and attachment receipts, plus original images as image blocks. Prepared overview images use
+memory_zoom(id, 1) gives any separate Batty delivery metadata before the original
+timestamp and non-thought text, plus original images. Prepared overview images use
 placeholders; explicit leaf zoom retrieves original images, including pending history. Full
 message metadata and reasoning remain in the permanent archive. Codemode
 returns the zoom text to the script and forwards images to the model automatically. Zoom

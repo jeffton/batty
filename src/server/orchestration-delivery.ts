@@ -374,9 +374,6 @@ export function createDeliveryTask(services: OrchestrationServices) {
                     task.input.delivery === "direct"
                       ? "delivery=direct — scheduled run failed; no direct result was delivered to the user. This is an internal failure report; the main assistant is responsible for handling it."
                       : "delivery=assistant — internal result, not delivered to the user. The main assistant is responsible for delivering the requested output.",
-                    ...(cron.title
-                      ? ["Name the cron job as the source when relaying this result to the user."]
-                      : []),
                   ]
                 : [`[subagent ${task.input.workerId} result]`]),
               describePresentation(text, presentation),

@@ -281,8 +281,14 @@ for (const width of [390]) {
       await page.close();
     }
   });
-  test(`a standalone notification cannot open adjacent transcript details at ${width}px`, async () => {
-    const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: true });
+}
+
+for (const width of [390, 1280]) {
+  test(`cron provenance stays in expandable details at ${width}px`, async () => {
+    const hasTouch = width === 390;
+    const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch });
+    const activate = (button: ReturnType<Page["getByRole"]>) =>
+      hasTouch ? button.tap() : button.click();
     try {
       await page.goto(url);
       await state(page, "system-delivery");
@@ -294,20 +300,29 @@ for (const width of [390]) {
       expect(await notification.getByRole("button", options).count()).toBe(0);
       expect(await page.getByRole("button", options).count()).toBe(2);
 
-      await message("Codemode live; spacing still running").getByRole("button", options).tap();
+      await activate(message("Codemode live; spacing still running").getByRole("button", options));
       await page.getByText("Header spacing task details", { exact: true }).waitFor();
       expect(await page.getByRole("button", { name: "Open cron session" }).count()).toBe(0);
       await notification.waitFor();
 
-      await message("Morning report").getByRole("button", options).tap();
-      await page.getByRole("button", { name: "Open cron session" }).waitFor();
+      const cron = message("Morning report");
+      expect(await cron.innerText()).toBe("Morning report");
+      await activate(cron.getByRole("button", options));
+      const source = page.getByRole("button", { name: "Open cron session" });
+      await source.waitFor();
+      expect(await cron.innerText()).toBe("Morning report");
       expect(await page.getByText("Header spacing task details", { exact: true }).count()).toBe(0);
-      expect(await notification.getByRole("button", { name: "Show details" }).count()).toBe(0);
+      expect(await notification.getByRole("button", options).count()).toBe(0);
+
+      await activate(source);
+      await page.locator(":popover-open").getByText("Morning briefing", { exact: true }).waitFor();
     } finally {
       await page.close();
     }
   });
+}
 
+for (const width of [390]) {
   test(`empty cron response never creates a bubble or Copy action at ${width}px`, async () => {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
     try {

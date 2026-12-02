@@ -282,7 +282,9 @@
               notice,
               reply,
               direct("system", "Nightly backup failed"),
-              direct("cron", "Morning report", { cron: { sessionId: "42", runId: "cron-run" } }),
+              direct("cron", "Morning report", {
+                cron: { sessionId: "42", runId: "cron-run", title: "Morning briefing" },
+              }),
             ],
             isStreaming: false,
           };

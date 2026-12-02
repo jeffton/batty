@@ -236,10 +236,10 @@ test("direct cron reply controls reveal only their own source session", async ()
     const articles = wrapper.findAll("article");
     expect(articles[0]!.text()).toBe("Question");
     expect(articles[1]!.text()).toBe("First answer");
-    expect(articles[2]!.get(".message__source").text()).toBe("Cron: Running forecast");
-    expect(articles[3]!.get(".message__source").text()).toBe("Cron: Swim forecast");
-    expect(articles[2]!.get(".markdown-body").text()).toBe("run");
+    expect(articles[2]!.text()).toBe("run");
+    expect(articles[3]!.text()).not.toContain("Swim forecast");
     expect(articles[3]!.find(".markdown-body").exists()).toBe(false);
+    expect(articles[3]!.findComponent({ name: "SharedSitesList" }).exists()).toBe(true);
     await articles[2]!.get('button[aria-label="Show details"]').trigger("click");
     expect(wrapper.emitted("toggleDetails")).toEqual([["turn:run"]]);
     await wrapper.setProps({ tailEntries: entriesFor("turn:run") });

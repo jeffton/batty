@@ -512,7 +512,6 @@ test.each(
     );
     return;
   }
-  expect(resultNotice.text).toContain("Name the cron job as the source");
   expect(transcript).toContainEqual(
     expect.objectContaining({
       role: "custom",

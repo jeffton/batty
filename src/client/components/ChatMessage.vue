@@ -192,12 +192,6 @@ const cronNoticePopoverId = computed(() => {
   return `cron-notice-popover-${cronNoticeDetails.value.runId.replace(/[^a-zA-Z0-9_-]+/g, "-")}`;
 });
 
-const directCronTitle = computed(() => {
-  if (props.message.role !== "assistant" || props.message.directDelivery?.kind !== "cron")
-    return undefined;
-  return props.message.directDelivery.title;
-});
-
 const assistantErrorText = computed(() => {
   if (props.message.role !== "assistant") {
     return undefined;
@@ -458,10 +452,6 @@ async function copyAssistantMarkdown(): Promise<void> {
             <slot name="assistant-actions" />
           </ReplyActions>
 
-          <div v-if="segmentIndex === replySegmentIndex && directCronTitle" class="message__source">
-            Cron: {{ directCronTitle }}
-          </div>
-
           <template
             v-for="(block, blockIndex) in segment.blocks"
             :key="`${segmentIndex}-${blockIndex}`"
@@ -530,7 +520,6 @@ async function copyAssistantMarkdown(): Promise<void> {
         <ReplyActions :copied="copied" @copy="copyAssistantMarkdown">
           <slot name="assistant-actions" />
         </ReplyActions>
-        <div v-if="directCronTitle" class="message__source">Cron: {{ directCronTitle }}</div>
         <AttachedFilesList v-if="attachedFiles.length > 0" :files="attachedFiles" />
         <SharedSitesList
           v-if="sharedSites.length > 0"
@@ -709,14 +698,6 @@ async function copyAssistantMarkdown(): Promise<void> {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.5;
-}
-
-.message__source {
-  margin-bottom: 0.3rem;
-  color: var(--color-text-subtle);
-  font-size: 0.82rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 .message__emoji-only {

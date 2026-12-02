@@ -61,7 +61,7 @@ function parseAntigravityUsage(stdout: string): AntigravityUsage {
 
 export async function readAntigravityUsage(executable = "agy"): Promise<AntigravityUsage> {
   try {
-    const command = exec(executable, ["-p", "/usage", "--output-format", "json"], {
+    const command = exec(executable, ["usage", "--output-format", "json"], {
       cwd: homedir(),
       env: antigravityEnvironment(),
       timeout: 10_000,
@@ -72,7 +72,7 @@ export async function readAntigravityUsage(executable = "agy"): Promise<Antigrav
   } catch (error) {
     const { code, stderr } = error as { code?: string | number; stderr?: string };
     if (code === "ENOENT") return { status: "not-installed" };
-    if (stderr?.includes("authentication required")) return { status: "signed-out" };
+    if (stderr?.includes("Please sign in to view account usage.")) return { status: "signed-out" };
     return { status: "unavailable" };
   }
 }

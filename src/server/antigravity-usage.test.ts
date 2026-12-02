@@ -18,13 +18,13 @@ test.skipIf(process.platform === "win32")(
         `#!/usr/bin/env node
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-assert.deepEqual(process.argv.slice(2), ["-p", "/usage", "--output-format", "json"]);
+assert.deepEqual(process.argv.slice(2), ["usage", "--output-format", "json"]);
 assert.equal(process.env.BATTY_FIXTURE_SECRET, undefined);
 process.stdin.resume();
 process.stdin.on("end", () => {
   const value = fs.readFileSync(${JSON.stringify(account)}, "utf8");
   if (value === "signed-out") {
-    process.stderr.write("Error: authentication required. Run 'agy' to log in, then retry.\\n");
+    process.stderr.write("Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\\n");
     process.exitCode = 1;
   } else process.stdout.write(value);
 });

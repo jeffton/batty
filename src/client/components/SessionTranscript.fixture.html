@@ -107,6 +107,10 @@
       }
       const always = ref(false);
       const mirroredSteering = ref();
+      document.addEventListener("fixture-messages", ({ detail }) => {
+        session.value = { ...session.value, messages: detail, isStreaming: false };
+        always.value = true;
+      });
       document.addEventListener("fixture-state", async ({ detail }) => {
         if (detail.startsWith("markers-")) {
           const { active, commentary, done } = await (

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
 import CodeBlock from "@/client/components/CodeBlock.vue";
 
 const props = withDefaults(
@@ -12,6 +13,7 @@ const props = withDefaults(
     command?: string;
     buttonPlacement?: "before" | "after" | "overlay";
     collapsedAlignment?: "start" | "end";
+    headPreview?: boolean;
   }>(),
   {
     language: undefined,
@@ -28,6 +30,26 @@ const props = withDefaults(
 const emit = defineEmits<{
   toggleExpanded: [];
 }>();
+
+const outputWindow = ref<HTMLElement | null>(null);
+const headExpanded = ref(false);
+const headOverflows = ref(false);
+
+watch(
+  outputWindow,
+  (element, _previous, onCleanup) => {
+    if (!props.headPreview || !element) return;
+    const update = () => {
+      if (!headExpanded.value) headOverflows.value = element.scrollHeight > element.clientHeight;
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    observer.observe(element.firstElementChild!);
+    onCleanup(() => observer.disconnect());
+    update();
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
@@ -57,19 +79,34 @@ const emit = defineEmits<{
     </div>
 
     <div
-      v-if="props.code.trim().length > 0"
+      v-if="props.headPreview ? props.code.length > 0 : props.code.trim().length > 0"
+      ref="outputWindow"
       :class="[
         'tool-call__output-window',
         props.collapsed ? 'tool-call__output-window--collapsed' : '',
         props.collapsed && props.collapsedAlignment === 'start'
           ? 'tool-call__output-window--collapsed-start'
           : '',
+        props.headPreview && !headExpanded ? 'tool-call__output-window--head-preview' : '',
       ]"
     >
       <CodeBlock :code="props.code" :language="props.language" :compact="props.compact" />
     </div>
 
-    <div v-if="props.canExpand && props.buttonPlacement === 'after'" class="tool-call__expand-row">
+    <div v-if="props.headPreview && headOverflows" class="tool-call__expand-row">
+      <button
+        type="button"
+        class="tool-call__expand-btn"
+        :aria-expanded="headExpanded"
+        @click="headExpanded = !headExpanded"
+      >
+        {{ headExpanded ? "Collapse" : "Show all" }}
+      </button>
+    </div>
+    <div
+      v-else-if="props.canExpand && props.buttonPlacement === 'after'"
+      class="tool-call__expand-row"
+    >
       <button type="button" class="tool-call__expand-btn" @click="emit('toggleExpanded')">
         {{ props.expandButtonLabel }}
       </button>
@@ -99,6 +136,10 @@ const emit = defineEmits<{
      20lh reserves exactly 20 visible line boxes for the truncated output so the
      transcript height does not bob while the output window changes. */
   min-height: 20lh;
+}
+
+.tool-call__output-window--collapsed,
+.tool-call__output-window--head-preview {
   max-height: 20lh;
   overflow: hidden;
 }

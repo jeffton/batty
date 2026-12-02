@@ -1,4 +1,4 @@
-import { shallowMount } from "@vue/test-utils";
+import { mount, shallowMount } from "@vue/test-utils";
 import { describe, expect, it } from "vite-plus/test";
 import ToolCallBlock from "./ToolCallBlock.vue";
 
@@ -79,5 +79,30 @@ describe("subagent tool session buttons", () => {
       expect(wrapper.find(".tool-call__subagent-btn").exists()).toBe(false);
       wrapper.unmount();
     }
+  });
+});
+
+describe("read_tool_output", () => {
+  it("renders short error text and mixed blocks without duplicating text or hiding images", () => {
+    const first = "  <fejl> Ø 🏁";
+    const second = "\tOffset is past the end ";
+    const wrapper = mount(ToolCallBlock, {
+      props: {
+        name: "read_tool_output",
+        arguments: { entry: 7, offset: 9216 },
+        status: "error",
+        resultBlocks: [
+          { type: "text", text: first },
+          { type: "image", mimeType: "image/png", data: "AA==" },
+          { type: "text", text: second },
+        ],
+      },
+    });
+    expect(wrapper.find(".tool-call__status--error").exists()).toBe(true);
+    expect(wrapper.get("pre code").element.textContent).toBe(`${first}\n${second}`);
+    expect(wrapper.find(".tool-call__text").exists()).toBe(false);
+    expect(wrapper.find("img").exists()).toBe(true);
+    expect(wrapper.find("button").exists()).toBe(false);
+    wrapper.unmount();
   });
 });

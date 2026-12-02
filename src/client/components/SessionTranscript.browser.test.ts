@@ -4,9 +4,11 @@ import { readFile } from "node:fs/promises";
 import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
+import type { SessionState, UiMessage } from "@/shared/types";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { markerTransportFixture } from "../test/marker-transport-fixture";
+import { fixtureOperation } from "../test/socket-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 declare global {
@@ -131,6 +133,166 @@ for (const width of [390, 1280]) {
         await page.keyboard.press("Enter");
       }
       await page.locator(`[id="${popover}"]:popover-open`).waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+for (const [width, wrapped] of [
+  [390, false],
+  [1280, false],
+  [390, true],
+] as const) {
+  test(`continued ${wrapped ? "wrapped " : ""}tool output previews the head in main and subagent transcripts at ${width}px`, async () => {
+    const hasTouch = width === 390;
+    const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch });
+    const activate = (button: ReturnType<Page["getByRole"]>) =>
+      hasTouch ? button.tap() : button.click();
+    const text = wrapped
+      ? JSON.stringify({ result: "æøå 🦾 ".repeat(600) })
+      : [
+          '  const source = "<em>Rød 🦾</em>";',
+          "",
+          ...Array.from({ length: 28 }, (_, index) => `\tpaint(${index});`),
+          "[Batty output continues at byte 18432 of 25000.]",
+        ].join("\n");
+    const pageMessages: UiMessage[] = [
+      {
+        id: "1",
+        timestamp: 1,
+        role: "assistant",
+        turnPhase: "intermediate",
+        blocks: [
+          {
+            type: "toolCall",
+            id: "continued-output",
+            name: "read_tool_output",
+            arguments: { entry: 42, offset: 9216 },
+          },
+        ],
+      },
+      {
+        id: "2",
+        timestamp: 2,
+        role: "toolResult",
+        toolCallId: "continued-output",
+        toolName: "read_tool_output",
+        isError: false,
+        blocks: [{ type: "text", text }],
+      },
+    ];
+    const mainMessages: UiMessage[] = [
+      ...pageMessages,
+      {
+        id: "3",
+        timestamp: 3,
+        role: "assistant",
+        turnPhase: "intermediate",
+        blocks: [
+          {
+            type: "toolCall",
+            id: "worker-link",
+            name: "subagent",
+            arguments: { action: "inspect", sessionId: "worker" },
+          },
+        ],
+      },
+    ];
+    const workerState: SessionState = {
+      id: "worker",
+      sessionId: "worker",
+      workspaceId: "fixture",
+      cwd: "/fixture",
+      thinkingLevel: "off",
+      availableThinkingLevels: ["off"],
+      isStreaming: false,
+      pendingMessageCount: 0,
+      updatedAt: 0,
+      contextTokens: null,
+      contextWindow: null,
+      contextPercent: null,
+      totalMessageCount: pageMessages.length,
+      hasMoreMessages: false,
+      messages: pageMessages,
+      activeTools: [],
+      isSubagentSession: true,
+    };
+    const tool = page.locator(".tool-call").filter({
+      has: page.getByText("read_tool_output", { exact: true }),
+    });
+    const verifyHead = async (result: typeof tool) => {
+      const preview = result.locator(".tool-call__output-window--head-preview");
+      const code = preview.locator("pre code");
+      await result.getByRole("button", { name: "Show all", exact: true }).waitFor();
+      expect(await code.textContent()).toBe(text);
+      expect(
+        await preview.evaluate((element) => {
+          const content = document.createRange();
+          content.selectNodeContents(element.querySelector("code")!);
+          const rects = content.getClientRects();
+          const first = rects[0]!;
+          const last = rects[rects.length - 1]!;
+          const clip = element.getBoundingClientRect();
+          return first.top >= clip.top && first.bottom <= clip.bottom && last.top >= clip.bottom;
+        }),
+      ).toBe(true);
+      expect(await code.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(
+        /monospace/i,
+      );
+      expect(await code.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe(
+        "pre-wrap",
+      );
+      expect(await result.locator(".tool-call__meta-key").allTextContents()).toEqual([
+        "entry",
+        "offset",
+      ]);
+      expect(await result.locator(".tool-call__meta-value").allTextContents()).toEqual([
+        "42",
+        "9216",
+      ]);
+    };
+
+    try {
+      await fixtureOperation(server, page, "session.watch", ({ sessionId }) => {
+        expect(sessionId).toBe("worker");
+        return {
+          value: {},
+          events: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: "reset", state: workerState });
+            },
+          }),
+        };
+      });
+      for (const reload of [false, true]) {
+        if (reload) await page.reload();
+        else await page.goto(url);
+        await page.evaluate((detail) => {
+          document.dispatchEvent(new CustomEvent("fixture-messages", { detail }));
+        }, mainMessages);
+        const main = tool.first();
+        await verifyHead(main);
+        const workerLink = page.getByRole("button", { name: "Open session", exact: true });
+        await activate(workerLink);
+
+        const worker = tool.and(page.locator(".subagent-session-popover:popover-open .tool-call"));
+        await verifyHead(worker);
+        if (!reload) {
+          await worker
+            .getByRole("button", { name: "Show all", exact: true })
+            .scrollIntoViewIfNeeded();
+          await page.screenshot({
+            path: `.tmp/ui-feedback/read-tool-output-${width}${wrapped ? "-wrapped" : ""}.png`,
+          });
+          await activate(worker.getByRole("button", { name: "Show all", exact: true }));
+          expect(await worker.locator(".tool-call__output-window--head-preview").count()).toBe(0);
+          expect(await worker.locator("pre code").textContent()).toBe(text);
+          await activate(worker.getByRole("button", { name: "Collapse", exact: true }));
+          await verifyHead(worker);
+          await activate(worker.getByRole("button", { name: "Show all", exact: true }));
+        }
+      }
     } finally {
       await page.close();
     }

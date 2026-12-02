@@ -52,6 +52,7 @@ const props = withDefaults(
 );
 
 const isExpanded = ref(false);
+const isToolOutputPage = computed(() => props.name === "read_tool_output");
 
 function readString(key: string): string | undefined {
   const value = props.arguments[key];
@@ -244,6 +245,7 @@ const showCollapsedGrepFindWindow = computed(
 const visibleResultBlocks = computed(() => {
   if (
     props.name === "read" ||
+    isToolOutputPage.value ||
     props.name === "codemode" ||
     (props.name === "cron" && props.status !== "error") ||
     props.name === "grep" ||
@@ -310,7 +312,12 @@ const showResultSection = computed(() => {
     return props.status === "error" || visibleResultBlocks.value.length > 0;
   }
 
-  if (props.name === "grep" || props.name === "find" || props.name === "codemode") {
+  if (
+    isToolOutputPage.value ||
+    props.name === "grep" ||
+    props.name === "find" ||
+    props.name === "codemode"
+  ) {
     return visibleResultBlocks.value.length > 0;
   }
 
@@ -377,7 +384,14 @@ const genericEntries = computed(() => {
     <ToolCallMeta :entries="readEntries" inline />
     <ToolCallMeta :entries="genericEntries" />
 
-    <template v-if="props.name === 'read' && visibleReadOutput.trim().length > 0">
+    <ToolCallCodeOutput
+      v-if="isToolOutputPage && resultText.length > 0"
+      :code="resultText"
+      :compact="props.compact"
+      head-preview
+    />
+
+    <template v-else-if="props.name === 'read' && visibleReadOutput.trim().length > 0">
       <ToolCallCodeOutput
         :code="visibleReadOutput"
         :language="codeLanguage"

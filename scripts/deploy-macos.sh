@@ -34,6 +34,7 @@ printf '%s\n' "$revision" > "$release/BUILD_ID"
 write_client_asset_manifest "$release/dist/client/assets" "$release/CLIENT_ASSETS.txt"
 copy_retained_client_assets "$install_root/releases" "$release" "$install_root/current"
 (cd "$release" && pnpm install --prod --frozen-lockfile)
+node "$release/dist/server/check-legacy-codemode.mjs" "$data_root"
 
 # Retain the installed listener and other launchd environment settings.
 python3 "$build/scripts/configure-macos.py" "$plist" "$release/agent.plist" "$label" \

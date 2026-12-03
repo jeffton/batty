@@ -262,7 +262,7 @@ The maintained installation uses source `D:\github\batty`, application `D:\Batty
 .\scripts\deploy-windows.ps1 -ReleasePath D:\Batty\app\releases\RELEASE
 ```
 
-Staging pulls validated source, installs locked dependencies and builds without interrupting the service. Production dependencies are hardlinked from pnpm's store; do not edit release `node_modules` files. Use `-AllowDirty` for explicitly approved uncommitted work. Activation runs from elevated Windows PowerShell with WebAdministration installed: it stops the service, switches the junction, recycles the IIS pool and checks the backend and IIS build IDs, app shell, script and manifest. `-IisUrl` selects the IIS application URL (default `http://localhost/batty/`). A failed health gate restores the previous release. Releases and live state are retained; updates do not copy data, import history or modify schedules.
+Staging pulls validated source, installs locked dependencies and builds without interrupting the service. Production dependencies are hardlinked from pnpm's store; do not edit release `node_modules` files. Use `-AllowDirty` for explicitly approved uncommitted work. Activation runs from elevated Windows PowerShell with WebAdministration installed: it stops the service, switches the junction, recycles the IIS pool and checks the backend and IIS build IDs, app shell, script and manifest. `-IisUrl` selects the IIS application URL (default `http://localhost/batty/`). The upgrade check reads the absolute data root from the WinSW start arguments before stopping the service. A failed health gate restores the previous release. Releases and live state are retained; updates do not copy data, import history or modify schedules.
 
 Run activation outside the WinSW process tree. From the running assistant, use a one-shot Windows Task Scheduler task targeting the second command. A detached child process can still be terminated when the service stops.
 
@@ -280,7 +280,7 @@ Sleeping tasks retain their checkpoint and deadline without holding an invocatio
 
 ## Codemode task receipts
 
-Codemode uses Pi Durable 1.4 native version 2 tasks and `output` receipts. Version 1 task migration and legacy `content` receipt conversion are unsupported. Old unfinished codemode calls cannot resume; completed transcripts and artifacts remain stored without history migration.
+Codemode uses Pi Durable native nested tool tasks. Upgrading past the pre-native runner requires those calls and their journal owners to settle on the previous release. See [Codemode recovery](codemode-receipts.md). Completed transcripts, artifacts and task records are kept in place.
 
 ## AI tool names
 

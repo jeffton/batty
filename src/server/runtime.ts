@@ -35,6 +35,7 @@ import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-w
 import type { AppConfig } from "./config";
 import { stateDirPath } from "./options";
 import { enableCodemodeAdapters } from "./codemode-native";
+import { assertLegacyCodemodeSettled } from "./legacy-codemode-readiness";
 import { listWorkspaces, workspaceForCwd } from "./workspaces";
 import { normalizeMessage, normalizeBlocks } from "./pi-state";
 import { ArtifactResolver } from "./artifact-resolver";
@@ -168,6 +169,7 @@ export class Runtime {
       beforeStart,
     }: { resume?: boolean; beforeStart?: (runtime: Runtime) => void | Promise<void> } = {},
   ): Promise<Runtime> {
+    await assertLegacyCodemodeSettled(config.battyDir);
     const dir = stateDirPath(config.battyDir);
     await fs.mkdir(dir, { recursive: true });
     const authPath = process.env.BATTY_PROVIDER_AUTH_PATH ?? path.join(dir, "auth.json");

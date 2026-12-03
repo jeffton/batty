@@ -145,6 +145,7 @@ export default defineConfig({
       "maintenance-server": "src/server/maintenance-server.ts",
       "cron-cli": "src/server/cron-cli.ts",
       "stop-service": "src/server/stop-service.ts",
+      "check-legacy-codemode": "src/server/check-legacy-codemode.ts",
       "verify-browser-isolation": "scripts/verify-browser-isolation.ts",
       "close-browsers": "scripts/close-browsers.ts",
     },

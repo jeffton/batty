@@ -56,6 +56,9 @@ if (-not $ReleasePath) {
         $ReleasePath = Join-Path $AppRoot "releases\batty2-$buildId"
         New-Item -ItemType Directory $ReleasePath | Out-Null
         Copy-Tree (Join-Path $repo 'dist') (Join-Path $ReleasePath 'dist')
+        if (-not (Test-Path (Join-Path $ReleasePath 'dist\server\check-legacy-codemode.mjs'))) {
+            throw 'The staged release is missing the Codemode upgrade check.'
+        }
         Copy-Tree (Join-Path $repo 'patches') (Join-Path $ReleasePath 'patches')
         foreach ($name in @('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'README.md')) {
             Copy-Item (Join-Path $repo $name) $ReleasePath
@@ -82,10 +85,21 @@ if ($StageOnly) {
     exit 0
 }
 
+[xml]$service = [System.IO.File]::ReadAllText($ServiceXml)
+$codemodeCheck = Join-Path $ReleasePath 'dist\server\check-legacy-codemode.mjs'
+if (Test-Path -LiteralPath $codemodeCheck -PathType Leaf) {
+    $startArgs = $service.service.startarguments
+    if ($null -eq $startArgs) { $startArgs = $service.service.arguments }
+    $rootArg = [regex]::Match([string]$startArgs, '(?i)\bmain\.mjs"?\s+(?:"(?<root>[^"]+)"|(?<root>[^"\s]+))\s*$')
+    $dataRoot = $rootArg.Groups['root'].Value
+    if ($dataRoot -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)' -or $dataRoot -match '%[^%]+%') {
+        throw 'Cannot preflight the upgrade: WinSW must pass the absolute Batty data root after main.mjs.'
+    }
+    Invoke-Native node @($codemodeCheck, $dataRoot)
+}
 # Run activation through Task Scheduler, outside WinSW's process tree, if deploying from Batty.
 Import-Module WebAdministration
 $previousRelease = (Get-Item (Join-Path $AppRoot 'current')).Target
-[xml]$service = [System.IO.File]::ReadAllText($ServiceXml)
 $port = ($service.service.env | Where-Object name -eq 'BATTY_PORT').value
 $web = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\deploy\web.config'))
 [System.IO.File]::WriteAllText((Join-Path $ReleasePath 'web.config'), $web.Replace('3148', $port))

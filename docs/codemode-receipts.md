@@ -2,13 +2,19 @@
 
 New calls use SDK 1.4 `api.executeTool()`. Caller-only safe/unsafe adapters preserve each target's replay policy and Batty's output, MCP structured value, details, control and image handling. Native nested results live in caller-scoped documents until settlement; terminal task records retain small receipts. Sandbox-local cancellation aborts native children and joins active host callbacks and their cancellation cleanup before returning. Abort checks prevent dispatch after asynchronous tool resolution or receipt lookup. Cancellation is cooperative: a host tool must honor its context signal; Codemode cannot preempt arbitrary host JavaScript. Browser actions enforce their own recovery boundary. Service shutdown preserves replayable work. Workers retain caller-only tools without exposing them to the model.
 
-Existing callers consume their recorded legacy journal before admitting native calls, preventing repeated side effects. The legacy task definition remains registered for in-flight work. Startup adds only the internal adapter names to persisted explicit allowlists containing codemode, so resumed workers can use native calls without changing their public tools.
+Startup adds only the internal adapter names to persisted explicit allowlists containing codemode, so resumed workers can use native calls without changing their public tools.
 
-## Legacy codemode receipts
+## Retiring the pre-native runner
+
+The deployment check reads task metadata before stopping or replacing the current release. It blocks only if a pre-native `batty.codemode-tool` task is nonterminal or a nonterminal caller still has a live `batty.codemode-calls` journal. The startup check also protects databases restored outside deployment. Neither check edits task records, journals, or transcript entries.
+
+Leave a blocked installation on the previous release and inspect the reported task and session. The last release with the old runner, `36894c0`, uses the original journal to wait for the recorded child and follows its restart policy. Let it settle the original work; don't resubmit the prompt, retry an interrupted unsafe call, or mark task rows terminal by hand. Recheck with the staged release's `node dist/server/check-legacy-codemode.mjs DATA_ROOT`. If restoring an older snapshot, run the matching release and schema upgrades on an isolated copy before attempting the cutover.
+
+## Legacy codemode receipts (offline recovery)
 
 `scripts/codemode-receipts.py` retires redundant results in legacy `batty.codemode-tool` version 2 task records. It replaces only `state.outcome.result` with `{"released":true}`; all other record fields and task columns are preserved. Conversation entries, OptChat, uploads and artifacts are untouched. The database file does not shrink; freed pages are reusable. The script never runs `VACUUM` or a checkpoint.
 
-Deploy the legacy reader's explicit released-result error before applying. Old result replay must fail rather than interpret the marker as a successful tool result.
+These commands document the legacy before-image format. Only an old runtime with the explicit released-result error may attempt to replay these receipts; it must not interpret a release marker as a successful tool result.
 
 ## Eligibility
 

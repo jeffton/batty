@@ -12,7 +12,6 @@ import { BACKGROUND_CONTEXT, awaitWithContext } from "@earendil-works/chord/cont
 import { Type } from "typebox";
 import { fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { createOrchestration, OrchestrationDoc } from "./orchestration";
-import { CodemodeCalls } from "./codemode";
 import { enableCodemodeAdapters } from "./codemode-native";
 import { persistentBashOperations } from "./durable-bash";
 import { stateDirPath } from "./options";
@@ -113,62 +112,6 @@ describe("durable tool bridge", () => {
       });
     },
   );
-
-  it("consumes existing legacy journal receipts without repeating the effect", async () => {
-    const { tools, main, faux } = await fixture();
-    let effects = 0;
-    tools.registerTools([
-      {
-        name: "effect",
-        description: "side effect",
-        parameters: Type.Object({}),
-        execute: async () => {
-          effects++;
-          return { output: [{ type: "text", text: "legacy value" }] };
-        },
-      },
-    ]);
-    const codemode = tools.extension.tools!.find((tool) => tool.name === "codemode")!;
-    const legacyTask = tools.extension.tasks!.find(
-      (task) => task.definition.name === "batty.codemode-tool",
-    )! as ReturnType<typeof import("./codemode-tasks").createCodemodeTasks>;
-    const original = codemode.execute;
-    // Seed the exact journal/receipt left by the previous adapter in this live caller.
-    codemode.execute = async (_args, api, ctx) => {
-      const id = await api.commit(async (tx) => {
-        const id = await tx.createTask(
-          legacyTask,
-          { name: "effect", args: {}, callId: `${api.callId}-0` },
-          { ownership: { kind: "task", taskId: api.taskId } },
-        );
-        (await tx.doc(CodemodeCalls, api.taskId)).calls["0"] = {
-          taskId: id,
-          name: "effect",
-          args: {},
-        };
-        return id;
-      }, ctx);
-      await api.waitForTask(id, ctx);
-      return original({ code: "return await tools.effect({});" }, api, ctx);
-    };
-    faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("codemode", { code: "legacy" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage([fauxText("done")]),
-    ]);
-    expect(
-      (
-        await (
-          await main.submit({ type: "input", content: "run legacy" }, BACKGROUND_CONTEXT)
-        ).wait(BACKGROUND_CONTEXT)
-      ).status,
-    ).toBe("done");
-    expect(effects).toBe(1);
-    const view = await main.watch(BACKGROUND_CONTEXT);
-    expect(JSON.stringify(view.value.entries)).toContain("legacy value");
-    view.stop();
-  });
 
   it("retires native nested payloads while retaining small task receipts and transcript results", async () => {
     const { directory, tools, run } = await fixture(true);

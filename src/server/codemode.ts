@@ -25,16 +25,6 @@ import { toolReplayPolicy, codemodeAdapterName, type CodemodeResult } from "./co
 import { isPiShellToolName } from "../shared/pi-tools";
 import { WebSearchOutputSchema } from "./tool-schemas";
 
-export const CodemodeCalls = defineDoc<{
-  calls: Record<string, { taskId: number; name: string; args: JsonValue }>;
-}>({
-  kind: "batty.codemode-calls",
-  version: 1,
-  scope: "task",
-  checkpointWhen: () => false,
-  initial: () => ({ calls: {} }),
-});
-
 export const CodemodeStore = defineDoc<{ values: Record<string, JsonValue> }>({
   kind: "batty.codemode-store",
   checkpointWhen: () => false,
@@ -126,88 +116,42 @@ export function createCodemodeTool(
                 throw new Error(
                   `Invalid arguments for ${tool.name}: ${JSON.stringify([...validator.Errors(args)])}`,
                 );
-              // Existing callers must consume their legacy receipts, never repeat side effects.
-              const legacy = (await api.snapshot(CodemodeCalls, api.taskId, ctx))?.calls[index];
               signal.throwIfAborted();
               if (interruption) throw new Error(interruption.message);
-              let value: CodemodeResult;
-              if (legacy) {
-                if (
-                  legacy.name !== tool.name ||
-                  JSON.stringify(legacy.args) !== JSON.stringify(args)
-                )
-                  throw new Error(`Codemode replay changed nested call ${index}`);
-                const taskId =
-                  legacy.taskId as import("@earendil-works/pi-durable").TaskId<CodemodeResult>;
-                const abort = () => {
-                  // Harness shutdown must preserve resumable tasks. Explicit harness
-                  // aborts already cascade through ownership; only sandbox-local
-                  // deadlines/unawaited calls need an additional task abort.
-                  if (ctx.abortSignal?.aborted) return;
-                  aborts.push(
-                    abortNested(taskId, ctx).catch((error) => {
-                      abortErrors.push(error);
-                    }),
-                  );
-                };
-                signal.addEventListener("abort", abort, { once: true });
-                let settled;
-                try {
-                  settled = await api.waitForTask(taskId, withAbortSignal(signal, ctx));
-                } finally {
-                  signal.removeEventListener("abort", abort);
-                }
-                const outcome = settled.state.outcome;
-                if (outcome.status !== "completed") {
-                  if (outcome.status === "aborted") call.status = "cancelled";
-                  throw new Error(
-                    outcome.status === "faulted"
-                      ? outcome.error.message
-                      : outcome.status === "orphaned"
-                        ? outcome.reason
-                        : `Nested tool ${tool.name} ${outcome.status}`,
-                  );
-                }
-                if ("released" in outcome.result)
-                  throw new Error(`Legacy codemode result ${taskId} has been released`);
-                value = outcome.result;
-              } else {
-                const key = `codemode-${index}`;
-                const adapter = codemodeAdapterName(toolReplayPolicy(tool, args));
-                let nested;
-                try {
-                  nested = await api.executeTool(
-                    adapter,
-                    { name: tool.name, args: args as JsonValue },
-                    withAbortSignal(signal, ctx),
-                    { key, progress: false },
-                  );
-                } finally {
-                  // A local sandbox abort cancels the native wait, not its child task.
-                  // Admission has settled before executeTool rejects, so its slot is discoverable.
-                  if (signal.aborted && !ctx.abortSignal?.aborted) {
-                    const cancel = (async () => {
-                      const slot = await api.snapshot(NestedCallDoc, api.taskId, key, ctx);
-                      if (slot?.taskId) await abortNested(slot.taskId, ctx);
-                    })().catch((error) => {
-                      abortErrors.push(error);
-                    });
-                    aborts.push(cancel);
-                    await cancel;
-                  }
-                }
-                interruption ??= nested.diagnostics.find(
-                  ({ code }) => code === "interrupted" || code === "restart_limit",
+              const key = `codemode-${index}`;
+              const adapter = codemodeAdapterName(toolReplayPolicy(tool, args));
+              let nested;
+              try {
+                nested = await api.executeTool(
+                  adapter,
+                  { name: tool.name, args: args as JsonValue },
+                  withAbortSignal(signal, ctx),
+                  { key, progress: false },
                 );
-                if (nested.isError || nested.structuredOutput === undefined)
-                  throw new Error(
-                    nested.diagnostics
-                      .map((item) => item.message.replaceAll(adapter, tool.name))
-                      .join("\n") || `Nested tool ${tool.name} failed`,
-                  );
-                value = nested.structuredOutput as unknown as CodemodeResult;
+              } finally {
+                // A local sandbox abort cancels the native wait, not its child task.
+                // Admission has settled before executeTool rejects, so its slot is discoverable.
+                if (signal.aborted && !ctx.abortSignal?.aborted) {
+                  const cancel = (async () => {
+                    const slot = await api.snapshot(NestedCallDoc, api.taskId, key, ctx);
+                    if (slot?.taskId) await abortNested(slot.taskId, ctx);
+                  })().catch((error) => {
+                    abortErrors.push(error);
+                  });
+                  aborts.push(cancel);
+                  await cancel;
+                }
               }
-              const { result, structured } = value;
+              interruption ??= nested.diagnostics.find(
+                ({ code }) => code === "interrupted" || code === "restart_limit",
+              );
+              if (nested.isError || nested.structuredOutput === undefined)
+                throw new Error(
+                  nested.diagnostics
+                    .map((item) => item.message.replaceAll(adapter, tool.name))
+                    .join("\n") || `Nested tool ${tool.name} failed`,
+                );
+              const { result, structured } = nested.structuredOutput as unknown as CodemodeResult;
               call.details = result.details ?? null;
               if (
                 result.details &&

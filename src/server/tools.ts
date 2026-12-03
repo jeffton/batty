@@ -40,7 +40,6 @@ import { createCodemodeTool } from "./codemode";
 import { persistentBashOperations } from "./durable-bash";
 import { createBattyReadTool } from "./read-tool";
 import { createCodemodeAdapters } from "./codemode-native";
-import { createCodemodeTasks } from "./codemode-tasks";
 import { cancelPersistentBashJobs } from "./durable-bash-cancel";
 import { createBashAbortWatcher } from "./tools-abort-watcher";
 
@@ -212,7 +211,6 @@ export async function createTools(
       (tool) => tool.name !== "memory_overview" && !tool.name.startsWith("batty_codemode_"),
     );
   };
-  const nestedTask = createCodemodeTasks(resolveTools, mcp, jobsDir);
   local.push(
     ...createCodemodeAdapters(resolveTools, mcp),
     createCodemodeTool(resolveTools, sandboxes, async (id, ctx) => {
@@ -224,7 +222,6 @@ export async function createTools(
   const extension = defineExtension({
     name: "batty-tools",
     tools: local,
-    tasks: [nestedTask],
     hooks: [
       hook(GenerationTask, {
         beforeRequest: (request) => ({

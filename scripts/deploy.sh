@@ -33,4 +33,5 @@ cp -a "$build"/{dist,patches,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,REA
 write_client_asset_manifest "$staged/dist/client/assets" "$staged/CLIENT_ASSETS.txt"
 printf '%s\n' "$revision" > "$staged/BUILD_ID"
 (cd "$staged" && pnpm install --prod --frozen-lockfile)
+node "$staged/dist/server/check-legacy-codemode.mjs" /var/lib/batty2
 "${admin[@]}" bash scripts/deploy-admin.sh "$staged" "$revision"

@@ -33,9 +33,20 @@ case $1 in
     [[ $(<patches/dependency.patch) == 'dependency patch' ]] || exit 25
     mkdir -p node_modules; printf 'dependencies' > node_modules/fixture
     ;;
-  build) mkdir -p dist/client/assets; printf 'client' > dist/client/assets/client.js ;;
+  build)
+    mkdir -p dist/client/assets dist/server
+    printf 'client' > dist/client/assets/client.js
+    touch dist/server/check-legacy-codemode.mjs
+    ;;
   *) exit 24 ;;
 esac
+SCRIPT
+cat > "$fixture/bin/node" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $(id -u) == 1001 && $1 == */release/dist/server/check-legacy-codemode.mjs && -f $1 && $2 == /var/lib/batty2 ]]
+[[ ${BLOCK_LEGACY_CODEMODE:-0} == 0 ]]
+printf 'checked\n' > "$FIXTURE/check-result"
 SCRIPT
 cat > "$fixture/bin/ffmpeg" <<'SCRIPT'
 #!/usr/bin/env bash
@@ -53,6 +64,7 @@ cat > "$fixture/repo/scripts/deploy-admin.sh" <<'SCRIPT'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $(id -u) == 0 && $2 == test123 ]]
+[[ $(<"$FIXTURE/check-result") == checked ]]
 [[ -f $1/dist/client/assets/client.js && -f $1/node_modules/fixture ]]
 [[ $(<"$1/patches/dependency.patch") == 'dependency patch' ]]
 [[ $(<"$1/BUILD_ID") == test123 && $(<"$1/CLIENT_ASSETS.txt") == client.js ]]
@@ -64,7 +76,15 @@ done
 mkdir -p "$fixture/archive/patches"
 printf 'dependency patch' > "$fixture/archive/patches/dependency.patch"
 chmod +x "$fixture/bin/"*
-FIXTURE="$fixture" PATH="$fixture/bin:$PATH" BATTY2_DEPLOY_MIN_FREE_KB=1 bash "$fixture/repo/scripts/deploy.sh"
+(
+  export FIXTURE="$fixture" PATH="$fixture/bin:$PATH" BATTY2_DEPLOY_MIN_FREE_KB=1
+  if BLOCK_LEGACY_CODEMODE=1 bash "$fixture/repo/scripts/deploy.sh"; then
+    echo 'Expected legacy Codemode upgrade rejection.' >&2
+    exit 1
+  fi
+  [[ ! -e "$fixture/result" ]]
+  bash "$fixture/repo/scripts/deploy.sh"
+)
 [[ $(<"$fixture/result") == installed ]]
 # Exercise the actual install operation with the service's private umask. The
 # resulting release contains public code, not runtime credentials/state.

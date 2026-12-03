@@ -244,43 +244,6 @@ it("retains an interrupted nested receipt even when the script catches it and re
   expect(result).toMatchObject({ isError: true, diagnostics: [diagnostic] });
 });
 
-it("does not dispatch a tool when cancellation happens during legacy receipt lookup", async () => {
-  const controller = new AbortController();
-  let dispatches = 0;
-  const tool = createCodemodeTool(
-    async () => [
-      {
-        name: "effect",
-        description: "effect",
-        parameters: Type.Object({}),
-        execute: async () => ({}),
-      },
-    ],
-    new Set(),
-    async () => {},
-  );
-  const api = {
-    callId: "call",
-    taskId: 1,
-    conversationId: 1,
-    snapshot: async (doc: { definition: { kind: string } }) => {
-      if (doc.definition.kind === "batty.codemode-calls") controller.abort();
-      return undefined;
-    },
-    memo: async (_key: string, value: unknown) => value,
-    executeTool: async () => {
-      dispatches++;
-      throw new Error("unexpected dispatch");
-    },
-  } as unknown as ToolExecutionApi;
-  await tool.execute(
-    { code: "await tools.effect({});" },
-    api,
-    withAbortSignal(controller.signal, BACKGROUND_CONTEXT),
-  );
-  expect(dispatches).toBe(0);
-});
-
 it("does not enter the adapter's target after cancellation during async tool resolution", async () => {
   const controller = new AbortController();
   let dispatches = 0;

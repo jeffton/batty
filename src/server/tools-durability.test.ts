@@ -120,6 +120,24 @@ describe("durable tool bridge", () => {
     },
   );
 
+  it("reports an intercepted ToolPark instead of returning a successful nested result", async () => {
+    const { tools, run } = await fixture();
+    tools.registerTools([
+      {
+        name: "parked",
+        description: "Test a park through the nested tool bridge",
+        parameters: Type.Object({}),
+        replay: "safe",
+        execute: async () => ({ kind: "sleep", until: Date.now() + 60_000, checkpoint: null }),
+      },
+    ]);
+    const result = await run('await tools.parked({}); text("finished");');
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Nested tool parked cannot park");
+    expect(result.content[0].text).not.toContain("finished");
+    expect(result.details.calls).toMatchObject([{ name: "parked", status: "error" }]);
+  });
+
   it("retires native nested payloads while retaining small task receipts and transcript results", async () => {
     const { directory, tools, run } = await fixture(true);
     const secret = "unique-nested-payload-".repeat(4096);
@@ -143,8 +161,8 @@ describe("durable tool bridge", () => {
     const db = new DatabaseSync(path.join(directory, "session.sqlite"), { readOnly: true });
     try {
       const tasks = db.prepare("SELECT kind, record FROM tasks").all();
-      expect(tasks.some((row) => row.kind === JSON.stringify("batty.codemode-tool"))).toBe(false);
-      expect(tasks.filter((row) => row.kind === JSON.stringify("pi.tool"))).toHaveLength(2);
+      expect(tasks.some((row) => row.kind === "batty.codemode-tool")).toBe(false);
+      expect(tasks.filter((row) => row.kind === "pi.tool")).toHaveLength(2);
       expect(tasks.every((row) => !String(row.record).includes("unique-nested-payload-"))).toBe(
         true,
       );

@@ -20,7 +20,7 @@ These commands document the legacy before-image format. Only an old runtime with
 
 Only terminal, completed tasks with the original `{result, structured}` payload qualify. Every task-owner ancestor must exist, be terminal and belong to the same conversation. Cycles and nonterminal descendants block cleanup. Any nonterminal task protects its entire conversation, including unrelated completed runs. Protection propagates through task owners and the conversation's `owner_task_id` and `owner_conversation_id` links, including across conversations. Active and parked child workers therefore protect their owning tasks and conversations. The SDK's immutable `TaskRecord.owner` identifies the owning task; its absence identifies a conversation-owned root, ending the chain. `completing` is not terminal.
 
-The indexed SQLite `tasks.kind` stores a JSON-encoded string (`'"batty.codemode-tool"'`), not the bare tool name. The script selects candidates through this indexed column and reads each candidate's complete record once per inventory pass. Nonterminal ownership chains and candidate ancestors require additional metadata projections; no entries or document payloads are scanned.
+The legacy receipt tool only operates on durable schema 2, where indexed `tasks.kind` stores a JSON-encoded string (`'"batty.codemode-tool"'`). Pi Durable 1.8 migrates to schema 3; schema-2 before-images are not applicable there. The script selects candidates through this indexed column and reads each candidate's complete record once per inventory pass. Nonterminal ownership chains and candidate ancestors require additional metadata projections; no entries or document payloads are scanned.
 
 ## Commands
 

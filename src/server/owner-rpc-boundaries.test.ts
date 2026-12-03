@@ -36,6 +36,24 @@ test("cancelled submissions do not enter the durable queue after asynchronous st
   }
 });
 
+test("rejects prompt receipt IDs that Durable cannot persist", async () => {
+  const submit = vi.fn();
+  const handler = createOwnerRpcHandler(
+    { config: {}, tools: {}, main: { submit } } as unknown as Runtime,
+    {} as OwnerRpcServices,
+  );
+  for (const clientMessageId of ["", "with\0nul", "\ud800"]) {
+    await expect(
+      handler(
+        "main.submit",
+        { kind: "prompt", text: "test", files: [], clientMessageId },
+        { signal: new AbortController().signal },
+      ),
+    ).rejects.toMatchObject({ code: "BAD_INPUT" });
+  }
+  expect(submit).not.toHaveBeenCalled();
+});
+
 test("malformed repair previews cannot become mutating repairs", async () => {
   const repair = vi.fn().mockResolvedValue({ dryRun: true });
   const handler = createOwnerRpcHandler(

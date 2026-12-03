@@ -30,6 +30,11 @@ def connect(path, writable=False):
     return db
 
 
+def require_schema_two(db):
+    if db.execute("SELECT version FROM durable_schema WHERE singleton=1").fetchone() != (2,):
+        raise ValueError("Legacy Codemode before-images require durable schema 2")
+
+
 def metadata(db, task_id):
     return db.execute(
         "SELECT conversation_id, status, json_extract(record, '$.owner') FROM tasks WHERE id=?",
@@ -163,6 +168,7 @@ def make_backup(target, destination):
     backup = sqlite3.connect(destination)
     try:
         source.execute("BEGIN")
+        require_schema_two(source)
         backup.executescript("""
             CREATE TABLE before_images (
                 id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -196,6 +202,7 @@ def mutate(target, backup_path, restore=False, chunk_size=1):
         while batch := cursor.fetchmany(chunk_size):
             db.execute("BEGIN IMMEDIATE")
             try:
+                require_schema_two(db)
                 protected = protected_tasks(db) if not restore else None
                 artifacts = DiffContentRows(db)
                 for saved in batch:
@@ -236,6 +243,7 @@ def main():
         db = connect(args.db)
         try:
             db.execute("BEGIN")
+            require_schema_two(db)
             result = inventory(db)
         finally:
             db.close()

@@ -24,6 +24,10 @@ class ReceiptTests(unittest.TestCase):
         self.db = sqlite3.connect(self.target)
         self.addCleanup(self.db.close)
         self.db.executescript("""
+            CREATE TABLE durable_schema (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL
+            ) STRICT;
+            INSERT INTO durable_schema VALUES (1, 2);
             CREATE TABLE tasks (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL,
                 kind TEXT NOT NULL, status TEXT NOT NULL, abort_requested INTEGER NOT NULL,
                 background INTEGER NOT NULL, record TEXT NOT NULL);
@@ -63,6 +67,17 @@ class ReceiptTests(unittest.TestCase):
         self.db.execute("UPDATE tasks SET status=?, record=? WHERE id=?",
                         (status, json.dumps(record), task_id))
         self.db.commit()
+
+    def test_rejects_before_image_on_plain_text_schema(self):
+        self.task(1)
+        receipts.make_backup(self.target, self.backup)
+        self.db.execute("UPDATE durable_schema SET version=3")
+        self.db.execute("UPDATE tasks SET kind=json_extract(kind, '$')")
+        self.db.commit()
+        original = self.raw(1)
+        with self.assertRaisesRegex(ValueError, "require durable schema 2"):
+            receipts.mutate(self.target, self.backup)
+        self.assertEqual(self.raw(1), original)
 
     def test_apply_restore_and_idempotence(self):
         self.task(1, kind="pi.tool")

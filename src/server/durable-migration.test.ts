@@ -82,6 +82,21 @@ function restoreLegacy(path: string, encoded = legacyFixture) {
   return fixture.tables;
 }
 
+function migratedRows(table: string, rows: Record<string, string | number | null>[]) {
+  const indexed = {
+    tasks: ["kind"],
+    submissions: ["request_id"],
+    documents: ["kind", "key_value"],
+  } as Record<string, string[]>;
+  return rows.map((row) => {
+    const migrated = { ...row };
+    for (const column of indexed[table] ?? []) {
+      if (typeof row[column] === "string") migrated[column] = JSON.parse(row[column]);
+    }
+    return migrated;
+  });
+}
+
 function schemaVersion(path: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -115,7 +130,7 @@ function migrationTask(onDeliver: () => void = () => {}) {
 
 const legacyTaskId = 8 as TaskId<number>;
 
-test("real schema-1 database migrates to schema 2 without rewriting documents or tasks", async () => {
+test("real schema-1 database migrates to schema 3 without rewriting durable payloads", async () => {
   const directory = await mkdtemp(join(tmpdir(), "batty-durable-migration-"));
   const path = join(directory, "legacy.sqlite");
   let harness: Harness | undefined;
@@ -124,14 +139,14 @@ test("real schema-1 database migrates to schema 2 without rewriting documents or
     expect(schemaVersion(path)).toBe(1);
     const storage = await openNodeSqliteStorage(path);
     try {
-      expect(schemaVersion(path)).toBe(2);
+      expect(schemaVersion(path)).toBe(3);
       const db = new DatabaseSync(path, { readOnly: true });
       try {
-        // The task table is rebuilt by migration 2; compare every persisted row,
-        // including document bases/deltas and ID/commit-sequence metadata.
         for (const [table, rows] of Object.entries(before)) {
           if (table !== "durable_schema") {
-            expect(db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all()).toEqual(rows);
+            expect(db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all()).toEqual(
+              migratedRows(table, rows),
+            );
           }
         }
       } finally {
@@ -322,11 +337,15 @@ test("real Durable 1.4 data preserves rows, migrates pi.live, and recovers tasks
     expect(schemaVersion(path)).toBe(2);
     const storage = await openNodeSqliteStorage(path);
     try {
-      expect(schemaVersion(path)).toBe(2);
+      expect(schemaVersion(path)).toBe(3);
       const db = new DatabaseSync(path, { readOnly: true });
       try {
         for (const [table, rows] of Object.entries(before)) {
-          expect(db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all()).toEqual(rows);
+          if (table !== "durable_schema") {
+            expect(db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all()).toEqual(
+              migratedRows(table, rows),
+            );
+          }
         }
       } finally {
         db.close();

@@ -176,6 +176,9 @@ export function createSessionOperations(
         typeof input.text !== "string" ||
         (input.clientMessageId !== undefined &&
           (typeof input.clientMessageId !== "string" ||
+            !input.clientMessageId ||
+            !input.clientMessageId.isWellFormed() ||
+            input.clientMessageId.includes("\0") ||
             /^(?:batty-|remote:|remote-result:)/.test(input.clientMessageId)))
       )
         badInput("Invalid prompt");

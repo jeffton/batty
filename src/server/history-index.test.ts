@@ -83,13 +83,13 @@ test("agent notice receipts recover the actual task caller and assignment metada
           "INSERT INTO tasks VALUES (?, ?, ?, 'terminal', 0, 0, ?)",
           task!,
           sender!,
-          JSON.stringify("pi.tool"),
+          "pi.tool",
           JSON.stringify({ id: task, conversationId: sender, kind: "pi.tool" }),
         );
       }
       await tx.run(
         "INSERT INTO tasks VALUES (82, 7, ?, 'terminal', 0, 0, ?)",
-        JSON.stringify("batty.delivery"),
+        "batty.delivery",
         JSON.stringify({
           kind: "batty.delivery",
           input: { workerId: "9", childId: 9, previous: 72, transferAction: "queue" },

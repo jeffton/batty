@@ -8,11 +8,11 @@ The patch detaches only context-less service-worker targets. Detaching resumes w
 
 Upstream: https://github.com/microsoft/playwright/issues/43638. Remove the patch when the dependency handles this target shape without crashing.
 
-## pi-durable 1.7.0: external agent turns
+## pi-durable 1.8.0: external agent turns
 
 `Harness.open` dispatches matching model references to a host-owned whole-turn runner inside `pi.generation`. The generation checkpoints the external event cursor with each live text update or native tool receipt. On restart the runner reconnects to its original helper; it does not resend the prompt. Pi owns inbox admission, tool replay policy, terminal answers, worker joins and hook delivery. If the helper is lost or an unsafe tool has an unknown outcome, the generation stops with a visible interruption. This is not a Pi AI provider or a replacement for the scheduler. Retire this patch when Pi Durable has an equivalent external-turn hook.
 
-## pi-durable 1.7.0: recent-work retention and context estimation
+## pi-durable 1.8.0: recent-work retention and context estimation
 
 `selectCut` counts user, assistant and tool-result tokens toward `keepRecentTokens`, excluding system instructions and tool schemas. These form the replayed baseline, not recent conversation work.
 

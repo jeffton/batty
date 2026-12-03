@@ -31,7 +31,7 @@ index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..f8915f355e9d9a9eb05996311d91d9cf
          cut = candidates.find((candidate) => candidate >= index) ?? candidates.at(-1);
 diff --git a/dist/harness/external-turn.js b/dist/harness/external-turn.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..3927df3c9f0bdaa26d55cc5cd5f85d3daa3d01eb
+index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a6de48a13
 --- /dev/null
 +++ b/dist/harness/external-turn.js
 @@ -0,0 +1,329 @@
@@ -917,7 +917,7 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..75f4648e991dac39457f2b90f43ea60f
          throw new Error(`Tool ${call.name} cannot start nested calls or tasks in cancel`);
      };
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index b122613225b7b4238ecc80497f726d8efaf5f44d..cf6b32a058f0c7984cc3e26be3e0c29e05695262 100644
+index b122613225b7b4238ecc80497f726d8efaf5f44d..4998f647eda8bed47d9cff31eb42a66cd6f02215 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -15,6 +15,81 @@ export type ModelRef = {

@@ -152,7 +152,7 @@ test("replays revisions with inlined Chord operands before applying deltas", asy
     await db.run(
       "INSERT INTO documents VALUES (?, ?, 0, '', 'conversation', 1, 1, NULL, ?)",
       id,
-      '"batty.worker"',
+      "batty.worker",
       JSON.stringify(record),
     );
     await db.run(
@@ -177,7 +177,7 @@ test("replays revisions with inlined Chord operands before applying deltas", asy
     await db.run(
       "INSERT INTO documents VALUES (?, ?, 0, '', 'conversation', 2, 1, NULL, ?)",
       secondId,
-      '"batty.worker"',
+      "batty.worker",
       JSON.stringify({ ...record, id: secondId, scope: { kind: "conversation", id: 2 } }),
     );
     await db.run("INSERT INTO document_revisions VALUES (?,1,'base',1,?)", secondId, packedBase);

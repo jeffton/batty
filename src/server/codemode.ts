@@ -21,7 +21,6 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import type { CodemodeCall } from "../shared/types";
-import { MAIN_MEMORY_TOOLS } from "./main-memory-policy";
 import { toolReplayPolicy, codemodeAdapterName, type CodemodeResult } from "./codemode-native";
 import { isPiShellToolName } from "../shared/pi-tools";
 import { WebSearchOutputSchema } from "./tool-schemas";
@@ -65,11 +64,8 @@ export function createCodemodeTool(
         (tool) => tool.name !== "codemode",
       );
       const calls: CodemodeCall[] = [];
-      const ordinaryOutputs = new Set<string>();
       const forwardedImages: ImageContent[] = [];
-      const ordinaryImages = new Set<ImageContent>();
       let interruption: ToolDiagnostic | undefined;
-      let usedMainMemory = false;
       let ordinal = 0;
       const activeCalls = new Set<Promise<unknown>>();
       const aborts: Promise<void>[] = [];
@@ -113,8 +109,6 @@ export function createCodemodeTool(
 
           async function executeNested(input: unknown, signal: AbortSignal) {
             signal.throwIfAborted();
-            // Inputs fixed before memory was read cannot be derived from that read.
-            const independentOfMainMemory = !usedMainMemory;
             const index = String(ordinal++);
             const started = performance.now();
             const call: CodemodeCall = {
@@ -233,14 +227,9 @@ export function createCodemodeTool(
                   ?.filter((block) => block.type === "text")
                   .map((block) => block.text)
                   .join("\n") ?? "";
-              if (MAIN_MEMORY_TOOLS.has(tool.name)) usedMainMemory = true;
-              else if (independentOfMainMemory) ordinaryOutputs.add(text);
               const images = (result.output ?? []).filter((block) => block.type === "image");
-              if ((tool.name === "read" || tool.name === "memory_zoom") && !result.isError) {
+              if ((tool.name === "read" || tool.name === "memory_zoom") && !result.isError)
                 forwardedImages.push(...images);
-                if (tool.name === "read" && independentOfMainMemory)
-                  for (const image of images) ordinaryImages.add(image);
-              }
               if (result.isError && result.structuredOutput === undefined) throw new Error(text);
               call.status = result.isError ? "error" : "ok";
               // Image bytes stay out of the script bridge and its text/return serialization.
@@ -332,9 +321,6 @@ export function createCodemodeTool(
         if (!result.ok)
           content.push({ type: "text", text: result.error.stack ?? result.error.message });
         let budget = (parsed.options.maxOutputTokens ?? 10000) * 4;
-        const safeBlocks = content.map((block) =>
-          block.type === "text" ? ordinaryOutputs.has(block.text) : ordinaryImages.has(block),
-        );
         const limited = content.map((block) => {
           if (block.type !== "text") return block;
           const text = block.text.slice(0, Math.max(0, budget));
@@ -351,14 +337,6 @@ export function createCodemodeTool(
           details: {
             calls,
             sandboxCalls: result.calls,
-            // Keep independently emitted ordinary tool results in cross-workspace
-            // copies. Other output from a memory-reading script may derive from
-            // main memory, even when the script transforms or dynamically calls it.
-            ...(usedMainMemory
-              ? {
-                  mainMemoryFreeContent: limited.filter((_, index) => safeBlocks[index]),
-                }
-              : {}),
             ...(battyFileChanges.length ? { battyFileChanges } : {}),
           } as unknown as JsonValue,
           ...(control ? { control } : {}),

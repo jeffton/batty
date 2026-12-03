@@ -11,7 +11,7 @@ import { orchestrationHistory } from "./orchestration-test-history";
 
 import { fixture, until } from "./orchestration-test-fixture.js";
 
-test("fresh workers receive only their task, not the parent transcript", async () => {
+test("a worker in another workspace receives its task, not the parent transcript", async () => {
   const { faux, orchestration, open } = await fixture();
   const { harness, main } = await open();
   await main.configure(
@@ -23,6 +23,26 @@ test("fresh workers receive only their task, not the parent transcript", async (
       kind: "pi.user",
       model: [{ role: "user", content: "archive-only", timestamp: 1 }],
     });
+    const call = fauxToolCall("codemode", {
+      code: "text(await tools.memory_zoom({id: 1, n: 1}));",
+    });
+    await tx.appendEntry(main.id, {
+      kind: "pi.assistant",
+      model: [fauxAssistantMessage([call], { stopReason: "toolUse" })],
+    });
+    await tx.appendEntry(main.id, {
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: [{ type: "text", text: "explicit main-memory lookup" }],
+          isError: false,
+          timestamp: 2,
+        },
+      ],
+    });
   }, context);
   faux.setResponses(
     Array.from({ length: 10 }, () => (request) => {
@@ -32,22 +52,28 @@ test("fresh workers receive only their task, not the parent transcript", async (
           [
             fauxToolCall("subagent", {
               action: "run",
+              workspaceId: "other",
               prompt: "worker task",
             }),
           ],
           { stopReason: "toolUse" },
         );
+      if (last.role === "user" && JSON.stringify(last.content).includes("worker task")) {
+        expect(JSON.stringify(request.messages)).not.toContain("explicit main-memory lookup");
+      }
       return fauxAssistantMessage([fauxText("done")]);
     }),
   );
   await (await main.submit({ type: "input", content: "launch" }, context)).wait(context);
   await until(async () => (await orchestration.listRunning()).length === 0);
   const worker = Object.values((await orchestrationHistory(harness))!.workers)[0]!;
+  expect(worker.workspaceId).toBe("other");
   const child = (await harness.conversation(worker.id, context))!;
   const view = await child.watch(context);
   expect(view.value.conversation.parent).toBeUndefined();
   const copied = JSON.stringify(view.value.entries);
   expect(copied).not.toContain("archive-only");
+  expect(copied).not.toContain("explicit main-memory lookup");
   expect(copied).not.toContain("launch");
   expect(copied).toContain("worker task");
   expect(await child.agent(context)).toMatchObject({

@@ -18,7 +18,7 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { createMemorySearch } from "./memory-search";
 import { createMemory } from "./memory";
 import { WorkerMemory } from "./memory-documents";
-import { isMainMemoryView, withoutMainMemory } from "./main-memory-policy";
+import { isMainMemoryView } from "./main-memory-policy";
 import { snapshotFromView, workerMemoryView } from "./memory-snapshot";
 import { cleanup } from "./memory-test-fixture";
 
@@ -238,9 +238,12 @@ test.each([false, true])(
         expect(packet.text).not.toContain("needle-pending-original");
         expect(packet.text).not.toContain("artifact:file:0123456789abcdef");
         expect(packet.blocks.some((part) => part.type === "image")).toBe(false);
-        expect(withoutMainMemory(request.messages)).not.toContain(packet.message);
         expect(packet.message.timestamp).toBeGreaterThan(
-          Math.max(...withoutMainMemory(request.messages).map((message) => message.timestamp)),
+          Math.max(
+            ...request.messages
+              .filter((message) => message !== packet.message)
+              .map((message) => message.timestamp),
+          ),
         );
         expect(
           request.messages.some((message) => message.role === "user" && message.content === task),

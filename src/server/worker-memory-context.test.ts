@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai/providers/
 import { WorkerDoc } from "./orchestration";
 import { WorkerMemory } from "./memory-documents";
 import { fixture, cleanup } from "./memory-test-fixture";
-import { isMainMemoryView, withoutMainMemory } from "./main-memory-policy";
+import { isMainMemoryView } from "./main-memory-policy";
 import type { Message } from "@earendil-works/pi-ai";
 
 test.each([false, true])(
@@ -56,7 +56,6 @@ test.each([false, true])(
         const background = request.messages.find(isMainMemoryView)!;
         expect(background).toBeDefined();
         expect(JSON.stringify(background)).toContain("Historical context");
-        expect(withoutMainMemory(request.messages)).not.toContain(background);
         return fauxAssistantMessage([fauxText("NO_REPLY")]);
       },
     ]);
@@ -131,7 +130,6 @@ test("workers retain addressable pending history across restart without inlining
         content: "Execute the scheduled heartbeat workflow",
       });
       expect(request.messages.filter(isMainMemoryView)).toHaveLength(1);
-      expect(withoutMainMemory(request.messages)).not.toContain(background);
       const content = background.role === "user" && background.content;
       expect(Array.isArray(content)).toBe(true);
       if (!Array.isArray(content)) throw new Error("Missing background blocks");

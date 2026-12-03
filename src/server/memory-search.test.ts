@@ -10,7 +10,6 @@ import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createMemory, type MemoryLeaf } from "./memory";
 import { createMemorySearch } from "./memory-search";
-import { MAIN_MEMORY_TOOLS, withoutMainMemory } from "./main-memory-policy";
 
 const leaf = (text: string, kind: MemoryLeaf["kind"] = "user"): MemoryLeaf => ({
   text,
@@ -136,19 +135,6 @@ test("memory lifecycle indexes original history and exposes search to workers in
     expect(result.output).toMatchObject([
       { type: "text", text: expect.stringContaining("New [pension] decision") },
     ]);
-    expect(MAIN_MEMORY_TOOLS.has("memory_search")).toBe(true);
-    expect(
-      withoutMainMemory([
-        {
-          role: "toolResult",
-          toolName: "memory_search",
-          toolCallId: "search",
-          content: result.output!,
-          isError: false,
-          timestamp: 1,
-        },
-      ]),
-    ).toEqual([]);
   } finally {
     await memory.close();
     await harness.close(context);

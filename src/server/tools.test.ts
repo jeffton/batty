@@ -8,7 +8,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { stateDirPath } from "./options";
-import { withoutMainMemory } from "./main-memory-policy";
 import { piShellToolNameForPlatform } from "../shared/pi-tools";
 import { createToolsTestFixture } from "./tools-test-fixture";
 
@@ -376,7 +375,7 @@ describe("durable tool bridge", () => {
     expect(delegated.content[0].text).toBe('{"value":42}');
   });
 
-  it("isolates dynamically invoked main-memory output while retaining ordinary mixed-batch results", async () => {
+  it("returns dynamically invoked memory alongside ordinary mixed-batch output", async () => {
     const { directory, tools, run } = await fixture();
     await fs.writeFile(path.join(directory, "task.txt"), "ordinary task result");
     tools.registerTools([
@@ -391,40 +390,12 @@ describe("durable tool bridge", () => {
     const result = await run(
       'const key = "memory_" + "zoom"; const results = await Promise.all([tools.read({path: "task.txt"}), tools[key]({})]); for (const result of results) text(result);',
     );
-    const isolated = withoutMainMemory([result]);
-    expect(JSON.stringify(isolated)).not.toContain("private decision");
-    expect(JSON.stringify(isolated)).toContain("ordinary task result");
-    const derived = await run(
-      `const secret = await tools.memory_zoom({}); text(await tools.${shellName}({command: "${shellPrint} '" + secret + "'"}));`,
-    );
-    expect(withoutMainMemory([derived])).toEqual([]);
-    await fs.writeFile(path.join(directory, "task.txt"), "ordinary".repeat(100));
-    const truncated = await run(
-      '// @options: {"max_output_tokens": 10}\nconst results = await Promise.all([tools.read({path: "task.txt"}), tools.memory_zoom({})]); for (const result of results) text(result);',
-    );
-    const copied = withoutMainMemory([truncated]);
-    expect(copied).toHaveLength(1);
-    expect(copied[0]).toMatchObject({ content: [{ type: "text", text: "ordinary".repeat(5) }] });
+    expect(result.isError).toBe(false);
+    expect(result.content).toEqual([
+      { type: "text", text: "ordinary task result" },
+      { type: "text", text: "private decision" },
+    ]);
   });
-  it.each(["memory_search", "memory_date"])(
-    "keeps %s text out of project context",
-    async (name) => {
-      const { tools, run } = await fixture();
-      tools.registerTools([
-        {
-          name,
-          description: "main-memory text",
-          parameters: Type.Object({}),
-          replay: "safe",
-          execute: async () => ({ output: [{ type: "text", text: "private memory text" }] }),
-        },
-      ]);
-      const result = await run(`text(await tools.${name}({}));`);
-      expect(result.isError).toBe(false);
-      expect(result.content).toEqual([{ type: "text", text: "private memory text" }]);
-      expect(withoutMainMemory([result])).toEqual([]);
-    },
-  );
   it.each([
     ["text", 'text(await tools.read({path: "drawing.png"}));'],
     ["return", 'return await tools.read({path: "drawing.png"});'],
@@ -478,35 +449,7 @@ describe("durable tool bridge", () => {
     expect(result.content).toEqual([image]);
   });
 
-  it("isolates memory-derived image reads while retaining independent image reads", async () => {
-    const { directory, tools, run } = await fixture();
-    const sharp = (await import("sharp")).default;
-    await sharp({ create: { width: 2, height: 2, channels: 3, background: "red" } })
-      .png()
-      .toFile(path.join(directory, "drawing.png"));
-    tools.registerTools([
-      {
-        name: "memory_zoom",
-        description: "main-memory image path",
-        parameters: Type.Object({}),
-        replay: "safe",
-        execute: async () => ({ output: [{ type: "text", text: "drawing.png" }] }),
-      },
-    ]);
-    const independent = await run(
-      'await Promise.all([tools.read({path: "drawing.png"}), tools.memory_zoom({})]);',
-    );
-    expect(independent.isError).toBe(false);
-    const image = independent.content.find((block: any) => block.type === "image");
-    expect(image).toBeDefined();
-    expect(withoutMainMemory([independent])[0]).toMatchObject({ content: [image] });
-    const derived = await run("await tools.read({path: await tools.memory_zoom({})});");
-    expect(derived.isError).toBe(false);
-    expect(derived.content.filter((block: any) => block.type === "image")).toHaveLength(1);
-    expect(withoutMainMemory([derived])).toEqual([]);
-  });
-
-  it("forwards leaf-zoom images through codemode without leaking them to project context", async () => {
+  it("forwards leaf-zoom images through codemode", async () => {
     const { tools, run } = await fixture();
     const image = { type: "image" as const, mimeType: "image/png", data: "cHJpdmF0ZQ==" };
     tools.registerTools([
@@ -523,7 +466,6 @@ describe("durable tool bridge", () => {
     const result = await run("text(await tools.memory_zoom({}));");
     expect(result.isError).toBe(false);
     expect(result.content).toEqual([{ type: "text", text: "archived screenshot" }, image]);
-    expect(withoutMainMemory([result])).toEqual([]);
   });
   it("preserves nested faults and returned errors alongside successful batched calls", async () => {
     const { directory, tools, run } = await fixture();

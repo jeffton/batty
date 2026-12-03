@@ -1,6 +1,6 @@
 # Maintenance mode
 
-Batty's maintenance sidecar serves the same HTTPS origin while the main process and SQLite are offline. It does not start the Batty runtime, admit cron work, expose sites, connect peers, or open the main database. The maintenance page takes precedence over working hours.
+Batty's maintenance sidecar serves the same HTTPS origin while the main process and SQLite are offline. It runs independently of the Batty runtime, cron, sites, peers and the main database. The maintenance page takes precedence over working hours.
 
 ## Install on Linux
 
@@ -14,7 +14,7 @@ Include `deploy/nginx-maintenance.conf` inside Batty's HTTPS server block. Add t
 if (-f /var/lib/batty2/maintenance/active.json) { return 418; }
 ```
 
-Keep the primary Batty port private/loopback. The snippet expects Batty at the web origin's root and reserves `/maintenance/` and `/api/maintenance/`. It does not intercept a different installation's routes. Run `nginx -t` before reload. Enable and start `batty2-maintenance.service`. Verify `/api/maintenance/status` returns `{"active":false}` through the HTTPS origin and that regular Batty still works. The Linux deploy script restarts the running sidecar before pruning old releases. If a deployment finishes while maintenance is active, it leaves the sidecar and its release files in place until the next ordinary deployment.
+Keep the primary Batty port private/loopback. The snippet expects Batty at the web origin's root and reserves `/maintenance/` and `/api/maintenance/`. It does not intercept a different installation's routes. Run `nginx -t` before reload. Enable and start `batty2-maintenance.service`. Verify `/api/maintenance/status` returns `{"active":false}` through the HTTPS origin and that regular Batty still works. The Linux deploy script restarts the running sidecar before pruning old releases. If a deployment finishes while maintenance is active, it leaves the sidecar and its release files in place until the next ordinary deployment. When the unit file changes, install the updated unit and run `sudo systemctl daemon-reload` before restarting the sidecar while maintenance is inactive.
 
 ## Run a migration
 
@@ -36,7 +36,7 @@ sudo systemctl start batty2.service
 batty2 maintenance exit
 ```
 
-If a systemd service runs the work, pass `--job-unit YOUR-JOB.service` to `enter` or `update` while that service is running. The CLI records its invocation ID. Chat can report that invocation's systemd state, but not the result of a replacement invocation or a transient unit systemd has collected. Record the outcome with `--context` before the job exits.
+If a systemd service runs the work, pass `--job-unit YOUR-JOB.service` to `enter` or `update` while that service is running. The CLI records its invocation ID. Chat can use that ID to distinguish the recorded job from a replacement invocation. Record the outcome with `--context` before the job exits.
 
 `enter` requires the running main service and snapshots the actual main model and thinking level, not a configured default. It switches new public requests to the sidecar, then checks the public bootstrap path is actually gated. If the proxy is misconfigured, it clears the marker and exits before any service stop. It does not interrupt established streams or stop existing jobs; only the separate clean service stop checkpoints main runs and disconnects peers. Detached commands can outlive a service stop, so coordinate writers before touching migration inputs. If you are operating from an agent running inside Batty, hand off the stop, migration, and restart to an independent local shell or systemd job first.
 
@@ -44,6 +44,8 @@ The main startup guard refuses to open the database in the offline phase. `allow
 
 ## Owner access
 
-The guest page reveals no operation details. An existing owner cookie works without another sign-in; otherwise the standard passkey can authenticate at the same origin. Registration is only available in normal Batty. Maintenance chat reads the operator’s task/status/checkpoint, the linked job and main service’s systemd states, HTTP readiness/build and disk space. It cannot read arbitrary files, logs, OptChat, stored conversations or environment variables, resume jobs, or modify the service.
+The guest page reveals no operation details. An existing owner cookie works without another sign-in; otherwise the standard passkey authenticates at the same origin. Registration is only available in normal Batty.
 
-The current tab holds the chat in RAM and sends its plain-text transcript to the same provider as main. No transcript is uploaded as an artifact, written to disk, or sent to main. Closing or refreshing the tab ends it. On exit, the maintenance page returns to normal Batty.
+The owner’s maintenance assistant uses Pi’s Bash tool, starting in the service user’s home. It can inspect logs and data, edit files and run the usual recovery commands while the main service is down. Commands have the service user’s existing OS permissions, including whatever sudo access that user already has. Treat the authenticated maintenance origin as having the same privileges as SSH into that account.
+
+The current tab holds the chat in RAM. The transcript and tool results used to answer are sent to the configured model provider, not to main. Pi may keep oversized command output in a temporary file. Stopping a reply or disconnecting attempts to cancel its foreground command. It does not undo changes or guarantee stopping privileged or detached processes. Use an independent job for operations that must survive disconnects. On exit, the page returns to normal Batty.

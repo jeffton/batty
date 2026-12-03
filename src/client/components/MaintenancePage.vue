@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import { startAuthentication } from "@simplewebauthn/browser";
 import illustration from "@/client/assets/logo-maintenance.webp";
+import MarkdownBlock from "./MarkdownBlock.vue";
 import type { MaintenanceMessage } from "@/server/maintenance-chat";
 
 type Status =
@@ -116,9 +117,11 @@ async function ask() {
   } catch (error) {
     if (owner.value?.id !== id) return;
     messages.value.pop();
-    if (!draft.value) draft.value = text;
-    if (!controller.signal.aborted)
+    if (controller.signal.aborted) {
+      formError.value = "Stopped. Commands may already have run.";
+    } else {
       formError.value = error instanceof Error ? error.message : String(error);
+    }
   } finally {
     request = undefined;
     pending.value = false;
@@ -154,19 +157,20 @@ onUnmounted(() => {
     <p v-if="owner?.chatUnavailable" class="quiet">{{ owner.chatUnavailable }}</p>
     <section v-else-if="owner" class="chat" aria-labelledby="chat-title">
       <div class="chat-title">
-        <h2 id="chat-title">Ask about maintenance</h2>
+        <h2 id="chat-title">Maintenance chat</h2>
         <p>Not saved</p>
       </div>
       <ol v-if="messages.length" class="transcript" aria-live="polite">
         <li v-for="(message, index) in messages" :key="index" :class="message.role">
-          <strong>{{ message.role === "user" ? "You" : "Batty" }}</strong>
-          {{ message.text }}
+          <strong class="speaker">{{ message.role === "user" ? "You" : "Batty" }}</strong>
+          <MarkdownBlock v-if="message.role === 'assistant'" :text="message.text" />
+          <template v-else>{{ message.text }}</template>
         </li>
       </ol>
-      <p v-if="pending" class="quiet" role="status">Checking…</p>
+      <p v-if="pending" class="quiet" role="status">Working…</p>
       <form @submit.prevent="ask">
         <label class="sr-only" for="question">Question</label>
-        <input id="question" v-model="draft" placeholder="How is it going?" autocomplete="off" />
+        <input id="question" v-model="draft" placeholder="What needs fixing?" autocomplete="off" />
         <button v-if="pending" class="chrome-button" type="button" @click="request?.abort()">
           Stop
         </button>
@@ -296,7 +300,7 @@ progress {
   background: var(--color-user-bg);
   color: var(--color-user-text);
 }
-.transcript strong {
+.speaker {
   display: block;
   font-weight: 600;
 }

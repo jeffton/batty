@@ -7,13 +7,22 @@ import { Type } from "typebox";
 import { verifyAuthToken } from "./auth";
 import { createLoginRateLimiter } from "./login-rate-limit";
 import { createMaintenanceChat, type MaintenanceMessage } from "./maintenance-chat";
-import { readMaintenance } from "./maintenance-state";
+import { readMaintenance, type MaintenanceState } from "./maintenance-state";
 import { ANTIGRAVITY } from "./external-models";
 import { readStoredOptions } from "./options";
 import { PasskeyAuthService } from "./passkeys";
 import { registerLoginRoutes, requestOrigin } from "./routes/auth";
 
 const agyOffline = "Chat is unavailable while Batty’s Antigravity runner is offline.";
+
+class MaintenanceAccessError extends Error {
+  constructor(
+    readonly status: 401 | 409,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 export async function createMaintenanceApp(
   root: string,
@@ -107,32 +116,37 @@ export async function createMaintenanceApp(
     },
     async (request, reply) => {
       const token = request.cookies[config.cookieName];
-      if (!isOwner(token)) return reply.code(401).send({ error: "Sign in with your passkey" });
-      const state = await readMaintenance(root);
-      if (!state || state.id !== request.body.id)
-        return reply.code(409).send({ error: "This maintenance session ended" });
-      if (state.model.provider === ANTIGRAVITY) return reply.code(503).send({ error: agyOffline });
-      const { messages } = request.body;
-      if (messages.at(-1)?.role !== "user")
-        return reply.code(400).send({ error: "A question is required" });
+      const requireAccess = async () => {
+        const current = await readMaintenance(root);
+        if (!isOwner(token)) throw new MaintenanceAccessError(401, "Sign in with your passkey");
+        if (current?.id !== request.body.id)
+          throw new MaintenanceAccessError(409, "This maintenance session ended");
+        return current;
+      };
       const abort = new AbortController();
       const disconnect = () => abort.abort();
       reply.raw.once("close", disconnect);
+      let state: MaintenanceState | undefined;
       try {
-        const answer = await chat.answer(state.id, state.model, messages, abort.signal);
-        if (!isOwner(token))
-          return reply.code(401).send({ error: "Sign in again with your passkey" });
-        if ((await readMaintenance(root))?.id !== state.id)
-          return reply.code(409).send({ error: "This maintenance session ended" });
+        state = await requireAccess();
+        if (state.model.provider === ANTIGRAVITY)
+          return reply.code(503).send({ error: agyOffline });
+        const { messages } = request.body;
+        if (messages.at(-1)?.role !== "user")
+          return reply.code(400).send({ error: "A question is required" });
+        const answer = await chat.answer(state, messages, abort.signal, requireAccess);
+        await requireAccess();
         return { answer };
       } catch (error) {
         if (abort.signal.aborted) return;
+        if (error instanceof MaintenanceAccessError)
+          return reply.code(error.status).send({ error: error.message });
         request.log.warn(
           {
             name: (error as Error)?.name,
             code: (error as NodeJS.ErrnoException)?.code,
-            provider: state.model.provider,
-            model: state.model.modelId,
+            provider: state?.model.provider,
+            model: state?.model.modelId,
           },
           "Maintenance chat failed",
         );

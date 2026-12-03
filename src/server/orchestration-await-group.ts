@@ -61,6 +61,14 @@ function reportKey(target: AwaitTarget, parentId: ConversationId) {
     : `batty-report:${target.assignmentId}`;
 }
 
+function groupKey(parentId: ConversationId, owner: TaskId | undefined, targets: AwaitTarget[]) {
+  return `await-group:${JSON.stringify([
+    parentId,
+    owner ?? null,
+    targets.map((target) => reportKey(target, parentId)).sort(),
+  ])}`;
+}
+
 async function reserveResults(
   tx: Tx,
   targets: AwaitTarget[],
@@ -233,39 +241,50 @@ export function createAwaitGroup(services: OrchestrationServices) {
             owned: worker.parentId === api.conversationId,
           });
         }
-        const reports = await Promise.all(
-          targets.map((target) =>
-            target.owned
-              ? tx.submissionByRequest(api.conversationId, reportKey(target, api.conversationId))
-              : undefined,
-          ),
-        );
-        const completion = isMain
-          ? undefined
-          : (await tx.doc(WorkerDoc, api.conversationId)).completion;
+        const parentId = api.conversationId;
+        const completion = isMain ? undefined : (await tx.doc(WorkerDoc, parentId)).completion;
         if (!isMain && (!completion || completion.retiring))
           throw new Error("Cannot await while the assignment is stopping");
-        const waiter = waiting
-          ? await tx.createTask(
+        const cohort = await tx.doc(
+          DeliveryRecord,
+          groupKey(parentId, completion?.owner, targets),
+          {},
+        );
+        const prior = cohort.groupWaiter;
+        const previous = prior === undefined ? undefined : await tx.task(prior);
+        const pending =
+          previous && previous.state.status !== "terminal" && !previous.abortRequested;
+        const joined =
+          !pending && prior !== undefined
+            ? await tx.submissionByRequest(parentId, `batty-join-group:${prior}`)
+            : undefined;
+        // A queued continuation is already durable; a cancelled reread must not replace it.
+        let waiter = pending || joined?.status === "queued" ? prior : undefined;
+        if (waiter === undefined) {
+          const reports = await Promise.all(
+            targets.map((target) =>
+              target.owned
+                ? tx.submissionByRequest(parentId, reportKey(target, parentId))
+                : undefined,
+            ),
+          );
+          if (waiting) {
+            waiter = await tx.createTask(
               AwaitGroup,
-              {
-                parentId: api.conversationId,
-                targets,
-                ...(completion ? { owner: completion.owner } : {}),
-              },
+              { parentId, targets, ...(completion ? { owner: completion.owner } : {}) },
               completion
                 ? { ownership: { kind: "task", taskId: completion.owner } }
                 : { ownership: { kind: "conversation" }, background: true },
-            )
-          : undefined;
-        if (completion && waiter !== undefined) {
-          completion.waits[`group:${api.taskId}`] = waiter;
-          current.joinParents ??= {};
-          current.joinParents[String(api.conversationId)] = (
-            await tx.doc(LiveDoc, api.conversationId)
-          ).run!.inputs[0]!;
+            );
+            cohort.groupWaiter = waiter;
+            if (completion) completion.waits[`group:${waiter}`] = waiter;
+          }
+          await reserveResults(tx, targets, parentId, waiter ?? api.taskId, reports);
         }
-        await reserveResults(tx, targets, api.conversationId, waiter ?? api.taskId, reports);
+        if (completion && waiter !== undefined) {
+          current.joinParents ??= {};
+          current.joinParents[String(parentId)] = (await tx.doc(LiveDoc, parentId)).run!.inputs[0]!;
+        }
         receipt.awaitGroup = { targets, ...(waiter === undefined ? {} : { waiter }) };
       }, ctx);
       group = (await api.snapshot(DeliveryRecord, receiptKey, ctx))!.awaitGroup!;

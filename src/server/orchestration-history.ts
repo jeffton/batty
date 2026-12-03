@@ -42,6 +42,7 @@ export const DeliveryRecord = defineDocFamily<
     call?: { workerId: string; taskId: TaskId<string> };
     join?: TaskId;
     awaitGroup?: AwaitGroupRecord;
+    groupWaiter?: TaskId<null>;
     joinConsumed?: boolean;
     joinPresentationTask?: TaskId;
     presentation?: MessagePresentation & Record<string, JsonValue>;

@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool, type Conversation } from "@earendil-works/pi-durable";
@@ -9,6 +9,7 @@ import { WorkerDoc } from "./orchestration-state";
 import { orchestrationHistory } from "./orchestration-test-history";
 import { decodeRuntimeNotice } from "./runtime-notices";
 import { AwaitGroupResults } from "./orchestration-await-group";
+import type { createWorkers } from "./orchestration-workers";
 
 const call = (name: string, args: Record<string, JsonValue>) =>
   fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
@@ -23,7 +24,7 @@ const groupResults = async (conv: Conversation) =>
   });
 
 for (const parent of ["main", "worker"] as const) {
-  test(`${parent} keeps one durable barrier across steer, restart and stopped member`, async () => {
+  test(`${parent} reuses a durable barrier across reports, concurrent calls, and restart`, async () => {
     const { open, registry, faux, orchestration } = await fixture(20000, () => {});
     const firstGate = Promise.withResolvers<void>();
     const secondGate = Promise.withResolvers<void>();
@@ -87,7 +88,9 @@ for (const parent of ["main", "worker"] as const) {
     let firstId = "";
     let secondId = "";
     let outerId = "";
-    let groupAttempts = 0;
+    const pendingIds = () => [secondId, firstId, ...(parent === "main" ? [remoteId] : [])];
+    const join = (sessionIds: string[]) =>
+      fauxToolCall("subagent", { action: "await", sessionIds });
     faux.setResponses(
       Array.from({ length: 75 }, () => (request) => {
         const last = request.messages.findLast((message) => message.role !== "system")!;
@@ -113,30 +116,45 @@ for (const parent of ["main", "worker"] as const) {
           if (text.includes("stop group member"))
             return subagent({ action: "stop", sessionId: secondId });
           if (text.includes("reuse after terminal"))
-            return subagent({ action: "await", sessionIds: [secondId, firstId] });
+            return subagent({ action: "await", sessionIds: [firstId, secondId] });
+          if (text.includes("group member progress"))
+            return fauxAssistantMessage([join(pendingIds()), join(pendingIds().reverse())], {
+              stopReason: "toolUse",
+            });
+          if (text.includes("rejoin after restart"))
+            return subagent({ action: "await", sessionIds: pendingIds() });
+          if (text.includes("observe groups independently"))
+            return fauxAssistantMessage([join(pendingIds()), join([secondId])], {
+              stopReason: "toolUse",
+            });
+          if (text.includes("resume group member"))
+            return subagent({
+              action: "resume",
+              sessionId: firstId,
+              prompt: "replace first member assignment",
+            });
           if (text.includes("steering seen by owner") || text.includes("unrelated user message"))
             return answer("responsive while waiting");
           if (text.includes("[subagent await group result]")) return answer("both members settled");
         }
         if (last.role === "toolResult" && last.toolName === "hold_member")
+          return subagent({ action: "report", prompt: "group member progress" });
+        if (last.role === "toolResult" && text.includes("Reported to parent"))
           return answer("first member original result");
         if (last.role === "toolResult" && text.includes("Started. Session ID:")) {
           const id = /Session ID: (\d+)/.exec(text)![1]!;
-          const transcript = JSON.stringify(request.messages);
-          if (parent === "worker" && !transcript.includes("group member one")) {
+          if (parent === "worker" && !outerId) {
             outerId = id;
             return answer("outer started");
           }
-          if (!transcript.includes("group member two")) {
+          if (!firstId) {
             firstId = id;
             return subagent({ action: "run", prompt: "group member two" });
           }
-          secondId = id;
-          groupAttempts++;
-          return subagent({
-            action: "await",
-            sessionIds: [secondId, firstId, firstId, ...(parent === "main" ? [remoteId] : [])],
-          });
+          if (!secondId) {
+            secondId = id;
+            return subagent({ action: "await", sessionIds: [...pendingIds(), firstId] });
+          }
         }
         return answer("noted");
       }),
@@ -155,26 +173,34 @@ for (const parent of ["main", "worker"] as const) {
           "Awaiting all subagents",
         );
       });
-      if (parent === "worker") {
-        const completion = (await harness.snapshot(WorkerDoc, (await recipient()).id, context))!
-          .completion!;
-        expect(Object.keys(completion.waits)).toHaveLength(1);
-      }
+      const allGroupTasks = () =>
+        harness.commit((tx) => tx.scanTasks({ kind: "batty.await-group" }, 6), context);
+      const awaited = async () => {
+        const messages = (await (await recipient()).context(context)).messages;
+        return messages.filter(
+          (message) =>
+            message.role === "toolResult" &&
+            JSON.stringify(message.content).includes("Awaiting all subagents"),
+        ).length;
+      };
       firstGate.resolve();
       const worker = (await orchestrationHistory(harness))!.workers[firstId]!;
       await harness.waitForTask(worker.active!, context);
+      await until(async () => (await awaited()) === 3);
       await (await recipient()).waitForIdle(context);
+      const page = await allGroupTasks();
+      expect(page.items).toHaveLength(1);
+      if (parent === "worker") {
+        const completion = (await harness.snapshot(WorkerDoc, (await recipient()).id, context))!
+          .completion!;
+        expect(Object.values(completion.waits)).toEqual([page.items[0]!.id]);
+      }
       expect(await groupResults(await recipient())).toEqual([]);
       expect(JSON.stringify((await (await recipient()).context(context)).messages)).not.toContain(
         "first member original result",
       );
 
       if (parent === "main") {
-        const page = await harness.commit(
-          (tx) => tx.scanTasks({ kind: "batty.await-group" }, 2),
-          context,
-        );
-        expect(page.items).toHaveLength(1);
         remoteGate.resolve();
         await until(
           async () =>
@@ -183,18 +209,6 @@ for (const parent of ["main", "worker"] as const) {
             ]?.status === "completed",
         );
         peerAvailable = false;
-      } else {
-        expect(
-          await orchestration.nodeCommand("replacement-fixture", "replace-first", {
-            action: "resume",
-            sessionId: firstId,
-            prompt: "replace first member assignment",
-          }),
-        ).not.toMatchObject({ isError: true });
-        await until(
-          async () =>
-            (await orchestrationHistory(harness)).workers[firstId]!.active !== worker.active,
-        );
       }
       await harness.close(context);
       ({ harness, main } = await open());
@@ -205,15 +219,38 @@ for (const parent of ["main", "worker"] as const) {
           "responsive while waiting",
         ),
       );
+      await put(await recipient(), "rejoin after restart");
+      expect(await awaited()).toBe(4);
+      expect((await allGroupTasks()).items.map((task) => task.id)).toEqual([page.items[0]!.id]);
       expect(await groupResults(await recipient())).toEqual([]);
+      if (parent === "worker") {
+        await put(main, "observe groups independently");
+        expect((await allGroupTasks()).items).toHaveLength(3);
+        await put(main, "resume group member");
+        await until(async () =>
+          (await (await recipient()).context(context)).messages.some(
+            (message) =>
+              message.role === "user" &&
+              decodeRuntimeNotice(message.content)?.text ===
+                `[subagent ${firstId} result]\nnewer unrelated assignment`,
+          ),
+        );
+      }
       await put(main, "stop group member");
       await until(async () => (await groupResults(await recipient())).length === 1);
       await (await recipient()).waitForIdle(context);
       expect(await groupResults(await recipient())).toEqual([
         `[subagent await group result]\nSubagent aborted. Session ID: ${secondId}\n\nStopped.\n\nSubagent completed. Session ID: ${firstId}\n\nfirst member original result${parent === "main" ? `\n\nSubagent completed. Session ID: ${remoteId}\n\nremote result retained offline` : ""}`,
       ]);
-      expect(groupAttempts).toBe(1);
-      if (parent === "main") {
+      if (parent === "worker") {
+        await until(async () => (await groupResults(main)).length === 2);
+        expect(await groupResults(main)).toEqual(
+          expect.arrayContaining([
+            `[subagent await group result]\nSubagent aborted. Session ID: ${secondId}\n\nStopped.`,
+            `[subagent await group result]\nSubagent aborted. Session ID: ${secondId}\n\nStopped.\n\nSubagent completed. Session ID: ${firstId}\n\nfirst member original result`,
+          ]),
+        );
+      } else {
         expect(remoteReads).toBe(1);
         await put(main, "reuse after terminal");
         const tool = (await main.context(context)).messages.findLast(
@@ -221,7 +258,11 @@ for (const parent of ["main", "worker"] as const) {
         )!;
         expect(tool).toMatchObject({
           isError: false,
-          content: [{ text: expect.stringContaining("first member original result") }],
+          content: [
+            {
+              text: `Subagent completed. Session ID: ${firstId}\n\nfirst member original result\n\nSubagent aborted. Session ID: ${secondId}\n\nStopped.`,
+            },
+          ],
         });
         expect(await groupResults(main)).toHaveLength(1);
       }
@@ -233,3 +274,130 @@ for (const parent of ["main", "worker"] as const) {
     }
   }, 15000);
 }
+
+test.each(["local", "remote"])(
+  "a repeated %s await races the queued completion only once",
+  async (location) => {
+    const { open, registry, faux, orchestration } = await fixture();
+    const childGate = Promise.withResolvers<void>();
+    const repeatGate = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const tool = orchestration.extension.tools!.find(
+      (candidate) => candidate.name === "subagent",
+    ) as ReturnType<typeof createWorkers>["subagent"];
+    const execute = tool.execute;
+    const remote = location === "remote";
+    const remoteId = "remote:peer:43";
+    let awaits = 0;
+    const holdRepeat = async () => {
+      if (++awaits !== 2) return;
+      held.resolve();
+      await repeatGate.promise;
+    };
+    if (remote)
+      orchestration.setRemoteWorkers({
+        list: () => [],
+        workspaces: async () => [],
+        command: async () => {
+          throw new Error("unrelated command");
+        },
+        join: async () => {
+          throw new Error("unexpected single join");
+        },
+        awaitTarget: async (sessionId) => {
+          await holdRepeat();
+          return { sessionId, node: "peer", assignmentId: "430", owned: true };
+        },
+        waitForAssignment: async () => {
+          await childGate.promise;
+          return { status: "completed", text: "remote member finished" };
+        },
+      });
+    const paused = remote
+      ? undefined
+      : vi
+          .spyOn(tool, "execute")
+          .mockImplementation(async (...args: Parameters<typeof execute>) => {
+            if (args[0].action === "await") await holdRepeat();
+            return execute(...args);
+          });
+    registry.install(
+      defineExtension({
+        name: "await-group-queued-result",
+        tools: [
+          defineTool({
+            name: "hold_child",
+            description: "Hold the member until the repeated await is running",
+            parameters: Type.Object({}),
+            replay: "safe",
+            execute: async () => {
+              await childGate.promise;
+              return { output: [{ type: "text", text: "released" }] };
+            },
+          }),
+        ],
+      }),
+    );
+    let childId: string;
+    faux.setResponses(
+      Array.from({ length: 20 }, () => (request) => {
+        const last = request.messages.findLast((message) => message.role !== "system")!;
+        const text = JSON.stringify(last.content);
+        if (last.role === "user" && text.includes("start race"))
+          return subagent({ action: "run", prompt: "held race member" });
+        if (last.role === "user" && text.includes("held race member"))
+          return call("hold_child", {});
+        if (last.role === "toolResult" && last.toolName === "hold_child")
+          return answer("member finished");
+        if (last.role === "toolResult" && text.includes("Started. Session ID:")) {
+          childId = /Session ID: (\d+)/.exec(text)![1]!;
+          return subagent({
+            action: "await",
+            sessionIds: remote ? [childId, remoteId] : [childId],
+          });
+        }
+        if (last.role === "user" && text.includes("reread result"))
+          return subagent({
+            action: "await",
+            sessionIds: remote ? [childId, remoteId] : [childId],
+          });
+        return answer("done");
+      }),
+    );
+    const { harness, main } = await open();
+    try {
+      await put(main, "start race");
+      const {
+        items: [waiter],
+      } = await harness.commit((tx) => tx.scanTasks({ kind: "batty.await-group" }, 1), context);
+      const reread = put(main, "reread result");
+      await held.promise;
+      childGate.resolve();
+      await harness.waitForTask(waiter!.id, context);
+      const submission = () =>
+        harness.commit(
+          (tx) => tx.submissionByRequest(main.id, `batty-join-group:${waiter!.id}`),
+          context,
+        );
+      expect((await submission())?.status).toBe("queued");
+      repeatGate.resolve();
+      await reread;
+      const localResult = `Subagent completed. Session ID: ${childId!}\n\nmember finished`;
+      await until(async () => (await submission())?.status === "done");
+      expect(await groupResults(main)).toEqual([
+        `[subagent await group result]\n${localResult}${
+          remote ? `\n\nSubagent completed. Session ID: ${remoteId}\n\nremote member finished` : ""
+        }`,
+      ]);
+      const page = await harness.commit(
+        (tx) => tx.scanTasks({ kind: "batty.await-group" }, 2),
+        context,
+      );
+      expect(page.items).toHaveLength(1);
+    } finally {
+      childGate.resolve();
+      repeatGate.resolve();
+      paused?.mockRestore();
+    }
+  },
+);

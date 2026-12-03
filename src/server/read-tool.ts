@@ -8,6 +8,8 @@ export function createBattyReadTool(cwd: string) {
   const native = createReadToolDefinition(cwd);
   return {
     ...native,
+    description:
+      "Read a text file or image (JPG, PNG, GIF, WebP, BMP). Images are returned to the model for inspection, not attached to replies. Text is truncated to 2000 lines or 50KB by default; use offset and limit to read more.",
     execute: async (...args: Parameters<typeof native.execute>) => {
       const result = await native.execute(...args);
       const [, input] = args;

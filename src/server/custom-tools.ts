@@ -284,7 +284,7 @@ export function createSitesTool({
     name: "sites",
     label: "Sites",
     description:
-      "Create, delete, and configure hosted HTML sites. Create returns a directory and a site ref.",
+      "Create, delete, and configure hosted HTML sites. Create returns a directory and a site: artifact ref for the live site.",
     promptSnippet: "Create interactive HTML sites.",
     promptGuidelines: [
       "Call create to allocate a site directory, then use write/edit tools to create index.html and its assets there.",
@@ -347,7 +347,8 @@ export function createImportFilesTool({
   return {
     name: "import_files",
     label: "Import Files",
-    description: "Import immutable local file snapshots and return file refs.",
+    description:
+      "Snapshot local files and return immutable file: artifact refs. Does not attach them to a reply.",
     promptSnippet: "Import immutable file artifacts.",
     parameters: ImportFilesToolSchema,
     execute: async (toolCallId, params, _signal, _onUpdate, ctx) => {

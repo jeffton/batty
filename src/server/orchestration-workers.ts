@@ -445,7 +445,7 @@ export function createWorkers(
       "Run, await, queue, resume, steer, or stop workers. Start independent workers before awaiting them. Await one with sessionId or all with sessionIds in one call; workers can await only direct children.",
       "workspaces discovers local and remote workspaces, models, and defaults. Use nodeId to start remotely. inspect reads the latest report or result without joining.",
       "Send input files on run, queue, resume, or steer as files: [{path: '…'}] or [{ref: 'file:…'}]. Limit: 32 files, 100 MiB total.",
-      "Workers use report with prompt to update their parent without ending the assignment. Ordinary commentary stays local. Attachment markers in messages select existing refs; only files cross installations.",
+      "Workers use report with prompt to update their parent without ending the assignment. Set artifactRefs to explicitly attach file: or site: artifacts to that report. Ordinary commentary stays local. Only files cross installations.",
     ].join(" "),
     replay: "safe" as const,
     parameters: Type.Object({
@@ -493,10 +493,18 @@ export function createWorkers(
             Type.Object({ path: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
             Type.Object({ ref: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
           ]),
-          { minItems: 1, maxItems: 32 },
+          {
+            minItems: 1,
+            maxItems: 32,
+            description: "Input files for run, queue, resume, or steer.",
+          },
         ),
       ),
-      artifactRefs: Type.Optional(Type.Array(Type.String())),
+      artifactRefs: Type.Optional(
+        Type.Array(Type.String(), {
+          description: "Artifact refs (file: or site:) attached to a worker report for its parent.",
+        }),
+      ),
       browserId: Type.Optional(Type.String()),
       prompt: Type.Optional(Type.String()),
       model: Type.Optional(

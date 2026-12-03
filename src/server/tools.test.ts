@@ -194,11 +194,12 @@ describe("durable tool bridge", () => {
     const names = tools.extension.tools!.map((tool) => tool.name);
     expect(names.every((name) => /^[a-z][a-z0-9_]*$/.test(name))).toBe(true);
     const discovered = await run(
-      'return { names: (await searchTools("import_files", {namespace: "import_"})).map(tool => tool.name).sort(), declaration: await describeTool("web_search") }',
+      'return { names: (await searchTools("import_files", {namespace: "import_"})).map(tool => tool.name).sort(), artifacts: (await searchTools("artifact")).map(tool => tool.name), declaration: await describeTool("web_search") }',
     );
     expect(discovered.isError).toBe(false);
     expect(JSON.parse(discovered.content[0].text)).toMatchObject({
       names: ["import_files"],
+      artifacts: expect.arrayContaining(["import_files", "sites"]),
       declaration: expect.stringContaining("web_search"),
     });
     const invoked = await run('return await tools.web_search({action: "content"})');

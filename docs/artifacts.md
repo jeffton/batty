@@ -4,17 +4,17 @@ The Sites button opens the most recently viewed local site, or the newest site i
 
 Files are available from their messages, including worker reports. Text files open in a read-only code view, with wrap and full download. Diffs and live browsers stay on messages.
 
-Use `import_files` or `sites` with `action: "create"` to get refs. To attach them to a message, place the selection on its own line. It works in user messages, agent assignments and reports, commentary, final replies, and scheduled messages.
+`import_files` snapshots local files and returns `file:` artifact refs. `sites` with `action: "create"` returns a `site:` artifact ref for the live site. `read` gives the model an image to inspect; it does not attach it to a reply. To attach them to a message, place the selection on its own line. Agents put the selection before any caption. It works in user messages, agent assignments and reports, commentary, final replies, and scheduled messages.
 
 ```text
 <batty-attachments>{"artifactRefs":["file:<id>","site:<id>"]}</batty-attachments>
 ```
 
-In a worker report, the `artifactRefs` tool argument also selects attachments. The parent sees those refs, but must select them again in the reply that delivers them to the user. A selection can include `browserId` for a live browser in the current workspace; it does not start a browser or extend its lifetime. Markers in code examples are displayed as text.
+In `subagent`, use `files` for worker inputs and `artifactRefs` to attach outputs to a report. The parent must select the intended refs in the user-facing reply; nothing is forwarded automatically. A selection can include `browserId` for a live browser in the current workspace; it does not start a browser or extend its lifetime. Markers in code examples are displayed as text.
 
 Batty replaces selection markers with attachment cards. In the model context, Batty reports actual deliveries separately from reply text, including when looking up an archived reply with text. The delivery metadata contains attachment names, not selection markers, links, or payloads.
 
-Only selected files cross installations. File refs also work as explicit inputs to a worker assignment.
+Only selected files cross installations.
 
 ## Restoring a pre-migration backup
 

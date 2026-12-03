@@ -3,7 +3,8 @@ import { Type } from "typebox";
 export const SitesToolSchema = Type.Object(
   {
     action: StringEnum(["create", "delete", "function", "delete_function"] as const, {
-      description: "Create/delete a site, or register/remove a site-scoped backend function.",
+      description:
+        "Create a site and get its site: artifact ref, delete a site, or manage its backend functions.",
     }),
     functionName: Type.Optional(
       Type.String({ description: "Backend function name for function/delete_function." }),
@@ -81,7 +82,7 @@ export const ImportFilesToolSchema = Type.Object(
   {
     paths: Type.Array(Type.String({ description: "Path to a file to import." }), {
       minItems: 1,
-      description: "Files to snapshot and return as artifact refs.",
+      description: "Files to snapshot and return as file: artifact refs.",
     }),
   },
   {

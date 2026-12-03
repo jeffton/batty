@@ -272,6 +272,10 @@ Pi Durable 1.4 migrates SQLite to schema 2 on open, rebuilding the task table at
 
 Schema 2 cannot be opened by Pi Durable 1.3 or earlier. Rolling back across this boundary requires stopping the service and restoring the verified pre-migration database, including handling its WAL/SHM files while no process has the database open. That restore also discards work committed after the backup; changing only the release symlink is insufficient.
 
+The first startup after the OptChat worker-packet upgrade converts every saved worker packet, including workers that have not resumed. The runtime lock excludes another writer, and the checkpoint is stored in the same database. Startup resumes a partial conversion before resuming tasks or serving requests. This updates cached worker prompts, not original messages, attachment receipts, search IDs, or workspace and assignment records. Pre-snapshot bare trees retain their displayed text and ID range. They did not store a generation or a cutoff for omitted messages, so grouped zoom uses the main generation at the start of migration, without extending the displayed range.
+
+Restore a full old snapshot on an isolated instance and run the matching Pi/artifact schema upgrades first. If a later Batty release has retired the worker-packet migration, start the first release that contains it against that restored database before starting the later release. The migration is scoped to the complete restored database; do not graft old worker documents into a database already marked migrated.
+
 Sleeping tasks retain their checkpoint and deadline without holding an invocation. Five consecutive crash-interrupted restarts without a new commit park a task with `restart_limit`; clean shutdowns do not count. Runtime reports log the task identity and reason. Inspect the cause before explicitly retrying a parked task through `Harness.retryTask()`; no automatic retry bypasses this guard.
 
 ## Codemode task receipts

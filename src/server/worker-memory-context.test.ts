@@ -5,6 +5,7 @@ import { WorkerDoc } from "./orchestration";
 import { WorkerMemory } from "./memory-documents";
 import { fixture, cleanup } from "./memory-test-fixture";
 import { isMainMemoryView } from "./main-memory-policy";
+import { migrateWorkerMemory } from "./worker-memory-migration";
 import type { Message } from "@earendil-works/pi-ai";
 
 test.each([false, true])(
@@ -38,6 +39,7 @@ test.each([false, true])(
           tail: JSON.stringify([{ role: "user", content: historical, timestamp: 1 }]),
         });
     }, context);
+    await migrateWorkerMemory(state.harness, state.storage, state.main.id, context);
     await worker.configure({ model: { provider: "faux", modelId: "faux-1" } }, context);
     let requests = 0;
     f.faux.setResponses([
@@ -67,7 +69,9 @@ test.each([false, true])(
     ).wait(context);
     expect(settled.status).toBe("done");
     expect(requests).toBe(1);
-    expect((await state.harness.snapshot(WorkerMemory, worker.id, context))!.tail).toBeUndefined();
+    expect(await state.harness.snapshot(WorkerMemory, worker.id, context)).not.toHaveProperty(
+      "tail",
+    );
     expect(
       (await state.main.entries({}, 100, undefined, context)).items.some((entry) =>
         entry.model?.some((message) => message.role === "user" && message.content === historical),

@@ -65,6 +65,7 @@ import { networkAvailable, recoverNetwork } from "./network-recovery";
 import { MODEL_STREAM_IDLE_TIMEOUT_MS, withModelStreamTimeout } from "./model-stream-timeout";
 import { RemoteWorkers, parseRemoteSession, remoteSessionId } from "./remote-workers";
 import { createMemory, type MemoryConfig } from "./memory";
+import { migrateWorkerMemory } from "./worker-memory-migration";
 import { createResources } from "./resources";
 import type {
   SessionState,
@@ -260,6 +261,7 @@ export class Runtime {
     const main = await harness.root(context, {
       agent: { ...defaultAgentModel(config), cwd },
     });
+    await migrateWorkerMemory(harness, storage, main.id, context);
     resources.bindMain(main.id);
     // Main uses the installed extensions' tools. Older MCP discovery persisted a
     // fixed allowlist, which otherwise hides tools added by later releases.

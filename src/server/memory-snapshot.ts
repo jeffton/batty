@@ -8,8 +8,7 @@ export function snapshotView(view: string, snapshot: MemorySnapshot) {
 }
 
 // Workers inherit the prepared tree, not main's native pending messages.
-// Pending originals stay searchable/zoomable, including their images. This also
-// migrates persisted packets that inlined large raw subagent/artifact reports.
+// Pending originals stay searchable and zoomable, including their images.
 export function workerMemoryView(view: string, snapshot: MemorySnapshot) {
   const tree = view.slice(0, view.indexOf("\n</chat>") + "\n</chat>".length);
   const pending =
@@ -20,7 +19,7 @@ export function workerMemoryView(view: string, snapshot: MemorySnapshot) {
 }
 
 export function snapshotFromView(view: string): MemorySnapshot | undefined {
-  const metadata = /\n<!-- batty-optchat:(.*?) -->$/.exec(view);
+  const metadata = /\n<!-- batty-optchat:(\{.*\}) -->$/.exec(view);
   return metadata ? JSON.parse(metadata[1]!) : undefined;
 }
 

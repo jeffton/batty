@@ -105,7 +105,8 @@ if (( was_loaded )); then stop_agent; fi
 switch_release "$release"
 cp "$release/agent.plist" "$plist"
 launchctl bootstrap "$domain" "$plist"
-for attempt in {1..60}; do
+# Like Linux activation, allow durable data migrations before the listener opens.
+for attempt in {1..300}; do
   response=$(curl --fail --silent --max-time 2 --noproxy '*' "http://$host:$port/healthz" || true)
   if [[ -n "$response" ]] && health_matches_expected "$response" "$revision"; then
     start_https

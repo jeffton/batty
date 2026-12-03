@@ -42,7 +42,7 @@ export async function fixture(model?: { contextWindow: number; maxTokens: number
       agent: { model: { provider: "faux", modelId: "faux-1" } },
     });
     await memory.bind(harness, main, storage);
-    return { memory, harness, main, registry };
+    return { memory, harness, main, registry, storage };
   };
   return { open, faux, models, compressions: () => compressions };
 }

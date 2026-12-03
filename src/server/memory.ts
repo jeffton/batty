@@ -690,7 +690,6 @@ export function createMemory(config: MemoryConfig, models: Models) {
         return {
           view: workerMemoryView(captured.view, captured.snapshot),
           snapshot: captured.snapshot,
-          attachments: [],
         };
       }),
     readyArchive: async (maximum, context) =>

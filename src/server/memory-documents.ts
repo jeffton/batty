@@ -34,15 +34,9 @@ export const SessionMemory = defineDoc<{
   initial: emptySessionMemory,
 });
 
-export const WorkerMemory = defineDoc<{
-  view: string | null;
-  attachments?: (
-    | { type: "text"; text: string }
-    | { type: "image"; data: string; mimeType: string }
-  )[];
-  snapshot?: MemorySnapshot;
-  tail?: string;
-}>({
+export type WorkerMemoryPacket = { view: string | null; snapshot?: MemorySnapshot };
+
+export const WorkerMemory = defineDoc<WorkerMemoryPacket>({
   kind: "batty.worker-memory",
   checkpointWhen: () => false,
   version: 1,

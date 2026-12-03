@@ -101,7 +101,8 @@ try {
     Start-Service $ServiceName
     $expectedBuild = (Get-Content (Join-Path $ReleasePath 'BUILD_ID') -Raw).Trim()
     $healthy = $false
-    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    # Like Linux activation, allow durable data migrations before the listener opens.
+    for ($attempt = 0; $attempt -lt 300; $attempt++) {
         try {
             $health = Invoke-RestMethod "http://127.0.0.1:$port/healthz" -TimeoutSec 2
             if ($health.ok -and $health.buildId -eq $expectedBuild) { $healthy = $true; break }

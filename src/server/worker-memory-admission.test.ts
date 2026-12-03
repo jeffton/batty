@@ -21,6 +21,7 @@ import { WorkerMemory } from "./memory-documents";
 import { isMainMemoryView } from "./main-memory-policy";
 import { snapshotFromView, workerMemoryView } from "./memory-snapshot";
 import { cleanup } from "./memory-test-fixture";
+import { migrateWorkerMemory } from "./worker-memory-migration";
 
 const image = {
   type: "image" as const,
@@ -112,7 +113,7 @@ async function fixture(options: { native?: boolean; largeOverview?: boolean } = 
       await memory.close();
     };
     cleanup.push(close);
-    return { memory, main, harness, close };
+    return { memory, main, harness, storage, close };
   };
   return {
     open,
@@ -216,6 +217,7 @@ test.each([false, true])(
         context,
       );
     }
+    await migrateWorkerMemory(state.harness, state.storage, state.main.id, context);
     // Seed actual durable provider accounting for the obsolete oversized prefix.
     const previous = fauxAssistantMessage("Previous heartbeat progress: sources collected", {
       timestamp: 1000,

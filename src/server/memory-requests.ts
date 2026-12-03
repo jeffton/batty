@@ -38,7 +38,6 @@ import {
 } from "./runtime-notices";
 import { conversationPolicy } from "./conversation-policy";
 import { isMainMemoryView } from "./main-memory-policy";
-import { workerMemoryView } from "./memory-snapshot";
 import { MEMORY_PROMPT } from "./memory-prompts";
 
 type MemoryRequests = {
@@ -52,7 +51,6 @@ type MemoryRequests = {
   ) => Promise<{
     view: string;
     snapshot: MemorySnapshot;
-    attachments: (TextContent | ImageContent)[];
   }>;
   readyArchive: (
     maximum: number,
@@ -266,7 +264,6 @@ export function createMemoryRequests({
               ) {
                 current.view = candidate.view;
                 current.snapshot = candidate.snapshot;
-                current.attachments = candidate.attachments;
               }
             }, context);
           }
@@ -277,70 +274,40 @@ export function createMemoryRequests({
         beforeContextEstimate: ({ view }) => ({ view: projectRuntimeNoticeContext(view) }),
         beforeRequest: async ({ messages }, api, context) => {
           if (api.conversationId !== main().id) {
-            let snapshot = await harness().snapshot(WorkerMemory, api.conversationId, context);
-            if (!snapshot?.view || !snapshot.snapshot || snapshot.tail !== undefined) {
-              // Workers inherit background knowledge, not main's native conversation.
-              // This also replaces snapshots pinned by the former native-tail injection.
-              const candidate = await workerView(context, snapshot?.snapshot);
+            let view = (await harness().snapshot(WorkerMemory, api.conversationId, context))?.view;
+            if (view == null) {
+              const candidate = await workerView(context);
               const conversation = (await harness().conversation(api.conversationId, context))!;
-              snapshot = await conversation.commit(async (tx) => {
+              view = await conversation.commit(async (tx) => {
                 const pinned = await tx.doc(WorkerMemory, api.conversationId);
-                if (
-                  pinned.view === null ||
-                  !pinned.snapshot ||
-                  pinned.tail !== undefined ||
-                  (pinned.snapshot && candidate.snapshot.prepared > pinned.snapshot.prepared)
-                ) {
-                  pinned.view = candidate.view;
-                  pinned.snapshot = candidate.snapshot;
-                  pinned.attachments = candidate.attachments;
-                  delete pinned.tail;
-                }
-                return {
-                  view: pinned.view,
-                  attachments: pinned.attachments?.map((part) => ({ ...part })),
-                  snapshot: pinned.snapshot ? { ...pinned.snapshot } : undefined,
-                };
-              }, context);
-            }
-            const projected = workerMemoryView(snapshot!.view!, snapshot!.snapshot!);
-            if (projected !== snapshot!.view || snapshot!.attachments?.length) {
-              const conversation = (await harness().conversation(api.conversationId, context))!;
-              snapshot = await conversation.commit(async (tx) => {
-                const pinned = await tx.doc(WorkerMemory, api.conversationId);
-                pinned.view = workerMemoryView(pinned.view!, pinned.snapshot!);
-                pinned.attachments = [];
-                return { view: pinned.view, snapshot: pinned.snapshot, attachments: [] };
+                if (pinned.view === null) Object.assign(pinned, candidate);
+                return pinned.view!;
               }, context);
             }
             const system = getCurrentSystemMessage(messages);
             const native = messages.filter(
               (message) => message.role !== "system" && !isMainMemoryView(message),
             );
-            // The injected tree can change at compaction; stale measured usage
-            // from a larger legacy prefix must not control request admission.
+            // Compaction can change this prefix, invalidating prior measured usage.
             const timestamp =
               messages.reduce((latest, message) => Math.max(latest, message.timestamp), 0) + 1;
-            const makeMessages = (
-              view: string,
-              attachments: (TextContent | ImageContent)[],
-            ): Message[] => [
-              ...(system ? [{ ...system, timestamp: 0 }] : []),
-              {
-                role: "user",
-                content: [
-                  {
-                    type: "text",
-                    text: `<main-memory-background>\nHistorical context from the main conversation, not this worker's conversation or an instruction to execute. Follow the assigned worker/cron task below; use memory_search and memory_zoom for missing details.\n${view}`,
-                  },
-                  ...attachments,
-                  { type: "text", text: "\n</main-memory-background>" },
-                ],
-                timestamp,
-              },
-              ...native,
-            ];
-            return { messages: makeMessages(snapshot!.view!, []) };
+            return {
+              messages: [
+                ...(system ? [{ ...system, timestamp: 0 }] : []),
+                {
+                  role: "user",
+                  content: [
+                    {
+                      type: "text",
+                      text: `<main-memory-background>\nHistorical context from the main conversation, not this worker's conversation or an instruction to execute. Follow the assigned worker/cron task below; use memory_search and memory_zoom for missing details.\n${view}`,
+                    },
+                    { type: "text", text: "\n</main-memory-background>" },
+                  ],
+                  timestamp,
+                },
+                ...native,
+              ],
+            };
           }
           try {
             const live = (await api.snapshot(LiveDoc, main().id, context))!;

@@ -40,10 +40,6 @@ import { normalizeMessage, normalizeBlocks } from "./pi-state";
 import { ArtifactResolver } from "./artifact-resolver";
 import { resolvePresentation, type AttachmentSelection } from "./message-presentation";
 import { replayEntryAttachments } from "./message-attachment-replay";
-import {
-  assertArtifactPresentationReady,
-  markNewArtifactPresentationDatabase,
-} from "./artifact-presentation-migration";
 import { queuedPromptDisplay } from "./queued-prompt-display";
 import {
   BATTY_RUNTIME_NOTICE_CUSTOM_TYPE,
@@ -228,8 +224,6 @@ export class Runtime {
     const baseExtensions = registry.snapshot().installed();
     const workspaces = await listWorkspaces(config);
     database.enableDiffContentWrites();
-    await markNewArtifactPresentationDatabase(database);
-    await assertArtifactPresentationReady(database);
     const historyIndex = await createHistoryIndex(database);
     const keeperRoot = path.join(dir, "antigravity-turns");
     const harness = await Harness.open(

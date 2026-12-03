@@ -16,4 +16,6 @@ Batty replaces selection markers with attachment cards. In the model context, Ba
 
 Only selected files cross installations. File refs also work as explicit inputs to a worker assignment.
 
-Existing instances require the [one-time presentation migration](artifact-presentation-migration.md).
+## Restoring a pre-migration backup
+
+If a backup predates the artifact-presentation migration, convert a separate copy before opening it with current Batty. Use an isolated checkout of `b59f97189c191430488bcb705d8ab93aa8131a50` and its `docs/artifact-presentation-migration.md` for the offline procedure. Keep the original backup unchanged.

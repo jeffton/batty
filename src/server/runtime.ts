@@ -386,7 +386,7 @@ export class Runtime {
     includeHistory = true,
     after?: string,
   ): Promise<SessionState> {
-    if (parseRemoteSession(id)) return this.remotes.state(id, includeHistory, after);
+    if (parseRemoteSession(id)) return this.remotes.state(id, after);
     const conversation = await this.conversation(id);
     const agent = await conversation.agent(context);
     const live = view

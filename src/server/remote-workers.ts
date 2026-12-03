@@ -1,7 +1,4 @@
 import fs from "node:fs/promises";
-import { createWriteStream } from "node:fs";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { snapshotWorkerFiles, workerFileMetadata } from "./worker-files";
 import { RpcError, type RpcContext, type RpcReply } from "../shared/rpc";
 import { createNodeRpcHandler, workerBody } from "./node-rpc";
@@ -11,13 +8,7 @@ import { EventEmitter } from "node:events";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import type {
-  SessionState,
-  UiMessage,
-  RunningSubagent,
-  SessionMessagesPage,
-  SentFileDescriptor,
-} from "../shared/types";
+import type { RunningSubagent } from "../shared/types";
 import { RemoteAccess, type RemoteConnectionCredentials } from "./remote-access";
 import { ReverseConnections } from "./reverse-connections";
 import type {
@@ -37,13 +28,11 @@ import { stateDirPath } from "./options";
 import { encodeRuntimeNotice } from "./runtime-notices";
 import { ArtifactResolver } from "./artifact-resolver";
 import { describePresentation } from "./message-presentation";
-import { nodeSessionEvent } from "./remote-presentation";
+import { RemotePeerTranscript } from "./remote-peer-transcript";
 import {
+  isOriginDelivery,
   parseRemoteSession,
-  projectRemoteSender,
-  refreshTranscriptProjection,
   remoteSessionId,
-  type RemoteMirror as Mirror,
 } from "./remote-transcript-projection";
 import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
 import type { RemoteAwaitTarget } from "./orchestration-await-group";
@@ -53,7 +42,7 @@ import {
   submitRemoteResult,
   waitForRemoteAssignment,
 } from "./remote-await";
-import { storeSentFiles } from "./send-files";
+import { RemoteTranscriptFiles } from "./remote-transcript-files";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 
 export { parseRemoteSession, remoteSessionId } from "./remote-transcript-projection";
@@ -76,6 +65,14 @@ type Assignment = {
   grantId?: string;
 };
 type LocalIndex = { assignments: Assignment[]; origins: Record<string, string> };
+type WorkerStatus = {
+  node: string;
+  session: string;
+  summary: NodeWorkerSummary;
+  after?: string;
+  model?: string;
+  thinkingLevel?: string;
+};
 
 function ownsAssignment(
   assignments: Assignment[],
@@ -93,8 +90,6 @@ function ownsAssignment(
 type NodeDiscovery = NodeOutputs["node.discovery"] & { nodeId: string; label: string };
 type NodeDiscoveryError = { nodeId: string; label: string; error: string };
 type LocalDiscovery = NodeOutputs["node.discovery"] & { label: string };
-
-class PermanentFileImportError extends Error {}
 
 export type NodeCallOptions = { signal?: AbortSignal; body?: ReadableStream<Uint8Array> };
 
@@ -153,11 +148,12 @@ export class RemoteWorkers {
   ) {
     return (await this.requestNode(connection, operation, input, options)).value;
   }
-  private readonly mirrors = new Map<string, Mirror>();
+  private readonly workers = new Map<string, WorkerStatus>();
   private index: LocalIndex = { assignments: [], origins: {} };
   private writes: Promise<void> = Promise.resolve();
   private readonly running = new Map<string, AbortController>();
-  private readonly importedFiles = new Map<string, Promise<SentFileDescriptor>>();
+  private readonly files: RemoteTranscriptFiles;
+  private readonly transcript: RemotePeerTranscript;
   private readonly loops = new Set<Promise<void>>();
   private stopped = false;
   private constructor(
@@ -167,6 +163,12 @@ export class RemoteWorkers {
   ) {
     this.access = access;
     this.reverse = new ReverseConnections(this);
+    this.files = new RemoteTranscriptFiles(this, directory);
+    this.transcript = new RemotePeerTranscript(
+      this,
+      this.files,
+      (id) => this.workers.get(id)?.summary.status,
+    );
   }
 
   static async open(runtime: Runtime) {
@@ -177,15 +179,21 @@ export class RemoteWorkers {
       await RemoteAccess.open(runtime.config.battyDir),
       directory,
     );
-    for (const name of await fs.readdir(directory)) {
+    try {
+      remotes.index = JSON.parse(
+        await fs.readFile(path.join(directory, "assignments.json"), "utf8"),
+      ) as LocalIndex;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const deliveryDirectory = remotes.deliveryDirectory();
+    await fs.mkdir(deliveryDirectory, { recursive: true });
+    for (const name of await fs.readdir(deliveryDirectory)) {
       if (!name.endsWith(".json")) continue;
-      const value = JSON.parse(await fs.readFile(path.join(directory, name), "utf8"));
-      if (name === "assignments.json") remotes.index = value as LocalIndex;
-      else {
-        const mirror = value as Mirror;
-        if (!mirror.syncedTerminal) mirror.error = "Remote connection has not been re-established";
-        remotes.mirrors.set(remoteSessionId(mirror.node, mirror.session), mirror);
-      }
+      const worker = JSON.parse(
+        await fs.readFile(path.join(deliveryDirectory, name), "utf8"),
+      ) as WorkerStatus;
+      remotes.workers.set(remoteSessionId(worker.node, worker.session), worker);
     }
     return remotes;
   }
@@ -207,34 +215,20 @@ export class RemoteWorkers {
           const workers = event.workers;
           if (!workers) return;
           this.changes.emit("catalog", node);
-          for (const worker of workers) {
-            const id = remoteSessionId(node, worker.sessionId);
-            const mirror = this.mirrors.get(id) ?? {
-              node,
-              session: worker.sessionId,
-              summary: worker,
-              messages: [],
-            };
-            const changed =
-              !this.mirrors.has(id) || JSON.stringify(mirror.summary) !== JSON.stringify(worker);
-            mirror.summary = worker;
-            if (worker.status === "running") mirror.syncedTerminal = false;
-            this.mirrors.set(id, mirror);
-            if (this.terminalMirrored(mirror)) {
-              mirror.syncedTerminal = true;
-              this.running.get(`${node}:${worker.sessionId}`)?.abort();
+          await this.recoverSessions(node, controller.signal);
+          for (const summary of workers) {
+            const id = remoteSessionId(node, summary.sessionId);
+            const worker = this.workers.get(id) ?? { node, session: summary.sessionId, summary };
+            const changed = JSON.stringify(worker.summary) !== JSON.stringify(summary);
+            worker.summary = summary;
+            this.workers.set(id, worker);
+            if (this.hasAssignment(worker)) {
+              if (changed) await this.persistDelivery(worker);
+              if (this.terminalDelivered(worker))
+                this.running.get(`${node}:${worker.session}`)?.abort();
+              else this.follow(worker);
             }
-            if (changed) await this.persistMirror(mirror);
-            const assigned = this.index.assignments.some(
-              (item) => item.node === node && item.session === worker.sessionId,
-            );
-            if (
-              worker.status === "running" ||
-              ((assigned || mirror.state) && !mirror.syncedTerminal)
-            )
-              this.follow(mirror);
           }
-          this.changes.emit("change");
           this.changes.emit("tasks");
         },
       ).finally(() => {
@@ -246,7 +240,6 @@ export class RemoteWorkers {
     // Wake pending joins after the owner removes a configured peer.
     queueMicrotask(() => {
       this.changes.emit("catalog", node);
-      this.changes.emit("change");
       this.changes.emit("tasks");
     });
     for (const [key, controller] of this.running)
@@ -255,88 +248,85 @@ export class RemoteWorkers {
         this.running.delete(key);
       }
   }
-  private terminalMirrored(mirror: Mirror) {
-    return (
-      mirror.summary.status !== "running" &&
-      mirror.summary.terminalCursor !== undefined &&
-      mirror.after !== undefined &&
-      Number(mirror.after) >= Number(mirror.summary.terminalCursor)
+  private async recoverSessions(node: string, signal: AbortSignal) {
+    const connection = this.connection(node);
+    const pending = this.index.assignments.filter(
+      (item) =>
+        item.node === node && item.grantId === connection.grantId && item.session === undefined,
+    );
+    if (!pending.length) return;
+    const receipts = await this.nodeRequest(
+      connection,
+      "node.assignment.sessions",
+      {
+        requestIds: pending.map((assignment) => assignment.requestId),
+      },
+      { signal },
+    );
+    if (!Object.keys(receipts).length) return;
+    await this.persist(async () => {
+      for (const assignment of pending) {
+        const session = receipts[assignment.requestId];
+        if (assignment.session !== undefined || session === undefined) continue;
+        if (session === null)
+          this.index.assignments = this.index.assignments.filter((item) => item !== assignment);
+        else assignment.session = session;
+      }
+      await this.write("assignments.json", this.index);
+    });
+  }
+  private hasAssignment(worker: WorkerStatus) {
+    return this.index.assignments.some(
+      (item) => item.node === worker.node && item.session === worker.session,
     );
   }
-  private follow(mirror: Mirror) {
-    const key = `${mirror.node}:${mirror.session}`;
+  private terminalDelivered(worker: WorkerStatus) {
+    return (
+      worker.summary.status !== "running" &&
+      worker.summary.terminalCursor !== undefined &&
+      Number(worker.after ?? -1) >= Number(worker.summary.terminalCursor)
+    );
+  }
+
+  private follow(worker: WorkerStatus) {
+    const key = `${worker.node}:${worker.session}`;
     if ((this.running.has(key) && !this.running.get(key)!.signal.aborted) || this.stopped) return;
     const controller = new AbortController();
     this.running.set(key, controller);
     this.launch(
       this.reconnect(
-        mirror.node,
+        worker.node,
         "node.session.watch",
-        () => ({ sessionId: mirror.session, after: mirror.after ?? "0" }),
+        () => ({ sessionId: worker.session, after: worker.after ?? "0", delivery: true }),
         controller.signal,
-        async (wireEvent) => {
-          const event = nodeSessionEvent(wireEvent, true);
-          if (!event) return;
-          if (event.type === "error") throw new Error(String(event.message));
-          const taskSignature = this.taskSignature(mirror);
-          const activity = JSON.stringify([
-            mirror.state?.isStreaming,
-            mirror.state?.canStopSubagent,
-          ]);
-          if (event.type === "reset") {
-            const state = {
-              ...event.state,
-              messages: await Promise.all(
-                event.state.messages.map((message) => this.importMessage(mirror.node, message)),
-              ),
-            };
+        async (event) => {
+          if (event.type === "error") throw new Error(event.message);
+          if (event.type !== "reset") return;
+          const previousModel = worker.model;
+          const previousEffort = worker.thinkingLevel;
+          worker.model = event.state.model;
+          worker.thinkingLevel = event.state.thinkingLevel;
+          for (const message of event.state.messages) {
             controller.signal.throwIfAborted();
-            const messages = new Map(mirror.messages.map((message) => [message.id, message]));
-            for (const message of state.messages) messages.set(message.id, message);
-            mirror.messages = [...messages.values()].sort(
-              (a, b) => Number(a.id.split(":")[0]) - Number(b.id.split(":")[0]),
-            );
-            mirror.state = { ...state, messages: [] };
-            if ((!mirror.after || mirror.after === "0") && event.senderProjection)
-              mirror.projectionReady = true;
-            // Deliver before advancing the durable cursor. Remote request IDs deduplicate after a local crash.
-            for (const message of state.messages) await this.deliver(mirror, message);
-            controller.signal.throwIfAborted();
-            mirror.after = String(Math.max(Number(mirror.after ?? 0), Number(state.historyCursor)));
-          } else if (event.type === "state" && mirror.state) {
-            mirror.state = { ...mirror.state, ...event.state };
-          } else if (event.type === "assistant" && mirror.state) {
-            mirror.state.activeAssistant = event.assistant;
-          } else if (event.type === "tools" && mirror.state) {
-            mirror.state.activeTools = event.tools;
+            await this.deliver(worker, message);
           }
-          delete mirror.error;
-          const terminal = this.terminalMirrored(mirror);
-          if (terminal) mirror.syncedTerminal = true;
-          // Durable history/status is persisted; live token/tool projections remain volatile.
-          if (
-            event.type === "reset" ||
-            terminal ||
-            activity !== JSON.stringify([mirror.state?.isStreaming, mirror.state?.canStopSubagent])
-          )
-            await this.persistMirror(mirror);
-          this.changes.emit("change", remoteSessionId(mirror.node, mirror.session));
-          if (taskSignature !== this.taskSignature(mirror)) this.changes.emit("tasks");
-          if (terminal) controller.abort();
+          controller.signal.throwIfAborted();
+          // Advance only after parent submit; stable request IDs deduplicate on replay.
+          const after = String(
+            Math.max(Number(worker.after ?? 0), Number(event.state.historyCursor)),
+          );
+          if (after !== worker.after) {
+            if (this.hasAssignment(worker)) await this.persistDelivery(worker, after);
+            else worker.after = after;
+          }
+          if (previousModel !== worker.model || previousEffort !== worker.thinkingLevel)
+            this.changes.emit("tasks");
+          if (this.terminalDelivered(worker)) controller.abort();
         },
-        mirror,
       ).finally(() => {
         if (this.running.get(key) === controller) this.running.delete(key);
       }),
     );
-  }
-  private taskSignature(mirror: Mirror) {
-    return JSON.stringify([
-      mirror.state?.model,
-      mirror.state?.thinkingLevel,
-      mirror.error,
-      mirror.syncedTerminal,
-    ]);
   }
   private launch(loop: Promise<void>) {
     this.loops.add(loop);
@@ -350,7 +340,6 @@ export class RemoteWorkers {
     input: () => NodeInputs[K],
     signal: AbortSignal,
     receive: (value: NodeEvent<K>) => Promise<void>,
-    mirror?: Mirror,
   ) {
     let attempts = 0;
     while (!signal.aborted && !this.stopped) {
@@ -380,12 +369,7 @@ export class RemoteWorkers {
         if (!signal.aborted) throw new Error(`Remote ${node} event stream disconnected`);
       } catch (error) {
         if (signal.aborted) break;
-        if (mirror) {
-          mirror.error = String(error);
-          await this.persistMirror(mirror);
-        }
         console.error(`Remote ${node} stream`, error);
-        this.changes.emit("change", mirror ? remoteSessionId(node, mirror.session) : undefined);
         this.changes.emit("tasks");
         if (error instanceof RpcError && ["UNAUTHORIZED", "FORBIDDEN"].includes(error.code)) {
           this.changes.emit("catalog", node);
@@ -421,39 +405,6 @@ export class RemoteWorkers {
     const connection = this.access.getConnection(node);
     if (!connection) throw new RpcError("NOT_FOUND", `Unknown remote instance: ${node}`);
     return connection;
-  }
-  async refreshTranscript(id: string, signal: AbortSignal): Promise<boolean> {
-    const mirror = this.mirrors.get(id);
-    if (
-      !mirror?.state ||
-      mirror.projectionReady ||
-      !mirror.after ||
-      this.reverse.status(mirror.node).state !== "connected"
-    )
-      return false;
-
-    try {
-      const connection = this.connection(mirror.node);
-      const { events } = await this.requestNode(
-        connection,
-        "node.session.watch",
-        { sessionId: mirror.session, after: "0" },
-        { signal },
-      );
-      const refreshed = await refreshTranscriptProjection(mirror, connection.label, events!);
-      delete mirror.projectionError;
-      if (refreshed) await this.persistMirror(mirror);
-      return refreshed;
-    } catch (error) {
-      signal.throwIfAborted();
-      if (
-        !(error instanceof RpcError) ||
-        !["OFFLINE", "TIMEOUT", "NOT_FOUND", "UNAUTHORIZED", "FORBIDDEN"].includes(error.code)
-      )
-        throw error;
-      if (!mirror.projectionReady) mirror.projectionError = error.message;
-      return false;
-    }
   }
   async stop(id: string) {
     const parsed = parseRemoteSession(id);
@@ -515,118 +466,62 @@ export class RemoteWorkers {
       defaultThinkingLevel: selection?.thinkingLevel,
     };
   }
+  private peerStatus(node: string) {
+    const status = this.reverse.status(node);
+    return status.state === "connected"
+      ? { connectionState: "online" as const }
+      : { connectionState: "offline" as const, ...(status.error ? { error: status.error } : {}) };
+  }
   list() {
-    return [...this.mirrors.values()]
-      .filter((mirror) => this.access.getConnection(mirror.node))
-      .map((mirror) => ({
-        ...qualifiedWorker(mirror.node, mirror.summary),
-        connectionState:
-          mirror.error && !mirror.syncedTerminal ? ("offline" as const) : ("online" as const),
-        ...(mirror.error && !mirror.syncedTerminal ? { error: mirror.error } : {}),
+    return [...this.workers.values()]
+      .filter((worker) => this.access.getConnection(worker.node))
+      .map((worker) => ({
+        ...qualifiedWorker(worker.node, worker.summary),
+        ...this.peerStatus(worker.node),
       }));
   }
   tasks(parentId: number): RunningSubagent[] {
-    return [...this.mirrors.values()]
-      .filter(
-        (mirror) =>
-          this.access.getConnection(mirror.node) &&
-          mirror.summary.status === "running" &&
-          this.index.assignments.some(
-            (item) =>
-              item.node === mirror.node &&
-              item.session === mirror.session &&
-              item.parentId === parentId,
-          ),
-      )
-      .map((mirror) => ({
-        sessionId: remoteSessionId(mirror.node, mirror.session),
-        conversationId: 0,
-        workspaceId: `${mirror.node}/${mirror.summary.workspaceId}`,
-        prompt:
-          this.index.assignments.findLast(
-            (item) => item.node === mirror.node && item.session === mirror.session,
-          )?.prompt ?? "Remote subagent",
-        sessionPath: `remote:${mirror.node}:${mirror.session}`,
-        parentSessionId: String(parentId),
-        model: mirror.state?.model ?? mirror.node,
-        thinkingLevel: mirror.state?.thinkingLevel ?? "off",
-        startedAtMs: mirror.summary.startedAtMs ?? null,
-        remote: {
-          nodeId: mirror.node,
-          connectionState:
-            mirror.error && !mirror.syncedTerminal ? ("offline" as const) : ("online" as const),
-          status: mirror.summary.status,
-          ...(mirror.error && !mirror.syncedTerminal ? { error: mirror.error } : {}),
+    return [...this.workers.values()].flatMap((worker) => {
+      if (worker.summary.status !== "running" || !this.access.getConnection(worker.node)) return [];
+      const assignment = this.index.assignments.findLast(
+        (item) =>
+          item.node === worker.node &&
+          item.session === worker.session &&
+          item.parentId === parentId,
+      );
+      if (!assignment) return [];
+      const id = remoteSessionId(worker.node, worker.session);
+      return [
+        {
+          sessionId: id,
+          conversationId: 0,
+          workspaceId: `${worker.node}/${worker.summary.workspaceId}`,
+          prompt: assignment.prompt ?? "Remote subagent",
+          sessionPath: id,
+          parentSessionId: String(parentId),
+          model: worker.model ?? worker.node,
+          thinkingLevel: worker.thinkingLevel ?? "off",
+          startedAtMs: worker.summary.startedAtMs ?? null,
+          remote: {
+            nodeId: worker.node,
+            status: worker.summary.status,
+            ...this.peerStatus(worker.node),
+          },
         },
-      }));
+      ];
+    });
   }
-  state(id: string, includeHistory = true, after?: string): SessionState {
-    const mirror = this.mirrors.get(id);
-    if (!mirror?.state)
-      throw Object.assign(new Error("Remote session has not been mirrored yet"), {
-        statusCode: 404,
-      });
-    const candidates =
-      after === undefined
-        ? mirror.messages
-        : mirror.messages.filter((message) => Number(message.id.split(":")[0]) > Number(after));
-    const messages = !includeHistory
-      ? []
-      : after === undefined
-        ? candidates.slice(-120)
-        : candidates.slice(0, 120);
-    const moreRecent = includeHistory && after !== undefined && candidates.length > messages.length;
-    const cursor = moreRecent ? messages.at(-1)!.id.split(":")[0] : mirror.after;
-    const remoteError =
-      mirror.projectionError ?? (mirror.syncedTerminal ? undefined : mirror.error);
-    return {
-      ...mirror.state,
-      streamId: this.runtime.streamId,
-      revision: this.runtime.nextRevision(),
-      id,
-      sessionId: id,
-      path: id,
-      workspaceId: `${mirror.node}/${mirror.summary.workspaceId}`,
-      title: `Subagent · ${mirror.node}`,
-      remote: {
-        nodeId: mirror.node,
-        connectionState: remoteError ? "offline" : "online",
-        status: mirror.summary.status,
-        ...(remoteError ? { error: remoteError } : {}),
-      },
-      messages,
-      totalMessageCount: mirror.messages.length,
-      hasMoreMessages: mirror.messages.length > messages.length,
-      hasMoreRecentMessages: moreRecent,
-      historyAfter: after,
-      historyCursor: includeHistory ? cursor : undefined,
-      canStopSubagent: !mirror.error && !mirror.syncedTerminal && mirror.state.canStopSubagent,
-      ...(mirror.syncedTerminal
-        ? {
-            isStreaming: false,
-            isCompacting: false,
-            activeAssistant: undefined,
-            activeTools: [],
-            pendingMessageCount: 0,
-            queuedPrompts: [],
-          }
-        : {}),
-    };
+
+  state(...args: Parameters<RemotePeerTranscript["state"]>) {
+    return this.transcript.state(...args);
   }
-  messages(id: string, before?: string, limit = 120): SessionMessagesPage {
-    this.state(id);
-    const all = this.mirrors.get(id)!.messages;
-    const candidates = all.filter(
-      (item) =>
-        before === undefined || Number(item.id.split(":")[0]) < Number(before.split(":")[0]),
-    );
-    const messages = candidates.slice(-limit);
-    return {
-      messages,
-      totalMessageCount: all.length,
-      hasMoreMessages: candidates.length > messages.length,
-    };
+  messages(...args: Parameters<RemotePeerTranscript["messages"]>) {
+    return this.transcript.messages(...args);
   }
+  watch(...args: Parameters<RemotePeerTranscript["watch"]>) {
+    return this.transcript.watch(...args);
+  }
+
   async command(
     args: WorkerCommand & { nodeId?: string },
     api: WorkerCommandContext,
@@ -637,17 +532,16 @@ export class RemoteWorkers {
     if (!node || (parsed && args.nodeId && parsed.node !== args.nodeId))
       throw new Error("Remote command requires a matching nodeId/sessionId");
     if (args.action === "inspect" && args.sessionId) {
-      const mirror = this.mirrors.get(remoteSessionId(node, parsed?.session ?? args.sessionId));
-      if (mirror?.error && !mirror.syncedTerminal) {
+      const worker = this.workers.get(remoteSessionId(node, parsed?.session ?? args.sessionId));
+      if (worker && this.peerStatus(node).connectionState === "offline") {
         this.connection(node);
         return {
           output: [
             {
               type: "text" as const,
               text: JSON.stringify({
-                ...qualifiedWorker(node, mirror.summary),
-                connectionState: "offline",
-                error: mirror.error,
+                ...qualifiedWorker(node, worker.summary),
+                ...this.peerStatus(node),
               }),
             },
           ],
@@ -751,14 +645,15 @@ export class RemoteWorkers {
         await this.persist(() => this.write("assignments.json", this.index));
       }
       const id = remoteSessionId(node, session);
-      const mirror = this.mirrors.get(id) ?? {
-        node,
-        session,
-        summary: { sessionId: session, workspaceId: args.workspaceId ?? "", status: "running" },
-        messages: [],
-      };
-      this.mirrors.set(id, mirror);
-      this.follow(mirror);
+      if (assignment) {
+        const worker = this.workers.get(id) ?? {
+          node,
+          session,
+          summary: { sessionId: session, workspaceId: args.workspaceId ?? "", status: "running" },
+        };
+        this.workers.set(id, worker);
+        this.follow(worker);
+      }
       await api.details({ subagent: { sessionId: id }, conversationId: id }, context);
     }
     let output = text.replace(
@@ -782,7 +677,7 @@ export class RemoteWorkers {
         decoded.workers = decoded.workers.map((worker) => qualifiedWorker(node, worker));
       if (args.action === "inspect") {
         const presentation = decoded.latest
-          ? await this.importPresentation(node, result.presentation)
+          ? await this.files.importPresentation(node, result.presentation)
           : undefined;
         if (decoded.latest)
           decoded.latest.text = describePresentation(decoded.latest.text, presentation);
@@ -889,7 +784,7 @@ export class RemoteWorkers {
       { assignmentId },
       { signal },
     );
-    const presentation = await this.importPresentation(node, original);
+    const presentation = await this.files.importPresentation(node, original);
     return { ...result, ...(presentation ? { presentation } : {}) };
   }
   waitForAssignment(
@@ -924,13 +819,18 @@ export class RemoteWorkers {
       }),
     );
   }
-  private async deliver(mirror: Mirror, message: UiMessage) {
+  private async deliver(worker: WorkerStatus, message: NodeMessage) {
     if (
       message.role !== "custom" ||
-      !["batty.remote-report", "batty.remote-result"].includes(message.customType)
+      !isOriginDelivery(message, this.connection(worker.node).grantId!)
     )
       return;
-    const data = message.data as {
+    const {
+      assignment: origin,
+      assignmentId,
+      text,
+      presentation,
+    } = message.data as {
       assignment: { requestId: string; grantId: string };
       assignmentId: string;
       text: string;
@@ -938,24 +838,25 @@ export class RemoteWorkers {
     };
     const assignment = this.index.assignments.find(
       (item) =>
-        item.node === mirror.node &&
-        item.requestId === data.assignment.requestId &&
-        item.grantId === data.assignment.grantId,
+        item.node === worker.node &&
+        item.requestId === origin.requestId &&
+        item.grantId === origin.grantId,
     );
     if (!assignment) return;
+    const imported = await this.files.importPresentation(worker.node, presentation);
     const parent = await this.runtime.harness.conversation(
       assignment.parentId as ConversationId,
       context,
     );
     if (!parent) throw new Error("Remote assignment parent is missing");
-    const sessionId = remoteSessionId(mirror.node, mirror.session);
+    const sessionId = remoteSessionId(worker.node, worker.session);
     const isReport = message.customType === "batty.remote-report";
     const content = encodeRuntimeNotice({
       kind: "subagent",
-      text: `[subagent ${sessionId} ${isReport ? "report" : "result"}]\n${describePresentation(data.text, data.presentation)}`,
+      text: `[subagent ${sessionId} ${isReport ? "report" : "result"}]\n${describePresentation(text, imported)}`,
       data: {
         subagent: { sessionId },
-        ...(data.presentation ? { runtimePresentation: data.presentation } : {}),
+        ...(imported ? { runtimePresentation: imported } : {}),
       },
     });
     if (isReport) {
@@ -963,7 +864,7 @@ export class RemoteWorkers {
         {
           type: "input",
           whenBusy: "steer",
-          requestId: `remote:${mirror.node}:${mirror.session}:${message.id}`,
+          requestId: `remote:${worker.node}:${worker.session}:${message.id}`,
           content,
         },
         context,
@@ -971,171 +872,40 @@ export class RemoteWorkers {
     } else {
       await submitRemoteResult(
         parent,
-        remoteResultKey(mirror.node, data.assignmentId, parent.id),
+        remoteResultKey(worker.node, assignmentId, parent.id),
         content,
       );
     }
   }
-  private async importMessage(node: string, message: NodeMessage): Promise<UiMessage> {
-    if (message.role === "assistant") {
-      const { presentation, ...assistant } = message;
-      const imported = await this.importPresentation(node, presentation);
-      return {
-        ...assistant,
-        sentFiles: imported?.sentFiles,
-        blocks: imported?.importErrors?.length
-          ? [
-              ...assistant.blocks,
-              {
-                type: "text",
-                text: describePresentation("", { importErrors: imported.importErrors }).trim(),
-              },
-            ]
-          : assistant.blocks,
-      };
-    }
-    if (message.role !== "custom") return message;
-    message = projectRemoteSender(message, node, this.connection(node).label);
-    if (!message.data) return message;
-    const key = message.customType.startsWith("batty-runtime-notice:")
-      ? "runtimePresentation"
-      : "presentation";
-    const { inputFiles, ...data } = message.data;
-    const presentation = await this.importPresentation(
-      node,
-      data[key] as NodePresentation | undefined,
-    );
-    const inputs = Array.isArray(inputFiles)
-      ? await this.importPresentation(node, { sentFiles: inputFiles })
-      : undefined;
-    return {
-      ...message,
-      data: {
-        ...data,
-        [key]: presentation,
-        ...(inputs?.sentFiles ? { inputFiles: inputs.sentFiles } : {}),
-        ...(inputs?.importErrors ? { inputFileImportErrors: inputs.importErrors } : {}),
-      },
-    };
+  private deliveryDirectory() {
+    return path.join(path.dirname(this.directory), "remote-deliveries");
   }
-
-  private async importPresentation(
-    node: string,
-    presentation?: NodePresentation,
-  ): Promise<NodePresentation | undefined> {
-    if (!presentation) return undefined;
-    const imports = await Promise.all(
-      (presentation.sentFiles ?? []).map((file) => this.importSelectedFile(node, file)),
-    );
-    const sentFiles = imports.flatMap((result) => (result.file ? [result.file] : []));
-    const importErrors = [
-      ...new Set([
-        ...(presentation.importErrors ?? []),
-        ...imports.flatMap((result) => (result.error ? [result.error] : [])),
-      ]),
-    ];
-    return {
-      ...(sentFiles.length ? { sentFiles } : {}),
-      ...(importErrors.length ? { importErrors } : {}),
-    };
-  }
-
-  private async importSelectedFile(node: string, file: SentFileDescriptor) {
-    const key = `${node}:${file.downloadUrl}`;
-    let pending = this.importedFiles.get(key);
-    if (!pending) {
-      pending = this.importFile(node, file);
-      this.importedFiles.set(key, pending);
-    }
-    try {
-      return { file: await pending };
-    } catch (error) {
-      if (!(error instanceof PermanentFileImportError) && this.importedFiles.get(key) === pending)
-        this.importedFiles.delete(key);
-      return { error: `${file.name}: ${String(error)}` };
-    }
-  }
-
-  private async importFile(node: string, file: SentFileDescriptor) {
-    const connection = this.connection(node);
-    // Reverse peers have no network address. Their manifests contain app-relative paths;
-    // the URL only parses the manifest, while bytes travel over the authenticated node route.
-    const base = new URL(
-      connection.transport === "reverse" ? "http://batty.invalid/" : connection.url!,
-    );
-    if (!URL.canParse(file.downloadUrl, base))
-      throw new PermanentFileImportError("Remote file URL is invalid");
-    const source = new URL(file.downloadUrl, base);
-    if (source.origin !== base.origin)
-      throw new PermanentFileImportError("Remote file URL has a foreign origin");
-    const match = /\/api\/sent-files\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(source.pathname);
-    if (!match) throw new PermanentFileImportError("Remote file does not use a sent-file manifest");
-    const toolCallId = `remote-${node}-${match.slice(1).join("-")}`;
-    let response: RpcReply<NodeOutputs["node.file"], never>;
-    try {
-      response = await this.requestNode(
-        connection,
-        "node.file",
-        {
-          workspaceId: decodeURIComponent(match[1]!),
-          sessionId: decodeURIComponent(match[2]!),
-          toolCallId: decodeURIComponent(match[3]!),
-          fileId: decodeURIComponent(match[4]!),
-        },
-        { signal: AbortSignal.timeout(30_000) },
+  private persistDelivery(worker: WorkerStatus, after?: string) {
+    return this.persist(async () => {
+      await this.write(
+        `${worker.node}-${worker.session}.json`,
+        { ...worker, after: after ?? worker.after },
+        this.deliveryDirectory(),
       );
-    } catch (error) {
-      const message = `Remote file ${error instanceof RpcError ? error.code : String(error)}`;
-      if (
-        error instanceof RpcError &&
-        ["NOT_FOUND", "UNAUTHORIZED", "FORBIDDEN", "BAD_INPUT"].includes(error.code)
-      )
-        throw new PermanentFileImportError(message);
-      throw new Error(message);
-    }
-    if (!response.body) throw new Error("Remote file has no byte stream");
-    const directory = await fs.mkdtemp(path.join(this.directory, "download-"));
-    try {
-      const temporary = path.join(directory, "attachment");
-      await pipeline(
-        Readable.fromWeb(response.body),
-        createWriteStream(temporary, { mode: 0o600 }),
-      );
-      const [imported] = await storeSentFiles({
-        rootDir: this.runtime.config.sentFilesDir,
-        baseUrl: this.runtime.config.baseUrl,
-        workspaceId: `remote-${node}`,
-        sessionId: match[2]!,
-        toolCallId,
-        cwd: directory,
-        paths: [temporary],
-        names: [response.value.name],
-        reuseExisting: true,
-      });
-      return imported!;
-    } finally {
-      await fs.rm(directory, { recursive: true, force: true });
-    }
-  }
-  private persistMirror(mirror: Mirror) {
-    return this.persist(() => this.write(`${mirror.node}-${mirror.session}.json`, mirror));
+      if (after !== undefined) worker.after = after;
+    });
   }
   private persist(change: () => Promise<void>) {
     const pending = this.writes.then(change);
     this.writes = pending.catch(() => {});
     return pending;
   }
-  private async write(name: string, value: unknown) {
-    const target = path.join(this.directory, name);
+  private async write(name: string, value: unknown, directory = this.directory) {
+    const target = path.join(directory, name);
     const temporary = `${target}.${randomUUID()}.tmp`;
     await fs.writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
     await fs.rename(temporary, target);
   }
   async close() {
     this.stopped = true;
-    await this.reverse.close();
     for (const controller of this.running.values()) controller.abort();
     this.running.clear();
+    await this.reverse.close();
     await Promise.allSettled(this.loops);
     await this.writes;
   }

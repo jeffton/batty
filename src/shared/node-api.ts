@@ -5,10 +5,13 @@ import type { RemoteDiscovery } from "./remotes";
 import type {
   SentFileDescriptor,
   ServerEvent,
+  SessionMessagesPage,
   SessionState,
   UiAssistantMessage,
   UiMessage,
 } from "./types";
+
+export const NODE_PROTOCOL_VERSION = 1;
 
 export type NodeCommandInput = {
   requestId: string;
@@ -31,14 +34,15 @@ export type NodeAssistantMessage = Omit<
 > & { presentation?: NodePresentation };
 export type NodeMessage = Exclude<UiMessage, UiAssistantMessage> | NodeAssistantMessage;
 
+type NodeSessionState = Omit<SessionState, "messages" | "activeAssistant"> & {
+  messages: NodeMessage[];
+  activeAssistant?: NodeAssistantMessage;
+};
+
 export type NodeSessionEvent =
   | Extract<ServerEvent, { type: "state" | "tools" | "error" }>
   | (Omit<Extract<ServerEvent, { type: "reset" }>, "state"> & {
-      senderProjection?: true;
-      state: Omit<SessionState, "messages" | "activeAssistant"> & {
-        messages: NodeMessage[];
-        activeAssistant?: NodeAssistantMessage;
-      };
+      state: NodeSessionState;
     })
   | (Omit<Extract<ServerEvent, { type: "assistant" }>, "assistant"> & {
       assistant?: NodeAssistantMessage;
@@ -60,13 +64,16 @@ export interface NodeInputs {
   "node.unpair": Record<string, never>;
   "node.command": NodeCommandInput;
   "node.assignment": { assignmentId: string };
+  "node.assignment.sessions": { requestIds: string[] };
   "node.file": { workspaceId: string; sessionId: string; toolCallId: string; fileId: string };
   "node.catalog.watch": Record<string, never>;
-  "node.session.watch": { sessionId: string; after?: string };
+  "node.session.get": { sessionId: string; after?: string };
+  "node.session.messages": { sessionId: string; before?: string; limit?: number };
+  "node.session.watch": { sessionId: string; after?: string; delivery?: true };
 }
 
 export interface NodeOutputs {
-  "node.identity": { instanceId: string; name: string; grantId: string };
+  "node.identity": { instanceId: string; name: string; grantId: string; protocolVersion: number };
   "node.discovery": RemoteDiscovery;
   "node.unpair": { ok: true };
   "node.command": {
@@ -77,8 +84,11 @@ export interface NodeOutputs {
     presentation?: NodePresentation;
   };
   "node.assignment": { status: string; text?: string; presentation?: NodePresentation };
+  "node.assignment.sessions": Record<string, string | null>;
   "node.file": NodeFile;
   "node.catalog.watch": null;
+  "node.session.get": NodeSessionState;
+  "node.session.messages": Omit<SessionMessagesPage, "messages"> & { messages: NodeMessage[] };
   "node.session.watch": null;
 }
 

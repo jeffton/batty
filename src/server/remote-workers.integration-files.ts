@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import type { NodePresentation } from "../shared/node-api";
 import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -22,7 +21,7 @@ import {
 
 export function registerRemoteWorkerFilesTests() {
   test.each([404, 503])(
-    "native file failure %i does not strand a coordinator's remote await or terminal mirror",
+    "native file failure %i does not strand a coordinator's remote await or terminal delivery",
     async (status) => {
       const directory = await mkdtemp(join(storageRoot, "batty-remote-import-failure-"));
       let a: Awaited<ReturnType<typeof openInstance>> | undefined;
@@ -59,6 +58,7 @@ export function registerRemoteWorkerFilesTests() {
         let started = false;
         let remoteStarted = false;
         let receivedImportFailure = false;
+        let coordinatorId: string | undefined;
         local.faux.setResponses(
           Array.from({ length: 30 }, () => (request) => {
             if (!started) {
@@ -128,8 +128,10 @@ export function registerRemoteWorkerFilesTests() {
               JSON.stringify((await conversation.context(context)).messages).includes(
                 "Awaiting subagent",
               )
-            )
+            ) {
+              coordinatorId = worker.sessionId;
               return true;
+            }
           }
           return false;
         }, "coordinator awaiting remote");
@@ -145,37 +147,43 @@ export function registerRemoteWorkerFilesTests() {
         const id = local.runtime.remotes.list()[0]!.sessionId;
         await eventually(
           async () =>
-            JSON.stringify(local.runtime.remotes.messages(id)).includes(
+            JSON.stringify(await local.runtime.remotes.messages(id)).includes(
               "Remote final despite missing attachment",
             ),
           "terminal history replay",
         );
-        const history = JSON.stringify(local.runtime.remotes.messages(id));
+        const history = JSON.stringify(await local.runtime.remotes.messages(id));
         expect(history).toContain(`Remote file ${status === 404 ? "NOT_FOUND" : "INTERNAL"}`);
-        expect(filesIn(local.runtime.remotes.messages(id))).toEqual([]);
-        // Re-reading terminal assignment receipts retries transient errors, not 404s.
+        expect(filesIn(await local.runtime.remotes.messages(id))).toEqual([]);
+        const errorText = `origin.txt: Error: Remote file ${status === 404 ? "NOT_FOUND" : "INTERNAL"}`;
+        const delivered = async () =>
+          (await local.runtime.messages(coordinatorId!)).messages.filter(
+            (message) =>
+              message.role === "custom" &&
+              message.text.includes("Remote final despite missing attachment"),
+          );
+        const parentNotices = await delivered();
+        expect(parentNotices).toHaveLength(1);
+        expect(JSON.stringify(parentNotices)).toContain(errorText);
+        expect(filesIn(parentNotices)).toEqual([]);
+
+        // Explicitly opening the peer history can fetch a transiently failed file; it must not redeliver the result.
         const requestsBefore = remote.fileRequests.length;
-        const mirror = local.runtime.remotes as unknown as {
-          importPresentation(node: string, value: NodePresentation): Promise<NodePresentation>;
-        };
-        const terminal = (await remote.runtime.state(id.split(":")[2]!)).messages.findLast(
-          (message) => message.role === "custom" && message.customType === "batty.remote-result",
-        );
-        const source =
-          terminal?.role === "custom" && (terminal.data?.presentation as NodePresentation);
-        expect(source).toBeTruthy();
-        await mirror.importPresentation(remote.id, source as NodePresentation);
-        await mirror.importPresentation(remote.id, source as NodePresentation);
-        expect(remote.fileRequests.length - requestsBefore).toBe(status === 404 ? 0 : 2);
-        if (status !== 404) {
-          remote.setFileStatus(200);
-          const recovered = await mirror.importPresentation(remote.id, source as NodePresentation);
-          expect(filesIn(recovered).some((file) => file.name === "origin.txt")).toBe(true);
-          expect(JSON.stringify(recovered)).not.toContain("importErrors");
-          const recoveredRequests = remote.fileRequests.length;
-          await mirror.importPresentation(remote.id, source as NodePresentation);
-          expect(remote.fileRequests).toHaveLength(recoveredRequests);
+        remote.setFileStatus(200);
+        const retrieved = await local.runtime.remotes.messages(id);
+        if (status === 404) {
+          expect(remote.fileRequests).toHaveLength(requestsBefore);
+          expect(JSON.stringify(retrieved)).toContain(errorText);
+          expect(filesIn(retrieved)).toEqual([]);
+        } else {
+          expect(remote.fileRequests.length).toBeGreaterThan(requestsBefore);
+          expect(filesIn(retrieved).map((file) => file.name)).toContain("origin.txt");
+          expect(JSON.stringify(retrieved)).not.toContain("importErrors");
+          const requestsAfter = remote.fileRequests.length;
+          await local.runtime.remotes.messages(id);
+          expect(remote.fileRequests).toHaveLength(requestsAfter);
         }
+        expect(await delivered()).toEqual(parentNotices);
         expect(await transcript(local.runtime)).toContain("Coordinator finished");
         expect(receivedImportFailure).toBe(true);
       } finally {
@@ -450,12 +458,12 @@ export function registerRemoteWorkerFilesTests() {
         });
         await eventually(async () => {
           try {
-            return filesIn(local.runtime.remotes.state(id!)).length >= 8;
+            return filesIn(await local.runtime.remotes.state(id!)).length >= 8;
           } catch {
             return false;
           }
         }, "locally imported input attachments");
-        const mirrored = filesIn(local.runtime.remotes.state(id!));
+        const mirrored = filesIn(await local.runtime.remotes.state(id!));
         expect(mirrored.some((file) => file.name === "large.bin")).toBe(true);
         expect(mirrored.map((file) => new URL(file.downloadUrl, local.url).pathname)).toEqual(
           expect.arrayContaining([expect.stringContaining(`/api/sent-files/remote-${remote.id}/`)]),

@@ -1,6 +1,5 @@
-import type { NodeMessage, NodeSessionEvent, NodeWorkerSummary } from "../shared/node-api";
-import type { SessionState, UiMessage } from "../shared/types";
-import { nodeSessionEvent } from "./remote-presentation";
+import type { NodeMessage } from "../shared/node-api";
+import type { UiMessage } from "../shared/types";
 
 export const remoteSessionId = (node: string, session: string) => `remote:${node}:${session}`;
 export function parseRemoteSession(id: string) {
@@ -8,18 +7,20 @@ export function parseRemoteSession(id: string) {
   return match ? { node: match[1]!, session: match[2]! } : undefined;
 }
 
-export type RemoteMirror = {
-  node: string;
-  session: string;
-  summary: NodeWorkerSummary;
-  state?: SessionState;
-  after?: string;
-  messages: UiMessage[];
-  error?: string;
-  syncedTerminal?: boolean;
-  projectionReady?: true;
-  projectionError?: string;
-};
+export function remoteDelivery(message: UiMessage | NodeMessage) {
+  return (
+    message.role === "custom" &&
+    (message.customType === "batty.remote-report" || message.customType === "batty.remote-result")
+  );
+}
+
+export function isOriginDelivery(message: UiMessage, grantId: string) {
+  return (
+    message.role === "custom" &&
+    remoteDelivery(message) &&
+    (message.data?.assignment as { grantId?: string } | undefined)?.grantId === grantId
+  );
+}
 
 export function projectRemoteSender(
   message: Extract<NodeMessage, { role: "custom" }>,
@@ -27,7 +28,7 @@ export function projectRemoteSender(
   name: string,
 ): Extract<NodeMessage, { role: "custom" }> {
   const sender = message.steeringSender;
-  // A mirror may identify sessions on the connected peer, not on another installation.
+  // A transcript may identify sessions on the connected peer, not on another installation.
   if (message.transferOrigin)
     return {
       ...message,
@@ -45,50 +46,4 @@ export function projectRemoteSender(
         }
       : { kind: "peer", name: sender.name ?? sender.sessionId },
   };
-}
-
-function refreshMessage(cached: UiMessage, message: NodeMessage, node: string, name: string) {
-  if (cached.role === "custom" && message.role === "custom") {
-    const { steeringSender, transferKind, transferOrigin } = projectRemoteSender(
-      message,
-      node,
-      name,
-    );
-    return { ...cached, steeringSender, transferKind, transferOrigin };
-  }
-  if (cached.role === "assistant" && message.role === "assistant")
-    return { ...cached, directDelivery: message.directDelivery };
-  return cached;
-}
-
-export async function refreshTranscriptProjection(
-  mirror: RemoteMirror,
-  name: string,
-  events: ReadableStream<NodeSessionEvent>,
-) {
-  const end = Number(mirror.after);
-  const archived = new Map(mirror.messages.map((message) => [message.id, message]));
-  const refreshed = new Map<string, UiMessage>();
-  const reader = events.getReader();
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) return false;
-      const event = nodeSessionEvent(next.value, true);
-      if (event?.type === "error") throw new Error(event.message);
-      if (event?.type !== "reset") continue;
-      const { state } = event;
-      if (!event.senderProjection) return false;
-      for (const message of state.messages) {
-        const cached = archived.get(message.id);
-        if (cached) refreshed.set(message.id, refreshMessage(cached, message, mirror.node, name));
-      }
-      if (Number(state.historyCursor) < end && state.hasMoreRecentMessages) continue;
-      mirror.messages = mirror.messages.map((message) => refreshed.get(message.id) ?? message);
-      mirror.projectionReady = true;
-      return true;
-    }
-  } finally {
-    await reader.cancel();
-  }
 }

@@ -54,6 +54,10 @@ test("node run is durable and idempotent, rejects changed arguments, and remains
   ]);
   expect(duplicate).toEqual(first);
   const id = sessionId(first);
+  expect(await orchestration.nodeAssignmentSessions("node-a", ["start-1"])).toEqual({
+    "start-1": id,
+  });
+  expect(await orchestration.nodeAssignmentSessions("node-b", ["start-1"])).toEqual({});
   await until(async () => (await orchestration.listRunning()).length === 0);
   expect(Object.values((await orchestrationHistory(harness)).workers)).toHaveLength(1);
   await expect(

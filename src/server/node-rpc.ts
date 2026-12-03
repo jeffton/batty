@@ -2,8 +2,19 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import type { TaskId } from "@earendil-works/pi-durable";
 import { RpcError, rpcRegistry, type RpcHandler, type RpcReply } from "../shared/rpc";
-import type { NodeInputs, NodeOutputs, NodeEvents, NodePresentation } from "../shared/node-api";
-import { exportNodePresentation, exportNodeSessionEvent } from "./remote-presentation";
+import {
+  NODE_PROTOCOL_VERSION,
+  type NodeInputs,
+  type NodeOutputs,
+  type NodeEvents,
+  type NodePresentation,
+} from "../shared/node-api";
+import {
+  exportNodeMessage,
+  exportNodePresentation,
+  exportNodeSessionEvent,
+  exportNodeState,
+} from "./remote-presentation";
 export type { NodeCommandInput } from "../shared/node-api";
 import type { RemoteConnectionCredentials } from "./remote-access";
 import type { RemoteWorkers, RemoteWorkerSummary } from "./remote-workers";
@@ -15,6 +26,7 @@ import { rpcEvents, splitByteStream } from "../shared/rpc";
 import type { TranscriptImages } from "./transcript-images";
 import { resolveSentFile } from "./send-files";
 import { rpcError } from "./rpc-errors";
+import { isOriginDelivery } from "./remote-transcript-projection";
 import {
   receiveWorkerFileStreams,
   validateWorkerFileMetadata,
@@ -86,7 +98,11 @@ export function createNodeRpcHandler(
   const runtime = remotes.runtime;
   const grantId = connection.localGrantId!;
   const registry = rpcRegistry<NodeInputs, NodeOutputs, NodeEvents>();
-  registry.add("node.identity", async () => ({ ...remotes.access.identity(), grantId }));
+  registry.add("node.identity", async () => ({
+    ...remotes.access.identity(),
+    grantId,
+    protocolVersion: NODE_PROTOCOL_VERSION,
+  }));
   registry.add("node.discovery", async () => {
     authorizeNode(remotes, connection);
     const { label: _label, ...discovery } = await remotes.localDiscovery();
@@ -170,6 +186,13 @@ export function createNodeRpcHandler(
     },
     { body: true },
   );
+  registry.add("node.assignment.sessions", async ({ requestIds }) => {
+    if (!Array.isArray(requestIds) || requestIds.some((id) => typeof id !== "string"))
+      throw new RpcError("BAD_INPUT", "Invalid assignment request IDs");
+    const result = await runtime.orchestration.nodeAssignmentSessions(grantId, requestIds);
+    authorizeNode(remotes, connection);
+    return result;
+  });
   registry.add("node.assignment", async (input) => {
     const { assignmentId } = input;
     if (!/^\d+$/.test(assignmentId)) throw new RpcError("BAD_INPUT", "Invalid assignment ID");
@@ -266,12 +289,12 @@ export function createNodeRpcHandler(
         const observation = runtime.harness.observeCommits({
           advance(publication) {
             for (const change of publication.changes) {
-              // Reports and terminal deliveries must still wake remote joins,
-              // even when their visible worker summaries are unchanged.
+              // Wake joins and command-receipt recovery even if the worker summary is unchanged.
               if (
                 (change.type === "document" && change.record.kind === "batty.worker") ||
                 (change.type === "task" &&
-                  change.value.kind === "batty.delivery" &&
+                  (change.value.kind === "batty.delivery" ||
+                    change.value.kind === "batty.node-command") &&
                   change.value.state.status === "terminal")
               ) {
                 forced = true;
@@ -291,25 +314,63 @@ export function createNodeRpcHandler(
       }),
     };
   });
-  registry.streaming("node.session.watch", async (input, call) => {
-    const { sessionId, after = "0" } = input;
-    if (!/^\d+$/.test(sessionId) || !/^\d+$/.test(after))
-      throw new RpcError("BAD_INPUT", "Invalid worker cursor");
+  const nativeWorker = async (sessionId: string) => {
+    if (!/^\d+$/.test(sessionId)) throw new RpcError("BAD_INPUT", "Invalid worker ID");
     const conversation = await runtime.conversation(sessionId);
     const metadata = await runtime.orchestration.metadata(conversation.id);
     if (!metadata?.isSubagent && !metadata?.isCron)
       throw new RpcError("NOT_FOUND", "Unknown worker");
     authorizeNode(remotes, connection);
+    return conversation.id;
+  };
+  registry.add("node.session.get", async ({ sessionId, after }) => {
+    await nativeWorker(sessionId);
+    if (after !== undefined && !/^\d+$/.test(after))
+      throw new RpcError("BAD_INPUT", "Invalid worker cursor");
+    const state = await exportNodeState(
+      runtime.config,
+      await runtime.state(sessionId, undefined, true, after),
+    );
+    authorizeNode(remotes, connection);
+    return state;
+  });
+  registry.add("node.session.messages", async ({ sessionId, before, limit }) => {
+    await nativeWorker(sessionId);
+    if (before !== undefined && !/^\d+(?::\d+)?$/.test(before))
+      throw new RpcError("BAD_INPUT", "Invalid worker cursor");
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 120))
+      throw new RpcError("BAD_INPUT", "Invalid worker page limit");
+    const page = await runtime.messages(sessionId, before, limit);
+    const messages = await Promise.all(
+      page.messages.map((message) => exportNodeMessage(runtime.config, message)),
+    );
+    authorizeNode(remotes, connection);
+    return { ...page, messages };
+  });
+  registry.streaming("node.session.watch", async (input, call) => {
+    const { sessionId, after, delivery } = input;
+    if (after !== undefined && !/^\d+$/.test(after))
+      throw new RpcError("BAD_INPUT", "Invalid worker cursor");
+    const conversationId = await nativeWorker(sessionId);
     return {
       value: null,
       events: rpcEvents(call.signal, (emit, signal, fail) => {
         return observeSession(
           runtime,
-          conversation.id,
+          conversationId,
           { state: async (state) => state } as TranscriptImages,
           after,
           async (event) => {
             if (signal.aborted) return;
+            if (delivery && event.type !== "reset" && event.type !== "error") return;
+            if (delivery && event.type === "reset") {
+              event.state.messages = event.state.messages.filter((message) =>
+                isOriginDelivery(message, grantId),
+              );
+              event.state.activeAssistant = undefined;
+              event.state.activeTools = [];
+              event.state.queuedPrompts = [];
+            }
             const projected = await exportNodeSessionEvent(runtime.config, event);
             if (!projected || signal.aborted) return;
             authorizeNode(remotes, connection);

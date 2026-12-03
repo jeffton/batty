@@ -5,6 +5,7 @@ import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
 import type { SessionState, UiMessage } from "@/shared/types";
+import { RpcError } from "@/shared/rpc";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { markerTransportFixture } from "../test/marker-transport-fixture";
@@ -138,6 +139,83 @@ for (const width of [390, 1280]) {
     }
   });
 }
+
+test("remote transcript reports an offline peer and opens on reconnect without reopening", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  const sessionId = "remote:peer:42";
+  let reachable = false;
+  const workerState: SessionState = {
+    id: sessionId,
+    sessionId,
+    workspaceId: "peer/work",
+    cwd: "/peer/work",
+    remote: { nodeId: "peer", status: "completed", connectionState: "online" },
+    thinkingLevel: "off",
+    availableThinkingLevels: ["off"],
+    isStreaming: false,
+    pendingMessageCount: 0,
+    updatedAt: 1,
+    contextTokens: null,
+    contextWindow: null,
+    contextPercent: null,
+    totalMessageCount: 1,
+    hasMoreMessages: false,
+    messages: [
+      {
+        id: "5",
+        timestamp: 5,
+        role: "assistant",
+        turnPhase: "final",
+        blocks: [{ type: "text", text: "Peer transcript received on reconnect" }],
+      },
+    ],
+    activeTools: [],
+    isSubagentSession: true,
+  };
+  const mainMessages: UiMessage[] = [
+    {
+      id: "1",
+      timestamp: 1,
+      role: "assistant",
+      turnPhase: "intermediate",
+      blocks: [
+        {
+          type: "toolCall",
+          id: "worker-link",
+          name: "subagent",
+          arguments: { action: "inspect", sessionId },
+        },
+      ],
+    },
+  ];
+  try {
+    await fixtureOperation(server, page, "session.watch", (request) => {
+      expect(request.sessionId).toBe(sessionId);
+      if (!reachable) throw new RpcError("OFFLINE", "Peer disconnected");
+      return {
+        value: {},
+        events: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "reset", state: workerState });
+          },
+        }),
+      };
+    });
+    await page.goto(url);
+    await page.evaluate(
+      (detail) => document.dispatchEvent(new CustomEvent("fixture-messages", { detail })),
+      mainMessages,
+    );
+    await page.getByRole("button", { name: "Open session", exact: true }).tap();
+    const popover = page.locator(".subagent-session-popover:popover-open");
+    await popover.getByText("Offline — reconnecting…", { exact: true }).waitFor();
+    expect(await popover.getByText("Peer transcript received on reconnect").count()).toBe(0);
+    reachable = true;
+    await popover.getByText("Peer transcript received on reconnect").waitFor();
+  } finally {
+    await page.close();
+  }
+});
 
 for (const [width, wrapped] of [
   [390, false],

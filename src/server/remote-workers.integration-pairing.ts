@@ -448,11 +448,10 @@ export function registerRemoteWorkerPairingTests() {
             .some(
               (worker) =>
                 worker.sessionId === `remote:${mac.id}:${session}` && worker.status === "completed",
-            ) &&
-          mac.sessionStreams.length > 0 &&
-          mac.sessionStreams.every((stream) => stream.closed),
-        "background mirror finished its session admission before the controlled request",
+            ),
+        "completed worker visible without a background transcript subscription",
       );
+      expect(mac.sessionStreams).toHaveLength(0);
       const metadata = mac.runtime.orchestration.metadata.bind(mac.runtime.orchestration);
       const spy = vi
         .spyOn(mac.runtime.orchestration, "metadata")
@@ -563,7 +562,9 @@ export function registerRemoteWorkerPairingTests() {
         try {
           return (
             (await readFile(join(remote.work, "entered"), "utf8")) === "ready" &&
-            JSON.stringify(local.runtime.remotes.messages(id)).includes("Auth regression progress")
+            JSON.stringify(await local.runtime.remotes.messages(id)).includes(
+              "Auth regression progress",
+            )
           );
         } catch (error) {
           if (
@@ -619,13 +620,8 @@ export function registerRemoteWorkerPairingTests() {
       await channel.closed;
       expect(channelClosed).toBe(true);
       expect(await control(dialToken, identity)).toBe(401);
-      await eventually(
-        async () => local.runtime.remotes.state(id).remote?.connectionState === "offline",
-        "retained mirror explicitly offline",
-      );
-      expect(JSON.stringify(local.runtime.remotes.messages(id))).toContain(
-        "Auth regression progress",
-      );
+      await expect(local.runtime.remotes.state(id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(local.runtime.remotes.messages(id)).rejects.toMatchObject({ code: "FORBIDDEN" });
       const api = {
         conversationId: local.runtime.main.id,
         taskId: 991,

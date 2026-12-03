@@ -3,7 +3,7 @@ import type { ConversationId, ConversationView } from "@earendil-works/pi-durabl
 import { Runtime } from "./runtime";
 import { OrchestrationDoc } from "./orchestration-state";
 import type { TranscriptImages } from "./transcript-images";
-import type { SessionState, ServerEvent } from "../shared/types";
+import type { ServerEvent } from "../shared/types";
 
 /** Transport-neutral session projection. emit resolves when the consumer can accept more. */
 export function observeSession(
@@ -14,10 +14,6 @@ export function observeSession(
   emit: (event: ServerEvent) => Promise<void>,
   signal: AbortSignal,
   onError: (error: unknown) => void,
-  projection?: {
-    state(includeHistory: boolean, after?: string): Promise<SessionState>;
-    subscribe(changed: (history: boolean) => void): () => void;
-  },
 ) {
   let after = initialAfter;
   let view: ConversationView | undefined;
@@ -25,16 +21,12 @@ export function observeSession(
   let flushing = false;
   let dirty = true;
   let historyDirty = true;
-  const notifyOrchestration = !projection && Number(conversationId) === runtime.main.id;
+  const notifyOrchestration = Number(conversationId) === runtime.main.id;
   let orchestrationDirty = notifyOrchestration;
   let cronDirty = notifyOrchestration;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   const readState = async (includeHistory: boolean) =>
-    images.state(
-      await (projection
-        ? projection.state(includeHistory, after)
-        : runtime.state(String(conversationId), view, includeHistory, after)),
-    );
+    images.state(await runtime.state(String(conversationId), view, includeHistory, after));
   async function flush() {
     if (flushing || closed) return;
     flushing = true;
@@ -113,41 +105,34 @@ export function observeSession(
     }, 0);
   }
   let detachConversation = () => {};
-  const unsubscribe =
-    projection?.subscribe(schedule) ??
-    (() => {
-      const commits = runtime.harness.observeCommits({
-        advance(publication) {
-          let changed = false;
-          for (const change of publication.changes) {
-            // Delivery tasks are owned by the parent, and orchestration is session-scoped.
-            // Their commits can change worker stop availability without a worker entry.
-            if (
-              (change.type === "document" &&
-                change.record.kind === OrchestrationDoc.definition.kind) ||
-              (change.type === "task" &&
-                change.value.kind === "batty.delivery" &&
-                (change.value.input as { workerId: string }).workerId === String(conversationId))
-            )
-              changed = true;
-            if (
-              notifyOrchestration &&
-              change.type === "document" &&
-              change.record.kind === OrchestrationDoc.definition.kind
-            ) {
-              orchestrationDirty = true;
-              cronDirty = true;
-            }
-          }
-          if (changed) schedule(false);
-        },
-        end(end) {
-          if (!closed && (end.kind === "failed" || end.kind === "listener_error"))
-            onError(end.error);
-        },
-      });
-      return () => commits.detach();
-    })();
+  const commits = runtime.harness.observeCommits({
+    advance(publication) {
+      let changed = false;
+      for (const change of publication.changes) {
+        // Delivery tasks are owned by the parent, and orchestration is session-scoped.
+        // Their commits can change worker stop availability without a worker entry.
+        if (
+          (change.type === "document" && change.record.kind === OrchestrationDoc.definition.kind) ||
+          (change.type === "task" &&
+            change.value.kind === "batty.delivery" &&
+            (change.value.input as { workerId: string }).workerId === String(conversationId))
+        )
+          changed = true;
+        if (
+          notifyOrchestration &&
+          change.type === "document" &&
+          change.record.kind === OrchestrationDoc.definition.kind
+        ) {
+          orchestrationDirty = true;
+          cronDirty = true;
+        }
+      }
+      if (changed) schedule(false);
+    },
+    end(end) {
+      if (!closed && (end.kind === "failed" || end.kind === "listener_error")) onError(end.error);
+    },
+  });
   let remoteTasks = notifyOrchestration
     ? JSON.stringify(runtime.remotes.tasks(Number(conversationId)))
     : "";
@@ -159,22 +144,22 @@ export function observeSession(
     schedule(false);
   };
   if (notifyOrchestration) runtime.remotes.changes.on("tasks", remoteChanged);
-  let memory = projection ? "" : JSON.stringify(runtime.memory.status());
-  const memoryTimer = projection
-    ? undefined
-    : setInterval(() => {
+  let memory = notifyOrchestration ? JSON.stringify(runtime.memory.status()) : "";
+  const memoryTimer = notifyOrchestration
+    ? setInterval(() => {
         const next = JSON.stringify(runtime.memory.status());
         if (next === memory) return;
         memory = next;
         schedule(false);
-      }, 2000);
+      }, 2000)
+    : undefined;
   function close() {
     if (closed) return;
     closed = true;
     clearTimeout(scheduled);
     clearInterval(memoryTimer);
     signal.removeEventListener("abort", close);
-    unsubscribe();
+    commits.detach();
     detachConversation();
     if (notifyOrchestration) runtime.remotes.changes.off("tasks", remoteChanged);
   }
@@ -183,41 +168,37 @@ export function observeSession(
     close();
     return close;
   }
-  if (projection) {
-    void flush();
-  } else {
-    // Observe memory, not just stored commits: deferred generation/tool progress must
-    // reach the socket immediately. Entries remain loaded through runtime's paginated
-    // history index, never from this observer's bounded transcript window.
-    void runtime.harness
-      .observeConversation(
-        Number(conversationId) as ConversationId,
-        {
-          advance(call) {
-            if (call.kind !== "value") return;
-            const previousLast = view?.entries.at(-1)?.id;
-            view = call.value;
-            schedule(previousLast !== view.entries.at(-1)?.id);
-          },
-          end(end) {
-            if (!closed && (end.kind === "failed" || end.kind === "listener_error"))
-              onError(end.error);
-          },
+  // Observe memory, not just stored commits: deferred generation/tool progress must
+  // reach the socket immediately. Entries remain loaded through runtime's paginated
+  // history index, never from this observer's bounded transcript window.
+  void runtime.harness
+    .observeConversation(
+      Number(conversationId) as ConversationId,
+      {
+        advance(call) {
+          if (call.kind !== "value") return;
+          const previousLast = view?.entries.at(-1)?.id;
+          view = call.value;
+          schedule(previousLast !== view.entries.at(-1)?.id);
         },
-        BACKGROUND_CONTEXT,
-      )
-      .then((observation) => {
-        detachConversation = () => observation.detach();
-        if (closed) {
-          detachConversation();
-          return;
-        }
-        view ??= observation.value;
-        void flush();
-      })
-      .catch((error) => {
-        if (!closed) onError(error);
-      });
-  }
+        end(end) {
+          if (!closed && (end.kind === "failed" || end.kind === "listener_error"))
+            onError(end.error);
+        },
+      },
+      BACKGROUND_CONTEXT,
+    )
+    .then((observation) => {
+      detachConversation = () => observation.detach();
+      if (closed) {
+        detachConversation();
+        return;
+      }
+      view ??= observation.value;
+      void flush();
+    })
+    .catch((error) => {
+      if (!closed) onError(error);
+    });
   return close;
 }

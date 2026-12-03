@@ -161,7 +161,7 @@ export function registerRemoteWorkerExecutionTests() {
   }, 45_000);
 
   test.each(["forward", "reverse"] as const)(
-    "%s socket peers execute remote native tools, deliver progress to the initiating parent, and retain local history/files offline",
+    "%s socket peers execute remote native tools, deliver progress to the initiating parent, and keep delivered results and files while the peer is offline",
     async (transport) => {
       const directory = await mkdtemp(join(storageRoot, "batty-two-runtimes-"));
       let a: Awaited<ReturnType<typeof openInstance>> | undefined;
@@ -422,10 +422,10 @@ export function registerRemoteWorkerExecutionTests() {
         }, "durable await task completed after status resync, not merely session delivery");
         await eventually(
           async () =>
-            JSON.stringify(local.runtime.remotes.messages(id)).includes("B final complete"),
+            JSON.stringify(await local.runtime.remotes.messages(id)).includes("B final complete"),
           "terminal session history caught up independently of assignment result",
         );
-        const history = local.runtime.remotes.messages(id);
+        const history = await local.runtime.remotes.messages(id);
         expect(JSON.stringify(history)).toContain("B final complete");
         const copied = filesIn(history).find((file) => file.name === "origin.txt");
         expect(copied).toBeDefined();
@@ -451,13 +451,15 @@ export function registerRemoteWorkerExecutionTests() {
         await remote.close();
         local.runtime.remotes.disconnect(remote.id);
         expect(await readFile(stored.storedPath, "utf8")).toBe("tools executed on b");
-        expect(JSON.stringify(local.runtime.remotes.messages(id))).toContain("B final complete");
+        await expect(local.runtime.remotes.messages(id)).rejects.toMatchObject({ code: "OFFLINE" });
+        expect(await transcript(local.runtime)).toContain("B final complete");
         await local.close();
-        // Reopen A without reconnecting to B: projections and bytes are local durable state.
+        // Reopen A without B: only the delivered parent result and selected bytes are local state.
         const reopened = await Runtime.open(local.config, { resume: false });
         try {
           reopened.remotes.disconnect(remote.id);
-          expect(JSON.stringify(reopened.remotes.messages(id))).toContain("B final complete");
+          await expect(reopened.remotes.messages(id)).rejects.toMatchObject({ code: "OFFLINE" });
+          expect(await transcript(reopened)).toContain("B final complete");
           expect(await readFile(stored.storedPath, "utf8")).toBe("tools executed on b");
         } finally {
           await reopened.close();

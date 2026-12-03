@@ -11,6 +11,7 @@ import type { WorkerInputFile } from "./worker-files";
 import type { WorkerCommand, WorkerCommandContext } from "./orchestration-workers";
 
 import type { AuthenticatedSteeringPeer } from "./orchestration-state";
+import { DeliveryRecord } from "./orchestration-history";
 
 type CommandResult = {
   output?: JsonValue;
@@ -95,6 +96,31 @@ export function createRemoteCommands(
   });
   return {
     Command,
+    async assignmentSessions(grantId: string, requestIds: string[]) {
+      const { harness } = host();
+      return Object.fromEntries(
+        (
+          await Promise.all(
+            requestIds.map(async (requestId) => {
+              const receipt = await harness.snapshot(
+                Receipt,
+                JSON.stringify([grantId, requestId]),
+                context,
+              );
+              if (receipt?.taskId === undefined) return [];
+              const task = await harness.getTask(receipt.taskId, context);
+              const admission = await harness.snapshot(
+                DeliveryRecord,
+                String(receipt.taskId),
+                context,
+              );
+              if (admission?.call) return [[requestId, admission.call.workerId] as const];
+              return task?.state.status === "terminal" ? [[requestId, null] as const] : [];
+            }),
+          )
+        ).flat(),
+      );
+    },
     async execute(
       grantId: string,
       requestId: string,

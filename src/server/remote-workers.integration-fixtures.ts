@@ -94,7 +94,8 @@ async function openInstance(directory: string, name: string, fileStatus = 200, b
   });
   let assignmentFailures = 0;
   let failedAssignmentRequests = 0;
-  const sessionStreams: Array<{ url: string; closed: boolean }> = [];
+  const sessionStreams: Array<{ url: string; closed: boolean; after?: string; delivery?: true }> =
+    [];
   const nativeCalls: string[] = [];
   const handleNode = runtime.remotes.handleNode.bind(runtime.remotes);
   vi.spyOn(runtime.remotes, "handleNode").mockImplementation(
@@ -122,10 +123,8 @@ async function openInstance(directory: string, name: string, fileStatus = 200, b
           throw new RpcError(fileStatus === 404 ? "NOT_FOUND" : "INTERNAL", "File unavailable");
       }
       if (operation === "node.session.watch") {
-        const stream = {
-          url: `node.session.watch:${(input as { sessionId: string }).sessionId}`,
-          closed: false,
-        };
+        const { sessionId, after, delivery } = input as NodeInputs["node.session.watch"];
+        const stream = { url: `node.session.watch:${sessionId}`, closed: false, after, delivery };
         sessionStreams.push(stream);
         call.signal.addEventListener(
           "abort",

@@ -74,7 +74,7 @@ Flows and IDs follow the installed [Pi SDK documentation](https://github.com/ear
 
 ## Remote instances
 
-See [remote instances](remote-instances.md) for node-token provisioning, remote workers and offline mirrors.
+See [remote instances](remote-instances.md) for node-token provisioning, remote transcripts and durable result delivery.
 
 ## Browser action deadlines
 

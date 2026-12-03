@@ -75,17 +75,15 @@ export function createSessionOperations(
   const { transcriptImages: images, webPush } = services;
   const { operations, add, streaming } = rpcRegistry<OwnerInputs, OwnerOutputs, OwnerEvents>();
   add("session.get", async (input, rpc) => {
-    const refreshed =
-      parseRemoteSession(input.sessionId) &&
-      (await runtime.remotes.refreshTranscript(input.sessionId, rpc.signal));
-    return images.state(
-      await runtime.state(input.sessionId, undefined, true, refreshed ? undefined : input.after),
-    );
+    const state = parseRemoteSession(input.sessionId)
+      ? await runtime.remotes.state(input.sessionId, input.after, rpc.signal)
+      : await runtime.state(input.sessionId, undefined, true, input.after);
+    return images.state(state);
   });
   add("session.messages", async (input, rpc) => {
-    if (parseRemoteSession(input.sessionId))
-      await runtime.remotes.refreshTranscript(input.sessionId, rpc.signal);
-    const page = await runtime.messages(input.sessionId, input.before, input.limit);
+    const page = parseRemoteSession(input.sessionId)
+      ? await runtime.remotes.messages(input.sessionId, input.before, input.limit, rpc.signal)
+      : await runtime.messages(input.sessionId, input.before, input.limit);
     return { ...page, messages: await images.messages(page.messages) };
   });
   add("session.resources", async ({ sessionId }) => {
@@ -129,42 +127,27 @@ export function createSessionOperations(
     return { ok: true as const };
   });
   streaming("session.watch", async ({ sessionId, after }, rpc) => {
-    const remote = parseRemoteSession(sessionId);
-    const conversation = remote ? undefined : await runtime.conversation(sessionId);
-    if (remote) {
-      if (await runtime.remotes.refreshTranscript(sessionId, rpc.signal)) after = undefined;
-      await runtime.state(sessionId);
+    if (parseRemoteSession(sessionId)) {
+      return {
+        value: {},
+        events: await runtime.remotes.watch(sessionId, after, rpc.signal, (state) =>
+          images.state(state),
+        ),
+      };
     }
-    const main = conversation?.id === runtime.main.id;
+    const conversation = await runtime.conversation(sessionId);
+    const main = conversation.id === runtime.main.id;
     return {
       value: {},
       events: rpcEvents<OwnerSessionEvent>(rpc.signal, (emit, signal) => {
         const stopSession = observeSession(
           runtime,
-          conversation?.id ?? sessionId,
+          conversation.id,
           images,
           after,
           emit,
           signal,
           console.error,
-          remote
-            ? {
-                state: (history, cursor) => runtime.state(sessionId, undefined, history, cursor),
-                subscribe: (changed) => {
-                  let cursor = runtime.remotes.state(sessionId).historyCursor;
-                  const update = (changedSession?: string) => {
-                    if (changedSession !== undefined && changedSession !== sessionId) return;
-                    const next = runtime.remotes.state(sessionId).historyCursor;
-                    changed(next !== cursor);
-                    cursor = next;
-                  };
-                  runtime.remotes.changes.on("change", update);
-                  return () => {
-                    runtime.remotes.changes.off("change", update);
-                  };
-                },
-              }
-            : undefined,
         );
         const stopStatus =
           main && services.buildId

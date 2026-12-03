@@ -132,11 +132,13 @@ test("all-node discovery exposes each offline error and retains healthy nodes; e
   await expect(receiver.workspaces("sleeping")).rejects.toThrow("sleeping socket is offline");
 });
 
-test("remote mirror, node-scoped list and online/offline inspect qualify execution parent IDs", async () => {
+test("remote catalog, node-scoped list and online/offline inspect qualify execution parent IDs", async () => {
   const receiver = Object.create(RemoteWorkers.prototype);
   const summary = worker("12");
-  const mirror = { node: "mac", session: "12", summary, messages: [] };
-  receiver.mirrors = new Map([["remote:mac:12", mirror]]);
+  const workerStatus = { node: "mac", session: "12", summary };
+  receiver.workers = new Map([["remote:mac:12", workerStatus]]);
+  let connected = true;
+  receiver.reverse = { status: () => ({ state: connected ? "connected" : "disconnected" }) };
   receiver.access = { getConnection: () => ({ id: "mac" }) };
   receiver.connection = () => ({ id: "mac" });
   receiver.nodeRequest = async (
@@ -168,13 +170,16 @@ test("remote mirror, node-scoped list and online/offline inspect qualify executi
       parentId: "remote:mac:1",
     });
   }
-  receiver.mirrors.get("remote:mac:12").error = "offline";
+  connected = false;
   const offline = await receiver.command(
     { action: "inspect", sessionId: "remote:mac:12" },
     api,
     context,
   );
-  expect(JSON.parse(offline.output[0].text).parentId).toBe("remote:mac:1");
+  expect(JSON.parse(offline.output[0].text)).toMatchObject({
+    parentId: "remote:mac:1",
+    connectionState: "offline",
+  });
 });
 
 test("inspect exposes a faulted assignment's concrete error without hiding its prior report", async () => {

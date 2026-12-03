@@ -10,6 +10,8 @@ test("Tasks require a durable local assignment, not peer discovery or matching s
   const root = await mkdtemp(join(tmpdir(), "batty-remote-task-ownership-"));
   const directory = join(root, ".batty", "remote-mirrors");
   await mkdir(directory, { recursive: true });
+  const deliveries = join(root, ".batty", "remote-deliveries");
+  await mkdir(deliveries);
   const runtime = { config: { battyDir: root }, main: { id: 1 } } as unknown as Runtime;
   let remotes: RemoteWorkers | undefined;
   try {
@@ -43,12 +45,11 @@ test("Tasks require a durable local assignment, not peer discovery or matching s
       ["mac", "23", "running"],
     ]) {
       await writeFile(
-        join(directory, `${node}-${session}.json`),
+        join(deliveries, `${node}-${session}.json`),
         JSON.stringify({
           node,
           session,
           summary: { sessionId: session, workspaceId: "work", status },
-          messages: [],
         }),
       );
     }

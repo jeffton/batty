@@ -1,9 +1,12 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect, test as serialTest, vi } from "vite-plus/test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { context } from "./runtime";
+import { createSessionOperations } from "./session-api";
+import type { TranscriptImages } from "./transcript-images";
+import type { OwnerSessionEvent } from "../shared/owner-api";
 import {
   test,
   storageRoot,
@@ -72,6 +75,47 @@ export function registerRemoteWorkerCatalogTests() {
       expect(remote.sessionStreams).toHaveLength(0);
       const streamsFor = (id: string) =>
         remote.sessionStreams.filter((stream) => stream.url === `node.session.watch:${id}`);
+      const owner = createSessionOperations(local.runtime, {
+        transcriptImages: {
+          state: async (value) => value,
+          messages: async (value) => value,
+        } as TranscriptImages,
+      });
+      const viewed = { sessionId: `remote:${remote.id}:${historicalId}` };
+      const viewAbort = new AbortController();
+      const request = { signal: viewAbort.signal };
+      const reply = await owner.get("session.watch")!(viewed, request);
+      const reader = reply.events!.getReader();
+      try {
+        const reset = (await reader.read()).value as OwnerSessionEvent;
+        expect(reset).toMatchObject({
+          type: "reset",
+          state: { sessionId: viewed.sessionId, remote: { connectionState: "online" } },
+        });
+        expect(JSON.stringify(reset)).toContain("Historical worker completed");
+        expect(
+          JSON.stringify(
+            (await owner.get("session.messages")!({ ...viewed, limit: 1 }, request)).value,
+          ),
+        ).toContain("Historical worker completed");
+        await expect(
+          owner.get("session.get")!(
+            {
+              sessionId: `remote:${remote.id}:${remote.runtime.main.id}`,
+            },
+            request,
+          ),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      } finally {
+        viewAbort.abort();
+        await reader.cancel();
+      }
+      await eventually(
+        async () => streamsFor(historicalId)[0]?.closed === true,
+        "browser's peer stream closed",
+      );
+      expect(streamsFor(historicalId)).toHaveLength(1);
+      expect(streamsFor(historicalId)[0]!.delivery).toBeUndefined();
       remote.faux.setResponses([
         fauxAssistantMessage(
           [
@@ -118,10 +162,9 @@ export function registerRemoteWorkerCatalogTests() {
       expect(streamsFor(sessionId)).toHaveLength(1);
       expect(streamsFor(sessionId)[0]!.closed).toBe(false);
       await writeFile(join(remote.work, "release"), "release");
-      // Opening the remote HTTP stream precedes importing its first snapshot locally.
-      // Poll through the expected 404 until the terminal history has been mirrored.
+      // The peer serves native history independently of the delivery subscription.
       await expect
-        .poll(() => JSON.stringify(local.runtime.remotes.messages(active.sessionId)), {
+        .poll(async () => JSON.stringify(await local.runtime.remotes.messages(active.sessionId)), {
           timeout: 15_000,
         })
         .toContain("Active stream first terminal result");
@@ -174,7 +217,7 @@ export function registerRemoteWorkerCatalogTests() {
       );
       const resumedStream = streamsFor(sessionId)[1]!;
       expect(resumedStream.closed).toBe(false);
-      expect(new URL(resumedStream.url, remote.url).searchParams.get("after")).not.toBe("0");
+      expect(Number(resumedStream.after)).toBeGreaterThan(0);
       await eventually(
         async () => (await local.runtime.state(active.sessionId)).isStreaming,
         "resumed worker active projection",
@@ -182,15 +225,15 @@ export function registerRemoteWorkerCatalogTests() {
       await writeFile(join(remote.work, "release-resume"), "release");
       await eventually(
         async () =>
-          JSON.stringify(local.runtime.remotes.messages(active.sessionId)).includes(
+          JSON.stringify(await local.runtime.remotes.messages(active.sessionId)).includes(
             "Resumed stream second terminal result",
           ),
         "resumed terminal history mirrored",
       );
       await eventually(async () => resumedStream.closed, "resumed terminal stream retiring");
       expect(streamsFor(sessionId)).toHaveLength(2);
-      expect(streamsFor(historicalId)).toHaveLength(0);
-      expect(JSON.stringify(local.runtime.remotes.messages(active.sessionId))).toContain(
+      expect(streamsFor(historicalId)).toHaveLength(1);
+      expect(JSON.stringify(await local.runtime.remotes.messages(active.sessionId))).toContain(
         "Active stream first terminal result",
       );
     } finally {
@@ -203,7 +246,7 @@ export function registerRemoteWorkerCatalogTests() {
     }
   }, 30_000);
 
-  test("terminal metadata cannot retire a stream before its committed result cursor is mirrored", async () => {
+  test("terminal metadata cannot retire a delivery stream before its committed result cursor", async () => {
     const directory = await mkdtemp(join(storageRoot, "batty-remote-terminal-cursor-"));
     let a: Awaited<ReturnType<typeof openInstance>> | undefined;
     let b: Awaited<ReturnType<typeof openInstance>> | undefined;
@@ -297,17 +340,18 @@ export function registerRemoteWorkerCatalogTests() {
       const mirroredId = local.runtime.remotes.list()[0]!.sessionId;
       targetSession = mirroredId.split(":")[2]!;
       await writeFile(join(remote.work, "release"), "release");
+      const checkpointPath = join(
+        local.config.battyDir,
+        ".batty",
+        "remote-deliveries",
+        `${remote.id}-${targetSession}.json`,
+      );
       await eventually(async () => {
-        if (!injected) return false;
-        const state = await local.runtime.state(mirroredId);
-        const summary = local.runtime.remotes.list()[0]!;
-        return (
-          !state.isStreaming &&
-          !state.canStopSubagent &&
-          state.historyCursor === staleCursor &&
-          Number(summary.terminalCursor) >= resultCursor!
-        );
-      }, "stale terminal snapshot mirrored below the authoritative catalog cursor");
+        if (!injected || Number(local.runtime.remotes.list()[0]!.terminalCursor) < resultCursor!)
+          return false;
+        const checkpoint = JSON.parse(await readFile(checkpointPath, "utf8")) as { after: string };
+        return checkpoint.after === staleCursor;
+      }, "delivery checkpoint stays below the authoritative catalog cursor");
       expect(Number(staleCursor)).toBeLessThan(resultCursor!);
       expect(await transcript(local.runtime)).not.toContain("Cursor race final result");
       const worker = await remote.runtime.conversation(targetSession);
@@ -331,7 +375,7 @@ export function registerRemoteWorkerCatalogTests() {
         "stream retiring only after final cursor catch-up",
       );
       expect((await transcript(local.runtime)).match(/Cursor race final result/g)).toHaveLength(1);
-      expect(JSON.stringify(local.runtime.remotes.messages(mirroredId))).toContain(
+      expect(JSON.stringify(await local.runtime.remotes.messages(mirroredId))).toContain(
         "batty.remote-result",
       );
       expect(remote.sessionStreams).toHaveLength(1);

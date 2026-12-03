@@ -13,6 +13,7 @@ import type {
   QueuedPrompt,
   SentFileDescriptor,
   ServerEvent,
+  SessionState,
   ToolExecutionDetails,
   UiAssistantMessage,
   UiContentBlock,
@@ -278,7 +279,10 @@ function nodeMessage(message: UiMessage | NodeMessage, fromWire: boolean): NodeM
   }
 }
 
-async function exportNodeMessage(config: ExportConfig, message: NodeMessage): Promise<NodeMessage> {
+async function exportMessagePresentation(
+  config: ExportConfig,
+  message: NodeMessage,
+): Promise<NodeMessage> {
   if (message.role === "assistant") {
     return { ...message, presentation: await exportNodePresentation(config, message.presentation) };
   }
@@ -306,23 +310,34 @@ async function exportNodeMessage(config: ExportConfig, message: NodeMessage): Pr
   return message;
 }
 
+type NodeState = Extract<NodeSessionEvent, { type: "reset" }>["state"];
+
+export async function exportNodeState(
+  config: ExportConfig,
+  state: SessionState,
+): Promise<NodeState> {
+  return {
+    ...state,
+    queuedPrompts: nodeQueuedPrompts(state.queuedPrompts),
+    messages: await Promise.all(
+      state.messages.map((message) => exportNodeMessage(config, message)),
+    ),
+    activeAssistant: state.activeAssistant && nodeAssistant(state.activeAssistant, "active"),
+    activeTools: state.activeTools.map(nodeTool),
+  };
+}
+
 export async function exportNodeSessionEvent(
   config: ExportConfig,
   source: ServerEvent,
 ): Promise<NodeSessionEvent | undefined> {
-  const event = nodeSessionEvent(source);
-  if (event?.type !== "reset") return event;
-  const { state } = event;
-  return {
-    ...event,
-    senderProjection: true,
-    state: {
-      ...state,
-      messages: await Promise.all(
-        state.messages.map((message) => exportNodeMessage(config, message)),
-      ),
-    },
-  };
+  return source.type === "reset"
+    ? { ...source, state: await exportNodeState(config, source.state) }
+    : nodeSessionEvent(source);
+}
+
+export function exportNodeMessage(config: ExportConfig, message: UiMessage) {
+  return exportMessagePresentation(config, nodeMessage(message, false));
 }
 
 export function nodeSessionEvent(

@@ -1,12 +1,13 @@
 import WebSocket from "ws";
 import { RPC_MAX_MESSAGE_BYTES, RpcChannel, RpcError } from "../shared/rpc";
-import type { NodeOutputs } from "../shared/node-api";
+import { NODE_PROTOCOL_VERSION, type NodeOutputs } from "../shared/node-api";
 import type { RemoteConnectionCredentials } from "./remote-access";
 import type { RemoteWorkers } from "./remote-workers";
 
 export type ReverseStatus = {
   state: "connected" | "connecting" | "disconnected" | "error";
   error?: string;
+  upgradeRequired?: true;
 };
 type Link = { channel: RpcChannel; configuration: string; ready: boolean };
 type Dial = { controller: AbortController; configuration: string };
@@ -115,7 +116,7 @@ export class ReverseConnections {
     });
     const link = { channel, configuration: JSON.stringify(connection), ready: false };
     this.links.set(connection.id, link);
-    this.setStatus(connection.id, { state: "connecting" });
+    this.connecting(connection.id);
     void channel.closed.then(() => {
       verified.reject(new RpcError("OFFLINE", "Peer identity handshake disconnected"));
       if (this.links.get(connection.id) !== link) return;
@@ -132,6 +133,11 @@ export class ReverseConnections {
         if (identity.instanceId !== connection.instanceId)
           throw new Error("Socket peer identity mismatch");
         if (this.links.get(connection.id) !== link) return;
+        if (identity.protocolVersion !== NODE_PROTOCOL_VERSION)
+          throw new RpcError(
+            "UPGRADE_REQUIRED",
+            "Update both Batty peers to the same remote protocol version",
+          );
         await this.remotes.access.updateIdentity(connection.id, identity);
         if (this.links.get(connection.id) !== link) return;
         link.configuration = JSON.stringify(this.remotes.connection(connection.id));
@@ -143,8 +149,14 @@ export class ReverseConnections {
       .catch((error: unknown) => {
         verified.reject(error);
         if (this.links.get(connection.id) !== link) return;
+        this.links.delete(connection.id);
         channel.close();
-        this.setStatus(connection.id, { state: "error", error: String(error) });
+        this.setStatus(
+          connection.id,
+          error instanceof RpcError && error.code === "UPGRADE_REQUIRED"
+            ? { state: "error", upgradeRequired: true, error: error.message }
+            : { state: "error", error: String(error) },
+        );
       });
     return channel;
   }
@@ -152,14 +164,24 @@ export class ReverseConnections {
   channel(connection: RemoteConnectionCredentials): RpcChannel {
     if (!this.validGrant(connection)) throw new RpcError("FORBIDDEN", "Peer access removed");
     const link = this.links.get(connection.id);
-    if (!link?.ready) throw new RpcError("OFFLINE", `Remote ${connection.id}: socket is offline`);
+    if (!link?.ready) {
+      const status = this.status(connection.id);
+      if (status.upgradeRequired) throw new RpcError("UPGRADE_REQUIRED", status.error!);
+      throw new RpcError("OFFLINE", `Remote ${connection.id}: socket is offline`);
+    }
     return link.channel;
   }
 
+  private connecting(id: string) {
+    if (!this.status(id).upgradeRequired) this.setStatus(id, { state: "connecting" });
+  }
   private setStatus(id: string, status: ReverseStatus) {
     const previous = this.status(id).state;
     this.statuses.set(id, status);
-    if (previous !== status.state) this.remotes.changes.emit("catalog", id);
+    if (previous !== status.state) {
+      this.remotes.changes.emit("catalog", id);
+      this.remotes.changes.emit("tasks");
+    }
   }
 
   private async dial(connection: RemoteConnectionCredentials, dial: Dial) {
@@ -169,7 +191,7 @@ export class ReverseConnections {
       let socket: WebSocket | undefined;
       let abort: (() => void) | undefined;
       try {
-        this.setStatus(connection.id, { state: "connecting" });
+        this.connecting(connection.id);
         const url = new URL("api/node/socket", connection.url);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         socket = new WebSocket(url, {

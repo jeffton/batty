@@ -151,6 +151,7 @@ export function createOrchestration(
   return {
     extension,
     nodeCommand: nodeCommands.execute,
+    nodeAssignmentSessions: nodeCommands.assignmentSessions,
     queryWorkers: (args: import("./orchestration-workers").WorkerCommand) =>
       workers.query(args, context),
     remoteJoinTask: RemoteJoin,

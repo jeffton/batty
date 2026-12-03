@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { BACKGROUND_CONTEXT, awaitWithContext } from "@earendil-works/chord/cont
 import { Type } from "typebox";
 import { fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { createOrchestration, OrchestrationDoc } from "./orchestration";
-import { enableCodemodeAdapters } from "./codemode-native";
+import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
 import { persistentBashOperations } from "./durable-bash";
 import { stateDirPath } from "./options";
 import { piShellToolNameForPlatform } from "../shared/pi-tools";
@@ -41,9 +41,16 @@ describe("durable tool bridge", () => {
         (tool) => tool.name === "batty_codemode_safe",
       ),
     ).toBe(false);
+    const upgrading = await reopen();
+    await migrateWorkerToolAllowlists(upgrading.harness, BACKGROUND_CONTEXT);
     const restarted = await reopen();
-    await enableCodemodeAdapters(restarted.harness, BACKGROUND_CONTEXT);
-    await enableCodemodeAdapters(restarted.harness, BACKGROUND_CONTEXT);
+    const commit = vi.spyOn(restarted.harness, "commit");
+    try {
+      await migrateWorkerToolAllowlists(restarted.harness, BACKGROUND_CONTEXT);
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      commit.mockRestore();
+    }
     const resumed = (await restarted.harness.conversation(worker.id, BACKGROUND_CONTEXT))!;
     expect(
       (await resumed.agent(BACKGROUND_CONTEXT)).tools.some((tool) =>

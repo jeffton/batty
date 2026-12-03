@@ -26,7 +26,7 @@ import { snapshotView } from "./memory-snapshot";
 import { isMainMemoryView } from "./main-memory-policy";
 import { createTools } from "./tools";
 import { createOrchestration, OrchestrationDoc, WorkerDoc } from "./orchestration";
-import { refreshWorkerTools } from "./orchestration-worker-config";
+import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
 import { listWorkspaces } from "./workspaces";
 import { setAssistantWorkspace } from "./options";
 import type { AppConfig } from "./config";
@@ -337,7 +337,7 @@ text(await tools.memory_zoom({id, n: 1}));`;
             (name) => !["memory_zoom", "memory_search"].includes(name),
           );
         }, context);
-        await refreshWorkerTools(harness, context);
+        await migrateWorkerToolAllowlists(harness, context);
         await (
           await main.submit({ type: "input", content: "resume catalog" }, context)
         ).wait(context);

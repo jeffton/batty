@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
+  AgentDoc,
   createRegistry,
   defineExtension,
   Harness,
@@ -14,7 +15,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { expect, test, vi } from "vite-plus/test";
 import { createReadToolOutput, previewToolOutput, readToolOutput } from "./tool-output-pages";
-import { refreshWorkerTools } from "./orchestration-worker-config";
+import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
 
 test("pages the original tool receipt without splitting UTF-8 across byte boundaries", async () => {
   const blocks = [
@@ -85,7 +86,9 @@ test("an existing worker allowlist exposes output continuations on its next turn
     expect((await worker.agent(context)).tools.map(({ name }) => name)).not.toContain(
       readToolOutput,
     );
-    await refreshWorkerTools(harness, context);
+    await migrateWorkerToolAllowlists(harness, context);
+    const saved = await harness.snapshot(AgentDoc, worker.id, context);
+    expect(saved?.tools).toEqual(["memory_search", "memory_zoom", readToolOutput]);
     expect((await worker.agent(context)).tools.map(({ name }) => name)).toContain(readToolOutput);
   } finally {
     await harness.close(context);

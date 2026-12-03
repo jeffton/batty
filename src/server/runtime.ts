@@ -34,7 +34,6 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { AppConfig } from "./config";
 import { stateDirPath } from "./options";
-import { enableCodemodeAdapters } from "./codemode-native";
 import { assertLegacyCodemodeSettled } from "./legacy-codemode-readiness";
 import { listWorkspaces, workspaceForCwd } from "./workspaces";
 import { normalizeMessage, normalizeBlocks } from "./pi-state";
@@ -51,7 +50,7 @@ import { projectProviderImages } from "./provider-images";
 import { createHistoryIndex } from "./history-index";
 import { createMemorySearch } from "./memory-search";
 import { conversationPolicy } from "./conversation-policy";
-import { refreshWorkerTools } from "./orchestration-worker-config";
+import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
 import { ProviderAuthService } from "./provider-auth";
 import { ProviderUsageService } from "./provider-usage";
 import { createTools } from "./tools";
@@ -262,8 +261,7 @@ export class Runtime {
     // Main uses the installed extensions' tools. Older MCP discovery persisted a
     // fixed allowlist, which otherwise hides tools added by later releases.
     await main.configure({ tools: null }, context);
-    await enableCodemodeAdapters(harness, context);
-    await refreshWorkerTools(harness, context);
+    await migrateWorkerToolAllowlists(harness, context);
     if (!(await main.agent(context)).model) {
       await main.configure({ ...defaultAgentModel(config), cwd }, context);
     }

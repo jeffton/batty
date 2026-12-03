@@ -1,5 +1,6 @@
 import {
   AgentDoc,
+  defineDoc,
   type Agent,
   type AgentChange,
   type Cursor,
@@ -8,10 +9,22 @@ import {
 import { ANTIGRAVITY, antigravityThinkingLevel } from "./antigravity-effort";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { codemodeAdapterName } from "./codemode-native";
 import { readToolOutput } from "./tool-output-pages";
 
-// Refresh persisted allowlists before durable generations resume after startup.
-export async function refreshWorkerTools(harness: Harness, context: Context) {
+const WorkerToolMigration = defineDoc<{ complete: boolean }>({
+  kind: "batty.migration.worker-tools-v1",
+  version: 1,
+  scope: "session",
+  checkpointWhen: () => true,
+  initial: () => ({ complete: false }),
+});
+
+export async function migrateWorkerToolAllowlists(harness: Harness, context: Context) {
+  if ((await harness.snapshot(WorkerToolMigration, context))?.complete) return;
+
+  const adapters = [codemodeAdapterName("safe"), codemodeAdapterName("unsafe")];
+  const publicTools = ["memory_search", "memory_zoom", readToolOutput];
   let cursor: Cursor | undefined;
   do {
     cursor = await harness.commit(async (tx) => {
@@ -19,10 +32,14 @@ export async function refreshWorkerTools(harness: Harness, context: Context) {
       for (const conversation of page.items) {
         const agent = await tx.doc(AgentDoc, conversation.id);
         if (!Array.isArray(agent.tools)) continue;
-        for (const name of ["memory_search", "memory_zoom", readToolOutput]) {
+        const tools = agent.tools.includes("codemode")
+          ? [...adapters, ...publicTools]
+          : publicTools;
+        for (const name of tools) {
           if (!agent.tools.includes(name)) agent.tools.push(name);
         }
       }
+      if (page.next === undefined) (await tx.doc(WorkerToolMigration)).complete = true;
       return page.next;
     }, context);
   } while (cursor !== undefined);

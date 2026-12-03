@@ -2,7 +2,7 @@
 
 New calls use SDK 1.4 `api.executeTool()`. Caller-only safe/unsafe adapters preserve each target's replay policy and Batty's output, MCP structured value, details, control and image handling. Native nested results live in caller-scoped documents until settlement; terminal task records retain small receipts. Sandbox-local cancellation aborts native children and joins active host callbacks and their cancellation cleanup before returning. Abort checks prevent dispatch after asynchronous tool resolution or receipt lookup. Cancellation is cooperative: a host tool must honor its context signal; Codemode cannot preempt arbitrary host JavaScript. Browser actions enforce their own recovery boundary. Service shutdown preserves replayable work. Workers retain caller-only tools without exposing them to the model.
 
-Startup adds only the internal adapter names to persisted explicit allowlists containing codemode, so resumed workers can use native calls without changing their public tools.
+An idempotent startup migration adds the internal adapters only to saved explicit allowlists that include Codemode. It also adds the current memory and output-paging tools to explicit allowlists. Later starts skip the completed migration; older restored snapshots without its completion record still get repaired before resuming work.
 
 ## Retiring the pre-native runner
 

@@ -1,6 +1,6 @@
 # Offline worker-tree removal
 
-`scripts/worker-tree.py` makes a targeted SQLite before-image backup and atomically deletes or restores one settled worker-conversation ownership tree. It supports Pi Durable schema 2 and the installed Batty index tables; it has no application-specific root IDs.
+`scripts/worker-tree.py` makes a targeted SQLite before-image backup and atomically deletes or restores one settled worker-conversation ownership tree on its original database schema. It rejects current Batty databases because their newer OptChat search tables are outside the script's schema allowlist. The legacy `restore` command also requires the original database inode and schema fingerprint. It cannot graft a before-image into an upgraded or copied database. For a full historical database backup, restore it as a whole; selective grafts omit session-scoped migration state.
 
 Supply an independently checked JSON array of **all** expected conversation IDs, including the root:
 

@@ -2,6 +2,8 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@earendil-works/pi-*"
   - "@earendil-works/chord"
+  # Security release fixing CVE-2026-135275.
+  - "@fastify/busboy@3.2.7"
   # Security release fixing GHSA-2g3p-m8c9-hhwh and GHSA-j3h4-m3m2-7p7j.
   - "@simplewebauthn/server@14.0.2"
   - vite-plus

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useId } from "vue";
+import { ref, useId } from "vue";
 import { artifactTextUrl, isTextArtifactCandidate } from "@/shared/artifacts";
 import ArtifactTextPopover from "./ArtifactTextPopover.vue";
 import AttachedFileDownload from "./AttachedFileDownload.vue";
@@ -19,6 +19,7 @@ const props = withDefaults(
   },
 );
 
+const failedVideos = ref(new Set<string>());
 const previewPrefix = useId();
 const previewId = (id: string) => `${previewPrefix}-${encodeURIComponent(id)}`;
 
@@ -49,14 +50,21 @@ function formatFileSize(size: number): string {
         :original-url="imageViewerUrl(file, file.previewUrl)"
         :alt="file.name"
       />
-      <video
-        v-else-if="props.previewMedia && file.kind === 'video' && file.previewUrl"
-        :src="file.previewUrl"
-        class="attached-files__preview"
-        preload="metadata"
-        muted
-        playsinline
-      />
+      <template v-else-if="props.previewMedia && file.kind === 'video' && file.previewUrl">
+        <p v-if="failedVideos.has(file.previewUrl)" class="attached-files__error" role="alert">
+          Video could not be played.
+        </p>
+        <video
+          v-else
+          :src="file.previewUrl"
+          :aria-label="file.name"
+          class="attached-files__preview"
+          controls
+          preload="metadata"
+          playsinline
+          @error="failedVideos.add(file.previewUrl)"
+        />
+      </template>
 
       <div class="attached-files__meta">
         <strong class="attached-files__name">{{ file.name }}</strong>
@@ -114,6 +122,11 @@ function formatFileSize(size: number): string {
   object-fit: contain;
   border-radius: 0.45rem;
   background: var(--color-bg-elevated-soft);
+}
+
+.attached-files__error {
+  margin: 0;
+  color: var(--color-error);
 }
 
 .attached-files__meta {

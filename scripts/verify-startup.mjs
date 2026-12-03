@@ -223,6 +223,13 @@ for (const baseUrl of ["/", "/batty"]) {
     const textId = "0eb978a4-36a3-4a74-926f-5eaf64644922";
     const text = '<script>not executable</script>\n{"ok":true}\n';
     await fs.writeFile(path.join(attachmentDir, "performance.log"), text);
+    const videoId = "dfdb1328-9d8b-43f4-a537-e6c41d7a80df";
+    const videoName = "Timelapse.mp4";
+    const video = await fs.readFile("src/client/test/assets/commentary.mp4");
+    await fs.writeFile(path.join(attachmentDir, videoName), video);
+    const transportId = "40e2202c-d2f0-4888-9205-c970394476e0";
+    const transportName = "Capture.mts";
+    await fs.writeFile(path.join(attachmentDir, transportName), Buffer.alloc(188, 0x47));
     const uploads = path.join(root, ".batty/uploads/1/smoke");
     await fs.mkdir(uploads, { recursive: true });
     await fs.writeFile(path.join(uploads, "source.ts"), "export const value = 'æøå';\n");
@@ -251,6 +258,22 @@ for (const baseUrl of ["/", "/batty"]) {
             mimeType: "application/octet-stream",
             kind: "file",
           },
+          {
+            id: videoId,
+            name: videoName,
+            storedName: videoName,
+            size: video.length,
+            mimeType: "video/mp4",
+            kind: "video",
+          },
+          {
+            id: transportId,
+            name: transportName,
+            storedName: transportName,
+            size: 188,
+            mimeType: "video/mp2t",
+            kind: "video",
+          },
         ],
       }),
     );
@@ -271,6 +294,34 @@ for (const baseUrl of ["/", "/batty"]) {
       `attachment; filename*=UTF-8''${attachmentName}`,
     );
     assert.deepEqual(Buffer.from(await download.arrayBuffer()), original);
+    const videoRoute = attachmentRoute.replace(attachmentId, videoId);
+    const range = "bytes=0-1";
+    assert.equal((await get(videoRoute, { headers: { range } })).status, 401);
+    const probe = await get(videoRoute, { headers: { cookie, range } });
+    assert.equal(probe.status, 206);
+    assert.equal(probe.headers.get("content-type"), "video/mp4");
+    assert.equal(probe.headers.get("accept-ranges"), "bytes");
+    assert.equal(probe.headers.get("content-range"), `bytes 0-1/${video.length}`);
+    assert.equal(probe.headers.get("content-length"), "2");
+    assert.equal(probe.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Buffer.from(await probe.arrayBuffer()), video.subarray(0, 2));
+    const tail = await get(videoRoute, { headers: { cookie, range: "bytes=-10" } });
+    assert.equal(tail.status, 206);
+    assert.deepEqual(Buffer.from(await tail.arrayBuffer()), video.subarray(-10));
+    const videoDownload = await get(`${videoRoute}?download=1`, { headers: { cookie } });
+    assert.equal(videoDownload.status, 200);
+    assert.equal(videoDownload.headers.get("content-length"), String(video.length));
+    assert.equal(
+      videoDownload.headers.get("content-disposition"),
+      `attachment; filename*=UTF-8''${videoName}`,
+    );
+    assert.deepEqual(Buffer.from(await videoDownload.arrayBuffer()), video);
+    const transport = await get(videoRoute.replace(videoId, transportId), {
+      headers: { cookie, range },
+    });
+    assert.equal(transport.status, 206);
+    assert.equal(transport.headers.get("content-type"), "video/mp2t");
+    await transport.arrayBuffer();
     const logRoute = attachmentRoute.replace(attachmentId, textId);
     const sourceRoute = "/api/uploads/1/smoke/source.ts";
     for (const [route, expected] of [

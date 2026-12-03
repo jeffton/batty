@@ -464,25 +464,21 @@ for (const width of [390]) {
         .locator(".message--assistant")
         .filter({ hasText: "Here is the timelapse." });
       await commentary.getByText("Timelapse.mp4", { exact: true }).waitFor();
-      expect(await commentary.locator("video").count()).toBe(1);
+      const video = commentary.locator("video[controls][playsinline]");
+      expect(await video.count()).toBe(1);
       expect(await page.locator("video").count()).toBe(1);
+      expect(await video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true);
       const direct = page
         .locator(".message--assistant")
         .filter({ hasText: "Independent reminder" });
       expect(await direct.locator(".message__attachments").count()).toBe(0);
       expect(await commentary.locator(".message__segment--bubble").count()).toBe(1);
       await expect
-        .poll(() =>
-          commentary.locator("video").evaluate((video) => (video as HTMLVideoElement).readyState),
-        )
+        .poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState))
         .toBeGreaterThanOrEqual(1);
-      await commentary.locator("video").evaluate(async (video) => {
-        await (video as HTMLVideoElement).play();
-      });
+      await video.evaluate((element: HTMLVideoElement) => element.play());
       await expect
-        .poll(() =>
-          commentary.locator("video").evaluate((video) => (video as HTMLVideoElement).currentTime),
-        )
+        .poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime))
         .toBeGreaterThan(0);
       await commentary.getByRole("img", { name: "Frame.svg", exact: true }).waitFor();
       expect(await commentary.locator(".shared-sites__card").count()).toBe(2);
@@ -522,6 +518,25 @@ for (const width of [390]) {
     }
   });
 }
+
+test("a failed video preview reports the error and keeps the original download", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+  try {
+    await page.route("**/fixture-video.mp4", (route) =>
+      route.fulfill({ contentType: "video/mp4", body: "not a playable video" }),
+    );
+    await page.goto(url);
+    await state(page, "attachments");
+    const card = page.locator(".attached-files__card").filter({ hasText: "Timelapse.mp4" });
+    const error = card.getByRole("alert");
+    await error.waitFor();
+    expect(await error.textContent()).toContain("Video could not be played.");
+    expect(await card.locator("video").count()).toBe(0);
+    expect(await card.getByRole("link", { name: "Download", exact: true }).isVisible()).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
 
 for (const width of [390, 1280]) {
   test(`cron provenance stays in expandable details at ${width}px`, async () => {

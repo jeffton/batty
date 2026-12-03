@@ -265,6 +265,11 @@ app.get<{
       "Content-Disposition",
       `attachment; filename*=UTF-8''${encodeURIComponent(file.descriptor.name)}`,
     );
+  if (file.descriptor.kind === "video")
+    return reply.sendFile(path.basename(file.storedPath), path.dirname(file.storedPath), {
+      cacheControl: false,
+      contentType: false,
+    });
   return reply.send(createReadStream(file.storedPath));
 });
 

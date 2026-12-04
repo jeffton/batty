@@ -19,7 +19,7 @@ const messages = {
     <h3>Antigravity CLI</h3>
     <template v-if="usage?.status === 'available'">
       <div v-for="group in usage.groups" :key="group.name" class="antigravity-usage__group">
-        <h4>{{ group.name }}</h4>
+        <h4 v-if="group.name !== 'Gemini Models'">{{ group.name }}</h4>
         <UsageWindowRows :rows="group.windows.map((window) => usageWindowDisplay(window, now))" />
       </div>
     </template>

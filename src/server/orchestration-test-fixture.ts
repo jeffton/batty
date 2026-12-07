@@ -76,7 +76,12 @@ export async function fixture(
   const open = async () => {
     harness = await Harness.open(
       await openNodeSqliteStorage(join(directory, "session.sqlite")),
-      { models, registry, env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? directory }) },
+      {
+        models,
+        registry,
+        settings: { steeringMode: "all", followUpMode: "all" },
+        env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? directory }),
+      },
       context,
     );
     const main = await harness.root(context, {

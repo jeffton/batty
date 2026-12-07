@@ -171,7 +171,8 @@ test.each([
           return fauxAssistantMessage([fauxText("child final answer")]);
         if (
           last.role === "user" &&
-          (text.includes("Subagent aborted.") || text.includes("child final answer"))
+          ((text.includes(`[subagent ${childId} result]`) && text.includes("Stopped.")) ||
+            text.includes("child final answer"))
         )
           return fauxAssistantMessage([fauxText("outer final after necessary wait")]);
         return fauxAssistantMessage([fauxText("acknowledged")]);
@@ -189,8 +190,10 @@ test.each([
         outerId = String(outer.id);
         childId = String(child.id);
         const metadata = await harness.snapshot(WorkerDoc, outer.id, context);
+        const waits = Object.keys(metadata?.completion?.waits ?? {});
         return (
-          Object.keys(metadata?.completion?.waits ?? {}).length === 1 &&
+          waits.length === 1 &&
+          waits[0]!.startsWith("group:") &&
           !(await harness.snapshot(LiveDoc, outer.id, context))?.run
         );
       });
@@ -201,12 +204,29 @@ test.each([
         gateAborted = false;
       }
       if (mode === "stop-parent") {
+        const stoppedAssignment = String(
+          (await harness.snapshot(WorkerDoc, Number(outerId) as never, context))!.completion!.owner,
+        );
         await orchestration.stopWorker(outerId);
         release();
         await until(async () => (await orchestration.listRunning()).length === 0);
-        const history = JSON.stringify((await main.context(context)).messages);
-        expect(history).not.toContain("outer final after necessary wait");
-        expect(history).not.toContain(`[subagent ${outerId} result]`);
+        const messages = (await main.context(context)).messages;
+        expect(JSON.stringify(messages)).not.toContain("outer final after necessary wait");
+        const stopped = messages
+          .filter((message) => message.role === "user")
+          .map((message) => decodeRuntimeNotice(message.content))
+          .filter((notice) => notice?.data?.subagent);
+        expect(stopped).toHaveLength(1);
+        expect(stopped[0]).toMatchObject({
+          text: `[subagent ${outerId} result]\nStopped.`,
+          data: {
+            subagent: {
+              sessionId: outerId,
+              assignmentId: stoppedAssignment,
+              status: "aborted",
+            },
+          },
+        });
         const completion = (await harness.snapshot(WorkerDoc, Number(outerId) as never, context))
           ?.completion;
         expect(completion).toBeUndefined();
@@ -217,15 +237,30 @@ test.each([
       ).wait(context);
       if (mode === "stop-steering-parent") {
         await until(async () => boundaryPaused);
+        const stoppedAssignment = String(
+          (await harness.snapshot(WorkerDoc, Number(outerId) as never, context))!.completion!.owner,
+        );
         await orchestration.stopWorker(outerId);
         await until(
           async () => !(await harness.snapshot(LiveDoc, Number(outerId) as never, context))?.run,
         );
         release();
         await until(async () => (await orchestration.listRunning()).length === 0);
-        expect(JSON.stringify((await main.context(context)).messages)).not.toContain(
-          `[subagent ${outerId} result]`,
-        );
+        const notices = (await main.context(context)).messages
+          .filter((message) => message.role === "user")
+          .map((message) => decodeRuntimeNotice(message.content))
+          .filter((notice) => notice?.data?.subagent);
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toMatchObject({
+          text: `[subagent ${outerId} result]\nStopped.`,
+          data: {
+            subagent: {
+              sessionId: outerId,
+              assignmentId: stoppedAssignment,
+              status: "aborted",
+            },
+          },
+        });
         return;
       }
       if (mode === "registration-race") {
@@ -234,9 +269,14 @@ test.each([
         await until(async () => {
           const completion = (await harness.snapshot(WorkerDoc, Number(outerId) as never, context))!
             .completion!;
-          for (const waiter of Object.values(completion.waits))
-            if ((await harness.getTask(waiter, context))?.state.status !== "terminal") return false;
-          return true;
+          const waits = Object.entries(completion.waits);
+          return (
+            waits.length > 0 &&
+            waits.every(([key, waiter]) => key === `group:${waiter}`) &&
+            (await Promise.all(waits.map(([, waiter]) => harness.getTask(waiter, context)))).every(
+              Boolean,
+            )
+          );
         });
         expect(JSON.stringify((await main.context(context)).messages)).not.toContain(
           `[subagent ${outerId} result]`,

@@ -10,6 +10,7 @@ import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/b
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { markerTransportFixture } from "../test/marker-transport-fixture";
 import { workerReportDiffFixture } from "../test/report-diff-fixture";
+import { awaitResultsFixture } from "../test/await-results-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
@@ -172,6 +173,83 @@ test.each([false, true])(
   },
   30_000,
 );
+
+test("multi-await deliveries retain each worker's source, attachment and diff", async () => {
+  await awaitResultsFixture(async (messages, ids) => {
+    const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
+    page.setDefaultTimeout(5000);
+    try {
+      await fixtureOperation(server, page, "session.watch", ({ sessionId }) => ({
+        value: {},
+        events: new ReadableStream({
+          start(controller) {
+            controller.enqueue({
+              type: "reset",
+              state: {
+                id: sessionId,
+                sessionId,
+                workspaceId: "fixture",
+                cwd: "/fixture",
+                thinkingLevel: "off",
+                availableThinkingLevels: ["off"],
+                isStreaming: false,
+                pendingMessageCount: 0,
+                updatedAt: 0,
+                contextTokens: null,
+                contextWindow: null,
+                contextPercent: null,
+                totalMessageCount: 1,
+                hasMoreMessages: false,
+                activeTools: [],
+                isSubagentSession: true,
+                messages: [
+                  {
+                    id: "1",
+                    timestamp: 1,
+                    role: "assistant",
+                    turnPhase: "final",
+                    blocks: [{ type: "text", text: `Worker session ${sessionId}` }],
+                  },
+                ],
+              },
+            });
+          },
+        }),
+      }));
+      await page.goto(url);
+      await page.evaluate((detail) => {
+        document.dispatchEvent(new CustomEvent("fixture-messages", { detail }));
+      }, messages);
+      const cards = page.locator(".message--custom");
+      expect(await cards.count()).toBe(2);
+      expect(await page.getByText("Subagent group results").count()).toBe(0);
+      for (const [name, other, session] of [
+        ["Alpha", "Beta", ids[0]!],
+        ["Beta", "Alpha", ids[1]!],
+      ] as const) {
+        const card = cards.filter({ hasText: `${name} finished` });
+        await card.getByText(`${name}.svg`, { exact: true }).waitFor();
+        expect(await card.getByText(`${other}.svg`, { exact: true }).count()).toBe(0);
+        await card
+          .getByRole("button", { name: `Open session: Agent ${session}`, exact: true })
+          .click();
+        await page
+          .locator(".subagent-session-popover:popover-open")
+          .getByText(`Worker session ${session}`, { exact: true })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        await card.getByRole("button", { name: "View changes 1" }).click();
+        const diff = page.locator(".agent-turn-diff-popover:popover-open");
+        await diff.getByText(`${name.toLowerCase()}.txt`, { exact: false }).first().waitFor();
+        await diff.getByText(`new ${name}`, { exact: true }).first().waitFor();
+        expect(await diff.getByText(`new ${other}`, { exact: true }).count()).toBe(0);
+        await page.keyboard.press("Escape");
+      }
+    } finally {
+      await page.close();
+    }
+  });
+}, 30_000);
 
 test("remote transcript reports an offline peer and opens on reconnect without reopening", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });

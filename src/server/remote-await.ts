@@ -65,6 +65,12 @@ export function remoteResultKey(node: string, assignmentId: string, parentId: Co
 export async function submitRemoteResult(parent: Conversation, requestId: string, content: string) {
   await parent.commit(async (tx) => {
     if ((await tx.doc(DeliveryRecord, requestId, {})).join !== undefined) return;
-    await parent.admit(tx, { type: "input", whenBusy: "steer", requestId, content });
+    await parent.admit(tx, {
+      type: "input",
+      whenBusy: "steer",
+      onAbort: "keep",
+      requestId,
+      content,
+    });
   }, context);
 }

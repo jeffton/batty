@@ -128,7 +128,10 @@ test.each(["complete", "restart", "cron-run", "cron-resume", "cron-restart"])(
         const completion = (await harness.snapshot(WorkerDoc, outer.id, context))?.completion;
         // cron-resume can already have a wait for the preflight. Hold the gate
         // until the actual review delivery is awaited, not merely any delivery.
-        return reviewStarted && !!inner?.active && !!completion?.waits[String(inner.active)];
+        if (!reviewStarted || !inner?.active || !completion) return false;
+        return Object.entries(completion.waits).some(
+          ([key, waiter]) => key === `group:${waiter}` && key.startsWith("group:"),
+        );
       });
       const pendingHistory = JSON.stringify((await main.context(context)).messages);
       expect(pendingHistory).not.toContain("implementation final report after review");
@@ -248,24 +251,22 @@ test.each([false, true])(
     const inner = Object.values((await orchestrationHistory(harness))!.workers).find(
       (w) => w.parentId === outer.id,
     )!;
-    const heading = `Subagent ${fail ? "failed" : "result"}. Session ID: ${inner.id}`;
-    const result = messages.findLast(
-      (m) =>
-        (m.role === "user" && Boolean(decodeRuntimeNotice(m.content)?.text.startsWith(heading))) ||
-        (m.role === "toolResult" &&
-          m.toolName === "subagent" &&
-          JSON.stringify(m.content).includes(heading)),
-    )!;
-    const resultText =
-      result.role === "user"
-        ? decodeRuntimeNotice(result.content)!.text
-        : result.role === "toolResult"
-          ? result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
-          : "";
+    const notice = messages
+      .filter((message) => message.role === "user")
+      .map((message) => decodeRuntimeNotice(message.content))
+      .find((candidate) => candidate?.text.startsWith(`[subagent ${inner.id} result]`));
+    expect(notice).toBeDefined();
+    expect(notice?.data?.subagent).toMatchObject({
+      sessionId: String(inner.id),
+      assignmentId: String(inner.active),
+      status: fail ? "failed" : "completed",
+    });
     if (fail) {
-      expect(resultText).toContain(`${heading}\n\nTask ${inner.id} failed: model_error`);
-      expect(resultText).toContain("inner provider failure");
-    } else expect(resultText).toBe(`${heading}\n\nnested synchronous answer`);
+      expect(notice?.text).toContain(
+        `[subagent ${inner.id} result]\nTask ${inner.id} failed: model_error`,
+      );
+      expect(notice?.text).toContain("inner provider failure");
+    } else expect(notice?.text).toBe(`[subagent ${inner.id} result]\nnested synchronous answer`);
     expect(
       messages.find((message) => message.role === "toolResult" && message.toolName === "subagent"),
     ).toMatchObject({

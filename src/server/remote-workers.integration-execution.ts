@@ -7,6 +7,8 @@ import { Runtime, context } from "./runtime";
 import { resolveSentFile } from "./send-files";
 import { preparePromptFiles } from "./uploads";
 import { ArtifactResolver } from "./artifact-resolver";
+import { siteArtifactRef } from "../shared/artifacts";
+import { createSite } from "./sites";
 import { withAttachments } from "./orchestration-test-fixture";
 import {
   test,
@@ -39,6 +41,7 @@ export function registerRemoteWorkerExecutionTests() {
       ]);
       let localId = "";
       let remoteId = "";
+      const resultRequests: string[][] = [];
       const call = (args: Parameters<typeof fauxToolCall>[1]) =>
         fauxAssistantMessage([fauxToolCall("subagent", args)], { stopReason: "toolUse" });
       local.faux.setResponses(
@@ -71,7 +74,17 @@ export function registerRemoteWorkerExecutionTests() {
               { stopReason: "toolUse" },
             );
           }
-          return fauxAssistantMessage([fauxText("main processed both results")]);
+          const results = request.messages.flatMap((message) => {
+            if (message.role !== "user") return [];
+            const text = JSON.stringify(message.content);
+            return [remoteId, localId].filter(
+              (id) => id && text.includes(`[subagent ${id} result]`),
+            );
+          });
+          if (remoteId) resultRequests.push(results);
+          return fauxAssistantMessage([
+            fauxText(results.length === 2 ? "main processed both results" : "main resumed early"),
+          ]);
         }),
       );
       await (
@@ -85,20 +98,34 @@ export function registerRemoteWorkerExecutionTests() {
         "pinned remote status fetch",
       );
       localGate.resolve();
+      await eventually(
+        async () => (await local.runtime.orchestration.listRunning()).length === 0,
+        "local member finishes before the remote member",
+      );
+      expect(await transcript(local.runtime)).not.toContain("mixed local final");
+      expect(resultRequests).toEqual([]);
       remoteGate.resolve();
       await eventually(
         async () => (await transcript(local.runtime)).includes("main processed both results"),
         "mixed group completion",
       );
       await local.runtime.main.waitForIdle(context);
-      const history = await transcript(local.runtime);
-      expect(history.match(/\[subagent await group result\]/g)).toHaveLength(1);
-      expect(history).not.toContain(`[subagent ${remoteId} result]`);
-      expect(history).not.toContain(`[subagent ${localId} result]`);
-      expect(history).toContain(`Subagent failed. Session ID: ${remoteId}`);
-      expect(history).toContain("remote group fixture failure");
-      expect(history).toContain(`Subagent completed. Session ID: ${localId}`);
-      expect(history).toContain("mixed local final");
+      expect(resultRequests).toEqual([[remoteId, localId]]);
+      const { messages } = await local.runtime.messages("main");
+      const results = messages.filter(
+        (message) => message.role === "custom" && message.transferKind === "result",
+      );
+      expect(results).toMatchObject([
+        {
+          text: expect.stringContaining("remote group fixture failure"),
+          data: { subagent: { sessionId: remoteId, status: "failed" } },
+        },
+        {
+          text: expect.stringContaining("mixed local final"),
+          data: { subagent: { sessionId: localId, status: "completed" } },
+        },
+      ]);
+      expect(await transcript(local.runtime)).not.toContain("[subagent await group result]");
     } finally {
       localGate.resolve();
       remoteGate.resolve();
@@ -176,6 +203,11 @@ export function registerRemoteWorkerExecutionTests() {
           await connect(local, remote);
         }
         await writeFile(join(remote.work, "private-draft.txt"), "unselected draft bytes");
+        const { descriptor: remoteSite } = await createSite(
+          remote.config.sitesDir,
+          remote.config.baseUrl,
+          "Origin-only site",
+        );
         const upload = await preparePromptFiles(
           remote.config.uploadsDir,
           String(remote.runtime.main.id),
@@ -248,13 +280,27 @@ export function registerRemoteWorkerExecutionTests() {
             ],
             { stopReason: "toolUse" },
           ),
+          fauxAssistantMessage(
+            [
+              fauxToolCall("write", {
+                path: "private-draft.txt",
+                content: "private diff sentinel",
+              }),
+            ],
+            { stopReason: "toolUse" },
+          ),
           (request) =>
             fauxAssistantMessage([
-              withSelectedFiles("B final complete", importedRef(request, "origin.txt")),
+              withSelectedFiles(
+                "B final complete",
+                importedRef(request, "origin.txt"),
+                siteArtifactRef(remoteSite.id),
+              ),
               fauxText("B final second block"),
             ]),
         ]);
         let localStarted = false;
+        let awaitedRemoteId: string | undefined;
         local.faux.setResponses(
           Array.from({ length: 20 }, () => (request) => {
             if (!localStarted) {
@@ -279,11 +325,23 @@ export function registerRemoteWorkerExecutionTests() {
               const remoteId = /Started[^]*?Session ID: (remote:[\w-]+:\d+)/.exec(
                 JSON.stringify(last),
               )?.[1];
-              if (remoteId)
+              if (remoteId) {
+                awaitedRemoteId = remoteId;
                 return fauxAssistantMessage(
                   [fauxToolCall("subagent", { action: "await", sessionId: remoteId })],
                   { stopReason: "toolUse" },
                 );
+              }
+            }
+            if (
+              awaitedRemoteId &&
+              last?.role === "user" &&
+              JSON.stringify(last.content).includes("B final complete")
+            ) {
+              return fauxAssistantMessage(
+                [fauxToolCall("subagent", { action: "await", sessionId: awaitedRemoteId })],
+                { stopReason: "toolUse" },
+              );
             }
             return fauxAssistantMessage([fauxText("A observed remote activity")]);
           }),
@@ -391,23 +449,54 @@ export function registerRemoteWorkerExecutionTests() {
           async () => local.runtime.remotes.list()[0]?.status === "completed",
           "completed catalog state",
         );
+        await local.runtime.main.waitForIdle(context);
+        const status = (await local.runtime.main.context(context)).messages.findLast(
+          (message) => message.role === "toolResult" && message.toolName === "subagent",
+        );
+        expect(status).toMatchObject({
+          role: "toolResult",
+          content: [fauxText(`Subagent completed. Session ID: ${id}`)],
+        });
+        expect(status).not.toHaveProperty("details");
         expect((await remote.runtime.main.context(context)).messages).toHaveLength(0);
         const delivered = await transcript(local.runtime);
         expect(delivered.match(/B progress with evidence/g)).toHaveLength(1);
-        expect(delivered.match(/B final complete/g)).toHaveLength(1);
         expect(delivered).toContain("B final second block");
+        const { messages: parentMessages } = await local.runtime.messages("main");
+        const finalCards = parentMessages.filter(
+          (message) => message.role === "custom" && message.transferKind === "result",
+        );
+        expect(finalCards).toMatchObject([
+          {
+            text: expect.stringContaining("B final complete"),
+            data: { subagent: { sessionId: id, status: "completed" } },
+          },
+        ]);
+        expect([...new Set(filesIn(finalCards).map((file) => file.name))]).toEqual(["origin.txt"]);
+        expect(JSON.stringify(finalCards)).not.toMatch(
+          /private diff sentinel|Origin-only site|fileChanges/,
+        );
         expect(
-          (await local.runtime.messages("main")).messages
+          parentMessages
             .filter((message) => message.role === "custom")
             .map((message) => message.text)
             .join("\n"),
         ).not.toContain("<batty-attachments>");
+        const source = (await remote.runtime.state(remoteId)).messages.findLast(
+          (message) => message.role === "assistant",
+        );
+        expect(source).toMatchObject({
+          fileChanges: [
+            expect.objectContaining({ patch: expect.stringContaining("private diff sentinel") }),
+          ],
+          sites: [expect.objectContaining({ id: remoteSite.id })],
+        });
         expect(remote.failedAssignmentRequests()).toBe(1);
         await eventually(async () => {
           const joins = await local.runtime.main.commit(
             (tx) =>
               tx.scanTasks(
-                { conversationId: local.runtime.main.id, kind: "batty.remote-join" },
+                { conversationId: local.runtime.main.id, kind: "batty.await-group" },
                 100,
               ),
             context,
@@ -751,7 +840,7 @@ export function registerRemoteWorkerExecutionTests() {
           const last = request.messages.findLast((message) => message.role !== "system")!;
           const content = JSON.stringify(last);
           if (last.role === "toolResult" && last.toolName === "subagent") {
-            const id = /Session ID: (remote:[\w-]+:\d+|\d+)/.exec(content)?.[1];
+            const id = /Started\. Session ID: (remote:[\w-]+:\d+|\d+)/.exec(content)?.[1];
             if (id?.startsWith("remote:")) {
               remoteId = id;
               return fauxAssistantMessage(
@@ -806,9 +895,7 @@ export function registerRemoteWorkerExecutionTests() {
         const bridge = await local.runtime.orchestration.metadata(
           (await local.runtime.conversation(bridgeId!)).id,
         );
-        return Object.keys(bridge?.completion?.waits ?? {}).some((key) =>
-          key.startsWith(`remote:${remote.id}:`),
-        );
+        return Object.keys(bridge?.completion?.waits ?? {}).some((key) => key.startsWith("group:"));
       }, "remote wait recorded on local assignment completion");
       expect(continued).toBe(false);
       expect(await transcript(local.runtime)).not.toContain("Local bridge completed after B");

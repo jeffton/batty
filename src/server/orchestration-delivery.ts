@@ -42,6 +42,7 @@ import {
 } from "./message-presentation.js";
 
 import { DeliveryRecord } from "./orchestration-history";
+import { localResultKey, workerResultNotice } from "./orchestration-result";
 
 import {
   OrchestrationDoc,
@@ -348,7 +349,8 @@ export function createDeliveryTask(services: OrchestrationServices) {
         if (
           send &&
           !silentCron &&
-          !(await runtime.snapshot(DeliveryRecord, String(task.id), ctx))?.join
+          (task.input.runId ||
+            !(await runtime.snapshot(DeliveryRecord, String(task.id), ctx))?.join)
         ) {
           const targetId = task.input.runId
             ? task.input.mainId
@@ -364,40 +366,37 @@ export function createDeliveryTask(services: OrchestrationServices) {
           const sourceLine = cron
             ? `Cron job${cron.title ? `: ${JSON.stringify(cron.title)}` : ""} (job ID: ${cron.jobId}, run ID: ${cron.runId}, session ID: ${cron.sessionId})`
             : undefined;
-          const content = encodeRuntimeNotice({
-            kind: cron ? "cron" : "subagent",
-            text: [
-              ...(cron
-                ? [
-                    `[cron ${cron.sessionId} result]`,
-                    sourceLine,
-                    task.input.delivery === "direct"
-                      ? "delivery=direct — scheduled run failed; no direct result was delivered to the user. This is an internal failure report; the main assistant is responsible for handling it."
-                      : "delivery=assistant — internal result, not delivered to the user. The main assistant is responsible for delivering the requested output.",
-                  ]
-                : [`[subagent ${task.input.workerId} result]`]),
-              describePresentation(text, presentation),
-            ].join("\n"),
-            data: {
-              ...(presentation ? { runtimePresentation: presentation } : {}),
-              runtimeNotice: {
-                text: cron?.title
-                  ? `Cron: ${cron.title}`
-                  : `${cron ? "Cron" : "Subagent"} ${task.input.workerId} result`,
-                markdown: text,
-              },
-              ...(cron
-                ? {
-                    cron: {
-                      ...cron,
-                      delivery: task.input.delivery ?? "assistant",
-                      deliveredToUser: false,
-                    },
-                  }
-                : { subagent: { sessionId: task.input.workerId, prompt: task.input.prompt } }),
-            },
-          });
-          const requestId = `batty-report:${task.id}`;
+          const content = cron
+            ? encodeRuntimeNotice({
+                kind: "cron",
+                text: [
+                  `[cron ${cron.sessionId} result]`,
+                  sourceLine,
+                  task.input.delivery === "direct"
+                    ? "delivery=direct — scheduled run failed; no direct result was delivered to the user. This is an internal failure report; the main assistant is responsible for handling it."
+                    : "delivery=assistant — internal result, not delivered to the user. The main assistant is responsible for delivering the requested output.",
+                  describePresentation(text, presentation),
+                ].join("\n"),
+                data: {
+                  ...(presentation ? { runtimePresentation: presentation } : {}),
+                  runtimeNotice: {
+                    text: cron.title ? `Cron: ${cron.title}` : `Cron ${task.input.workerId} result`,
+                    markdown: text,
+                  },
+                  cron: {
+                    ...cron,
+                    delivery: task.input.delivery ?? "assistant",
+                    deliveredToUser: false,
+                  },
+                },
+              })
+            : workerResultNotice(
+                task.input.workerId,
+                task.id,
+                { status: failed ? "failed" : "completed", text, presentation },
+                task.input.prompt,
+              );
+          const requestId = localResultKey(task.id);
           // Helpers completing during a parent tool round must arbitrate report
           // admission with join registration on the same transaction line.
           if (!task.input.runId) {
@@ -407,7 +406,13 @@ export function createDeliveryTask(services: OrchestrationServices) {
               if (await tx.submissionByRequest(targetId, requestId)) return;
               const live = await tx.doc(LiveDoc, targetId);
               if (!live.run) {
-                await target.admit(tx, { type: "input", content, whenBusy: "steer", requestId });
+                await target.admit(tx, {
+                  type: "input",
+                  content,
+                  whenBusy: "steer",
+                  onAbort: "keep",
+                  requestId,
+                });
                 return;
               }
               const submission = await tx.createSubmission({
@@ -421,6 +426,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
                 mode:
                   doc.joinParents?.[String(targetId)] === live.run.inputs[0] ? "followUp" : "steer",
                 content,
+                onAbort: "keep",
               });
             }, ctx);
           } else if (cron && task.input.delivery === "direct" && !failed) {
@@ -493,6 +499,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
                 assignmentId: String(task.id),
                 text,
                 failed,
+                status: failed ? "failed" : "completed",
                 ...(presentation
                   ? {
                       presentation: presentation as MessagePresentation & Record<string, JsonValue>,
@@ -547,6 +554,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
               assignmentId: String(task.id),
               text: "Stopped.",
               failed: true,
+              status: "aborted",
             },
           });
         return { status: "terminal", outcome: { status: "aborted", result: "Stopped." } };

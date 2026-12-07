@@ -258,6 +258,7 @@ test("remote reports and results persist only selected files; inspect and await 
       assignmentId,
       text: "remote final",
       failed: false,
+      status: "completed",
       presentation: resultPresentation,
     },
   ]);

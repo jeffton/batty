@@ -3,6 +3,7 @@ import {
   type ConversationId,
   type TaskId,
   type EntryId,
+  type SubmissionId,
   type Tx,
   type DocumentReader,
 } from "@earendil-works/pi-durable";
@@ -43,6 +44,7 @@ export const DeliveryRecord = defineDocFamily<
     join?: TaskId;
     awaitGroup?: AwaitGroupRecord;
     groupWaiter?: TaskId<null>;
+    resultSubmission?: SubmissionId;
     joinConsumed?: boolean;
     joinPresentationTask?: TaskId;
     presentation?: MessagePresentation & Record<string, JsonValue>;

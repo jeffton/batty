@@ -198,6 +198,7 @@ test.each(["early", "late", "follow-up"] as const)(
     });
     let continuing = false;
     let processing = false;
+    const awaitedSessions = new Set<string>();
     registry.install(
       defineExtension({
         name: "parallel-join-test",
@@ -291,13 +292,25 @@ test.each(["early", "late", "follow-up"] as const)(
             (m) =>
               m.role === "toolResult" && JSON.stringify(m.content).includes("Started. Session ID:"),
           );
-          return call({
-            action: "await",
-            sessionId: JSON.stringify(started[0]!.content).match(/Session ID: (\d+)/)![1]!,
-          });
+          const sessionId = JSON.stringify(started[0]!.content).match(/Session ID: (\d+)/)![1]!;
+          awaitedSessions.add(sessionId);
+          return call({ action: "await", sessionId });
         }
         if (last.role === "toolResult" && text.includes("child ready"))
           return fauxAssistantMessage([fauxText("slow findings")]);
+        if (last.role === "toolResult" && text.includes("Subagent completed. Session ID:")) {
+          const started = request.messages.filter(
+            (m) =>
+              m.role === "toolResult" && JSON.stringify(m.content).includes("Started. Session ID:"),
+          );
+          const sessionIds = started.map(
+            (message) => JSON.stringify(message.content).match(/Session ID: (\d+)/)![1]!,
+          );
+          const sessionId = sessionIds.find((id) => !awaitedSessions.has(id));
+          if (!sessionId) return fauxAssistantMessage([fauxText("combined cron final")]);
+          awaitedSessions.add(sessionId);
+          return call({ action: "await", sessionId });
+        }
         if (text.includes("slow findings") && late)
           return fauxAssistantMessage(
             [fauxToolCall("join_gate", { parent: false, between: true })],

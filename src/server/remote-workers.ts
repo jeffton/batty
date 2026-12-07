@@ -36,6 +36,7 @@ import {
 } from "./remote-transcript-projection";
 import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
 import type { RemoteAwaitTarget } from "./orchestration-await-group";
+import { workerResultNotice } from "./orchestration-result";
 import {
   remoteAssignmentFailure,
   remoteResultKey,
@@ -809,14 +810,7 @@ export class RemoteWorkers {
     await submitRemoteResult(
       parent,
       remoteResultKey(input.node, input.assignmentId, input.parentId),
-      encodeRuntimeNotice({
-        kind: "subagent",
-        text: `[subagent ${sessionId} result]\n${describePresentation(result.text ?? result.status, result.presentation)}`,
-        data: {
-          subagent: { sessionId },
-          ...(result.presentation ? { runtimePresentation: result.presentation } : {}),
-        },
-      }),
+      workerResultNotice(sessionId, input.assignmentId, result),
     );
   }
   private async deliver(worker: WorkerStatus, message: NodeMessage) {
@@ -829,11 +823,15 @@ export class RemoteWorkers {
       assignment: origin,
       assignmentId,
       text,
+      status,
+      failed,
       presentation,
     } = message.data as {
       assignment: { requestId: string; grantId: string };
       assignmentId: string;
       text: string;
+      status?: string;
+      failed?: boolean;
       presentation?: NodePresentation;
     };
     const assignment = this.index.assignments.find(
@@ -850,16 +848,15 @@ export class RemoteWorkers {
     );
     if (!parent) throw new Error("Remote assignment parent is missing");
     const sessionId = remoteSessionId(worker.node, worker.session);
-    const isReport = message.customType === "batty.remote-report";
-    const content = encodeRuntimeNotice({
-      kind: "subagent",
-      text: `[subagent ${sessionId} ${isReport ? "report" : "result"}]\n${describePresentation(text, imported)}`,
-      data: {
-        subagent: { sessionId },
-        ...(imported ? { runtimePresentation: imported } : {}),
-      },
-    });
-    if (isReport) {
+    if (message.customType === "batty.remote-report") {
+      const content = encodeRuntimeNotice({
+        kind: "subagent",
+        text: `[subagent ${sessionId} report]\n${describePresentation(text, imported)}`,
+        data: {
+          subagent: { sessionId },
+          ...(imported ? { runtimePresentation: imported } : {}),
+        },
+      });
       await parent.submit(
         {
           type: "input",
@@ -873,7 +870,11 @@ export class RemoteWorkers {
       await submitRemoteResult(
         parent,
         remoteResultKey(worker.node, assignmentId, parent.id),
-        content,
+        workerResultNotice(sessionId, assignmentId, {
+          status: status ?? (failed ? "failed" : "completed"),
+          text,
+          presentation: imported,
+        }),
       );
     }
   }

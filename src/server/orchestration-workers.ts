@@ -13,8 +13,6 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { Type } from "typebox";
 import {
   AgentDoc,
-  LiveDoc,
-  InboxDoc,
   configure,
   defineTask,
   defineTool,
@@ -33,7 +31,6 @@ import {
   buildSubagentRuntimeNotice,
   buildSubagentSteeringRuntimeNotice,
   STEERING_REQUEST_PREFIX,
-  decodeRuntimeNotice,
   encodeRuntimeNotice,
 } from "./runtime-notices.js";
 
@@ -57,6 +54,7 @@ import {
 } from "./orchestration-state.js";
 import type { createDeliveryTask } from "./orchestration-delivery.js";
 import { createAwaitGroup } from "./orchestration-await-group";
+import { parseRemoteSession, remoteSessionId } from "./remote-transcript-projection";
 
 export type WorkerCommand = AttachmentSelection & {
   action:
@@ -117,7 +115,7 @@ export function createWorkers(
   services: OrchestrationServices,
   Delivery: ReturnType<typeof createDeliveryTask>,
 ) {
-  const { AwaitGroup, awaitGroup } = createAwaitGroup(services);
+  const { AwaitChild, AwaitGroup, awaitGroup } = createAwaitGroup(services);
   // Tool-level coordination only: these rules are not an OS security boundary.
   async function workerScope(tx: Tx, id: ConversationId, mainId: ConversationId) {
     while (id !== mainId) {
@@ -227,63 +225,6 @@ export function createWorkers(
     };
     return child.id;
   };
-  // Joining is background assignment work, not a live model tool round. The
-  // delivery owns the wait so the worker can receive steering while suspended.
-  const AwaitChild = defineTask<
-    { target: TaskId<string>; workerId: string; parentId: ConversationId },
-    { phase: "wait" },
-    null
-  >({
-    name: "batty.await-child",
-    version: 1,
-    initial: () => ({ phase: "wait" }),
-    phases: {
-      wait: async (task, runtime, ctx) => {
-        const settled = await runtime.waitForTask(task.input.target, ctx);
-        const presentation = (
-          await runtime.snapshot(DeliveryRecord, String(task.input.target), ctx)
-        )?.presentation;
-        const text =
-          `Subagent ${settled.state.outcome.status === "completed" ? "result" : settled.state.outcome.status}. Session ID: ${task.input.workerId}\n\n${
-            typeof settled.state.outcome.result === "string"
-              ? describePresentation(settled.state.outcome.result, presentation)
-              : ""
-          }`.trimEnd();
-        const parent = (await runtime.conversation(task.input.parentId, ctx))!;
-        await runtime.commit(async (tx) => {
-          // A repeated await may already have returned the completed result.
-          // Arbitrate that receipt and notification admission on the same line.
-          const receipt = await tx.doc(DeliveryRecord, String(task.input.target), {});
-          const completion = (await tx.doc(WorkerDoc, task.input.parentId)).completion;
-          if (
-            !receipt.joinConsumed &&
-            completion &&
-            !completion.retiring &&
-            completion.waits[String(task.input.target)] === task.id
-          ) {
-            const submission = await parent.admit(tx, {
-              type: "input",
-              content: encodeRuntimeNotice({
-                kind: "subagent",
-                text,
-                data: {
-                  subagent: { sessionId: task.input.workerId },
-                  ...(presentation ? { runtimePresentation: presentation } : {}),
-                },
-              }),
-              whenBusy: "steer",
-              requestId: `batty-join:${task.id}`,
-            });
-            if (!completion.inputs.includes(submission)) completion.inputs.push(submission);
-          }
-          return { status: "terminal", outcome: { status: "completed", result: null } };
-        }, ctx);
-      },
-    },
-    abort: async (_, runtime, ctx) => {
-      await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx);
-    },
-  });
   const queryWorkers = async (
     args: WorkerCommand,
     api: Pick<WorkerCommandContext, "conversationId" | "snapshot" | "commit" | "remoteAssignment">,
@@ -551,6 +492,16 @@ export function createWorkers(
           ),
         );
       }
+      if (args.action === "await" && !api.remoteAssignment) {
+        if (!args.sessionId) throw new Error("await requires sessionId");
+        const remote = parseRemoteSession(args.sessionId);
+        if (remote && args.nodeId && remote.node !== args.nodeId)
+          throw new Error("Mismatched remote node");
+        const sessionId = args.nodeId
+          ? remoteSessionId(args.nodeId, remote?.session ?? args.sessionId)
+          : args.sessionId;
+        return awaitGroup([sessionId], api, ctx, true);
+      }
       const forPeer = Boolean(args.nodeId || args.sessionId?.startsWith("remote:"));
       const resolve = (selection: AttachmentSelection) =>
         services.resolvePresentation(api.conversationId, selection);
@@ -720,102 +671,6 @@ export function createWorkers(
       const active =
         worker?.active === undefined ? undefined : await api.getTask(worker.active, ctx);
       const running = active !== undefined && active.state.status !== "terminal";
-      if (
-        args.action === "await" &&
-        !api.remoteAssignment &&
-        api.conversationId !== state!.mainId
-      ) {
-        // Only joining a direct child is acyclic. Pin the delivery across replay,
-        // even when a later queue/resume changes the worker's active task.
-        if (worker!.parentId !== api.conversationId)
-          throw new Error("Await requires a child of this session");
-        const target = await api.memo("batty.await", worker!.active!, ctx);
-        const waiting = (await api.getTask(target, ctx))!.state.status !== "terminal";
-        await api.commit(async (tx) => {
-          const doc = await tx.doc(OrchestrationDoc);
-          const report = await tx.submissionByRequest(api.conversationId, `batty-report:${target}`);
-          const metadata = await tx.doc(WorkerDoc, api.conversationId);
-          if (metadata.completion?.retiring)
-            throw new Error("Cannot await while the subagent assignment is stopping");
-          const completion = (metadata.completion ??= {
-            owner: doc.workers[String(api.conversationId)]!.active!,
-            inputs: [...(await tx.doc(LiveDoc, api.conversationId)).run!.inputs],
-            waits: {},
-          });
-          let waiter = completion.waits[String(target)];
-          if (waiting && waiter === undefined) {
-            waiter = await tx.createTask(
-              AwaitChild,
-              { target, workerId: workerId!, parentId: api.conversationId },
-              {
-                ownership: { kind: "task", taskId: completion.owner },
-              },
-            );
-            completion.waits[String(target)] = waiter;
-          }
-          const receipt = await tx.doc(DeliveryRecord, String(target), {});
-          receipt.join = waiter ?? api.taskId;
-          if (!waiting) {
-            // The first await's continuation may be queued behind another
-            // helper. Returning it here consumes that pending notification too.
-            const joined =
-              waiter === undefined
-                ? undefined
-                : await tx.submissionByRequest(api.conversationId, `batty-join:${waiter}`);
-            if (!receipt.joinConsumed && !joined?.entry && !report?.entry)
-              receipt.joinPresentationTask = api.taskId;
-            receipt.joinConsumed = true;
-            if (joined?.status === "queued") {
-              tx.settleSubmission(joined.id, { status: "unanswered", reason: "aborted" });
-              const inbox = await tx.doc(InboxDoc, api.conversationId);
-              inbox.items = inbox.items.filter((item) => item.id !== joined.id);
-              completion.inputs = completion.inputs.filter((id) => id !== joined.id);
-            }
-          }
-          const live = await tx.doc(LiveDoc, api.conversationId);
-          doc.joinParents ??= {};
-          // Inputs survive generation handovers; taskId changes every tool round.
-          doc.joinParents[String(api.conversationId)] = live.run!.inputs[0]!;
-          // Keep other parallel helpers pending until explicitly joined or this
-          // parent turn finishes; steering must not replace an await continuation.
-          const pending = await tx.doc(InboxDoc, api.conversationId);
-          for (const item of pending.items) {
-            if (item.mode !== "steer") continue;
-            const notice = decodeRuntimeNotice(item.content);
-            if (notice?.kind === "subagent") item.mode = "followUp";
-          }
-          // A faster parallel child may have queued its report before this join.
-          // Withdraw it atomically before the tool round admits steering inputs.
-          if (report?.status === "queued") {
-            tx.settleSubmission(report.id, { status: "unanswered", reason: "aborted" });
-            const inbox = await tx.doc(InboxDoc, api.conversationId);
-            inbox.items = inbox.items.filter((item) => item.id !== report.id);
-          }
-        }, ctx);
-        if (waiting)
-          return {
-            ...reply(`Awaiting subagent. Session ID: ${workerId}`),
-            control: { terminate: true as const },
-          };
-        const settled = await api.waitForTask(target, ctx);
-        const receipt = await api.snapshot(DeliveryRecord, String(target), ctx);
-        const presentation = receipt?.presentation;
-        return {
-          ...reply(
-            `Subagent ${settled.state.outcome.status === "completed" ? "result" : settled.state.outcome.status}. Session ID: ${workerId}\n\n${
-              typeof settled.state.outcome.result === "string"
-                ? describePresentation(settled.state.outcome.result, presentation)
-                : ""
-            }`.trimEnd(),
-          ),
-          details: {
-            subagent: { sessionId: workerId! },
-            ...(presentation && receipt?.joinPresentationTask === api.taskId
-              ? { presentation: presentation as unknown as JsonValue }
-              : {}),
-          } as JsonValue,
-        };
-      }
       if (args.action === "await") {
         const assignmentId = api.remoteAssignment
           ? await api.memo("batty.remote-await-target", worker!.active!, ctx)

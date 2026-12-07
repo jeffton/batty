@@ -668,7 +668,8 @@ export class Runtime {
       } else {
         const remote = parseRemoteSession(sessionId);
         if (!remote) continue;
-        const [, node, messageOrAssignment, recipient] = source.requestId.split(":");
+        const [, node, messageOrAssignment, recipient, retry, attempt] =
+          source.requestId.split(":");
         if (
           action === "remote" &&
           node === remote.node &&
@@ -682,7 +683,9 @@ export class Runtime {
           node === remote.node &&
           /^\d+$/.test(messageOrAssignment ?? "") &&
           source.requestId ===
-            `remote-result:${remote.node}:${messageOrAssignment}:${conversationId}`
+            `remote-result:${remote.node}:${messageOrAssignment}:${conversationId}${
+              retry === "retry" && /^\d+$/.test(attempt ?? "") ? `:retry:${attempt}` : ""
+            }`
         ) {
           message.transferKind = "result";
         } else continue;

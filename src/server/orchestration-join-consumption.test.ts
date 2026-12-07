@@ -19,10 +19,12 @@ function gate() {
     release,
     wait: (ctx: Context) =>
       new Promise<void>((resolve, reject) => {
-        const abort = () => reject(ctx.abortSignal!.reason);
-        ctx.abortSignal!.addEventListener("abort", abort, { once: true });
+        const signal = ctx.abortSignal!;
+        signal.throwIfAborted();
+        const abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
         void promise.then(() => {
-          ctx.abortSignal!.removeEventListener("abort", abort);
+          signal.removeEventListener("abort", abort);
           resolve();
         });
       }),
@@ -48,24 +50,46 @@ test.each(["queued-first", "await-first", "await-first-reopen", "notice-first"])
       url: "/joined-site",
       public: false as const,
     };
-    const artifactRefs = [fileArtifactRef(file.id), siteArtifactRef(site.id)];
-    const presentation = { sentFiles: [file], sites: [site] };
+    const sentFiles = [
+      file,
+      ...["notes.txt", "chart.svg"].map((name) => ({
+        ...file,
+        name,
+        id: name,
+        storedPath: `/tmp/joined/${name}`,
+        downloadUrl: `/api/sent-files/${name}`,
+      })),
+    ];
+    const browser = {
+      kind: "browser" as const,
+      id: "browser-live",
+      browserId: "live",
+      name: "Live browser",
+      url: "/api/cloud-browser/live/state",
+      public: false as const,
+    };
+    const artifactRefs = [
+      ...sentFiles.map(({ id }) => fileArtifactRef(id)),
+      siteArtifactRef(site.id),
+    ];
+    const presentation = { sentFiles, sites: [site, browser] };
     const { faux, orchestration, open, registry } = await fixture(
       10_000,
       console.error,
       undefined,
       undefined,
       async (_, selection) => {
-        expect(selection.artifactRefs).toEqual(artifactRefs);
+        expect(selection).toEqual({ artifactRefs, browserId: browser.browserId });
         return presentation;
       },
     );
     const childGate = gate();
     const repeatGate = gate();
-    const notificationGate = gate();
+    const stageGate = gate();
+    const wakeGate = gate();
     let repeating = false;
-    let notificationReady = false;
-    let childId: string;
+    let readyToStage = false;
+    let childId = "";
     const subagent = orchestration.extension.tools!.find((tool) => tool.name === "subagent")!;
     const execute = subagent.execute as (
       command: { action: string; sessionId?: string },
@@ -83,7 +107,8 @@ test.each(["queued-first", "await-first", "await-first-reopen", "notice-first"])
           if (
             command.action === "await" &&
             command.sessionId === childId &&
-            mode !== "notice-first"
+            mode !== "notice-first" &&
+            !repeating
           ) {
             repeating = true;
             await repeatGate.wait(ctx);
@@ -92,17 +117,26 @@ test.each(["queued-first", "await-first", "await-first-reopen", "notice-first"])
         },
       );
     const waiter = orchestration.extension.tasks!.find(
-      (task) => task.definition.name === "batty.await-child",
-    ) as ReturnType<typeof createWorkers>["AwaitChild"];
+      (task) => task.definition.name === "batty.await-group",
+    ) as ReturnType<typeof createWorkers>["AwaitGroup"];
     const wait = waiter.definition.phases.wait!;
     const pausedWait = vi
       .spyOn(waiter.definition.phases, "wait")
       .mockImplementation(async (...args) => {
         const [task, runtime, ctx] = args;
-        await runtime.waitForTask(task.input.target, ctx);
-        notificationReady = true;
-        if (mode.startsWith("await-first")) await notificationGate.wait(ctx);
+        const target = task.input.targets[0]!;
+        if ("node" in target) throw new Error("Expected a local child");
+        await runtime.waitForTask(target.assignmentId, ctx);
+        readyToStage = true;
+        if (mode.startsWith("await-first")) await stageGate.wait(ctx);
         return wait(...args);
+      });
+    const wake = waiter.definition.phases.wake!;
+    const pausedWake = vi
+      .spyOn(waiter.definition.phases, "wake")
+      .mockImplementation(async (...args) => {
+        if (mode === "await-first-reopen") await wakeGate.wait(args[2]);
+        return wake(...args);
       });
     registry.install(
       defineExtension({
@@ -134,7 +168,12 @@ test.each(["queued-first", "await-first", "await-first-reopen", "notice-first"])
         if (last.role === "user" && text.includes("held repeated child")) return call("hold_child");
         if (last.role === "toolResult" && last.toolName === "hold_child")
           return fauxAssistantMessage([
-            fauxText(withAttachments("unique child findings", { artifactRefs })),
+            fauxText(
+              withAttachments("unique child findings", {
+                artifactRefs,
+                browserId: browser.browserId,
+              }),
+            ),
           ]);
         if (last.role === "toolResult" && text.includes("Started. Session ID:"))
           return call("subagent", {
@@ -144,16 +183,6 @@ test.each(["queued-first", "await-first", "await-first-reopen", "notice-first"])
         if (
           last.role === "user" &&
           (text.includes("repeat completed join") || text.includes("unique child findings"))
-        )
-          return call("subagent", { action: "await", sessionId: childId });
-        if (
-          last.role === "toolResult" &&
-          text.includes("unique child findings") &&
-          request.messages.filter(
-            (message) =>
-              message.role === "toolResult" &&
-              JSON.stringify(message.content).includes("unique child findings"),
-          ).length === 1
         )
           return call("subagent", { action: "await", sessionId: childId });
         return fauxAssistantMessage([fauxText("parent final")]);
@@ -168,61 +197,92 @@ test.each(["queued-first", "await-first", "await-first-reopen", "notice-first"])
         const state = (await harness.snapshot(OrchestrationDoc, context))!;
         const child = Object.values(state.workers).find((w) => w.parentId !== main.id);
         if (!child?.active) return false;
-        const waiting = (await harness.snapshot(WorkerDoc, child.parentId, context))?.completion
-          ?.waits[String(child.active)];
-        if (!waiting) return false;
+        const completion = (await harness.snapshot(WorkerDoc, child.parentId, context))?.completion;
+        if (!Object.keys(completion?.waits ?? {}).some((key) => key.startsWith("group:")))
+          return false;
         childId = String(child.id);
         return true;
       });
-      const child = Object.values(
-        (await harness.snapshot(OrchestrationDoc, context))!.workers,
-      ).find((w) => String(w.id) === childId)!;
+      const child = (await harness.snapshot(OrchestrationDoc, context))!.workers[childId]!;
       const parent = (await harness.conversation(child.parentId, context))!;
+      await parent.waitForIdle(context);
       const completion = (await harness.snapshot(WorkerDoc, parent.id, context))!.completion!;
-      const waiterId = completion.waits[String(child.active)]!;
-      if (mode !== "notice-first") {
-        await parent.submit({ type: "input", content: "repeat completed join" }, context);
-        await until(async () => repeating);
-      }
+      const [waiterId] = Object.values(completion.waits);
+      expect(completion.waits).toEqual({ [`group:${waiterId}`]: waiterId });
+      const receipt = () =>
+        harness.commit(
+          (tx) => tx.submissionByRequest(parent.id, `batty-report:${child.active}`),
+          context,
+        );
+      const wakeReceipt = () =>
+        harness.commit(
+          (tx) => tx.submissionByRequest(parent.id, `batty-await-wake:${waiterId}`),
+          context,
+        );
+      const repeat =
+        mode === "notice-first"
+          ? undefined
+          : await parent.submit({ type: "input", content: "repeat completed join" }, context);
+      if (repeat) await until(async () => repeating);
       childGate.release();
-      await until(async () => notificationReady);
-      if (mode === "queued-first") await harness.waitForTask(waiterId, context);
+      await until(async () => readyToStage);
+      if (mode === "queued-first") await until(async () => (await receipt())?.status === "queued");
       repeatGate.release();
-      await until(async () =>
-        (await parent.context(context)).messages.some(
-          (message) =>
-            message.role === "toolResult" &&
-            JSON.stringify(message.content).includes("unique child findings"),
-        ),
-      );
+      if (mode.startsWith("await-first")) {
+        await repeat!.wait(context);
+        await parent.waitForIdle(context);
+        expect(await receipt()).toBeUndefined();
+      }
+      stageGate.release();
       if (mode === "await-first-reopen") {
+        await until(async () => (await receipt())?.status === "queued");
+        expect(await wakeReceipt()).toBeUndefined();
+        const staged = (await receipt())!.id;
         await harness.close(context);
         ({ harness, main } = await open());
+        expect(await receipt()).toMatchObject({ id: staged, status: "queued" });
+        wakeGate.release();
         harness.resume();
       }
-      notificationGate.release();
       await until(async () => (await orchestration.listRunning()).length === 0);
       await main.waitForIdle(context);
+      expect(await receipt()).toMatchObject({ type: "input", status: "done" });
+      if (mode === "await-first-reopen")
+        expect(await wakeReceipt()).toMatchObject({ type: "continue", status: "done" });
       const messages = (await (await harness.conversation(parent.id, context))!.context(context))
         .messages;
-      const presentations = messages.flatMap((m) =>
+      const replies = messages.flatMap((m) =>
         m.role === "toolResult" &&
         m.toolName === "subagent" &&
-        JSON.stringify(m.content).includes("unique child findings")
-          ? [m.details]
+        JSON.stringify(m.content).includes(`Session ID: ${childId}`) &&
+        !JSON.stringify(m.content).includes("Started.")
+          ? [m]
           : [],
       );
-      const source = { subagent: { sessionId: String(child.id) } };
-      expect(presentations).toEqual(
-        mode === "notice-first" ? [source, source] : [{ ...source, presentation }, source],
-      );
+      const awaiting = [fauxText(`Awaiting subagent. Session ID: ${childId}`)];
+      const completed = [fauxText(`Subagent completed. Session ID: ${childId}`)];
+      expect(replies.map((reply) => reply.content)).toEqual([
+        awaiting,
+        ...(repeat ? [mode === "queued-first" ? completed : awaiting] : []),
+        completed,
+      ]);
+      for (const reply of replies) expect(reply.details ?? {}).not.toHaveProperty("presentation");
       const notices = messages.flatMap((m) => {
         const notice = m.role === "user" ? decodeRuntimeNotice(m.content) : undefined;
-        return notice?.text.includes("unique child findings") ? [notice] : [];
+        return notice?.text.startsWith(`[subagent ${childId} result]`) ? [notice] : [];
       });
-      expect(notices.map((notice) => notice.data?.runtimePresentation)).toEqual(
-        mode === "notice-first" ? [presentation] : [],
-      );
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.text).toContain("unique child findings");
+      expect(notices[0]!.data?.runtimePresentation).toEqual(presentation);
+      for (const unique of [
+        "unique child findings",
+        ...sentFiles.map(({ id }) => id),
+        site.id,
+        browser.id,
+      ])
+        expect(messages.filter((message) => JSON.stringify(message).includes(unique))).toHaveLength(
+          1,
+        );
       const reply = messages.findLast((m) => m.role === "assistant");
       expect(reply).toMatchObject({ content: [fauxText("parent final")] });
       expect(reply).not.toHaveProperty("battyPresentation");
@@ -234,7 +294,9 @@ test.each(["queued-first", "await-first", "await-first-reopen", "notice-first"])
     } finally {
       childGate.release();
       repeatGate.release();
-      notificationGate.release();
+      stageGate.release();
+      wakeGate.release();
+      pausedWake.mockRestore();
       pausedWait.mockRestore();
       pausedAwait.mockRestore();
     }

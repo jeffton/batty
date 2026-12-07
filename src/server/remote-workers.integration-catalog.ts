@@ -374,7 +374,13 @@ export function registerRemoteWorkerCatalogTests() {
         async () => remote.sessionStreams[0]!.closed,
         "stream retiring only after final cursor catch-up",
       );
-      expect((await transcript(local.runtime)).match(/Cursor race final result/g)).toHaveLength(1);
+      const { messages } = await local.runtime.messages("main");
+      expect(
+        messages.filter(
+          (message) =>
+            message.role === "custom" && message.text.includes("Cursor race final result"),
+        ),
+      ).toMatchObject([{ transferKind: "result" }]);
       expect(JSON.stringify(await local.runtime.remotes.messages(mirroredId))).toContain(
         "batty.remote-result",
       );

@@ -7,6 +7,7 @@ import { defineExtension, defineTool, InboxDoc } from "@earendil-works/pi-durabl
 import { Type } from "typebox";
 
 import { OrchestrationDoc } from "./orchestration.js";
+import { orchestrationHistory } from "./orchestration-test-history.js";
 import type { createDeliveryTask } from "./orchestration-delivery";
 
 import { decodeRuntimeNotice } from "./runtime-notices.js";
@@ -611,6 +612,134 @@ test("direct cron replays after committing the visible result without delivering
     interrupt.mockRestore();
   }
 }, 15_000);
+
+test.each(["assistant", "direct"] as const)(
+  "awaiting an active cron reports status without joining its result (delivery=%s)",
+  async (delivery) => {
+    const { faux, orchestration, open, registry } = await fixture();
+    let entered = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    registry.install(
+      defineExtension({
+        name: "active-cron-await",
+        tools: [
+          defineTool({
+            name: "hold_active_cron",
+            description: "Hold the cron task while main inspects its session",
+            parameters: Type.Object({}),
+            replay: "safe",
+            execute: async () => {
+              entered = true;
+              await gate;
+              return { output: [fauxText("cron gate released")] };
+            },
+          }),
+        ],
+      }),
+    );
+    const { harness, main } = await open();
+    let cronSessionId = "";
+    const call = (args: { action: string; sessionId: string }) =>
+      fauxAssistantMessage([fauxToolCall("subagent", args)], { stopReason: "toolUse" });
+    faux.setResponses(
+      Array.from({ length: 12 }, () => (request) => {
+        const last = request.messages.findLast((message) => message.role !== "system")!;
+        const text = JSON.stringify(last.content);
+        if (last.role === "user" && text.includes("blocked active cron task"))
+          return fauxAssistantMessage([fauxToolCall("hold_active_cron", {})], {
+            stopReason: "toolUse",
+          });
+        if (last.role === "toolResult" && last.toolName === "hold_active_cron")
+          return fauxAssistantMessage([fauxText("cron finished normally")]);
+        if (last.role === "user" && text.includes("inspect active cron"))
+          return call({ action: "await", sessionId: cronSessionId });
+        if (last.role === "user" && text.includes("Cron job:"))
+          return fauxAssistantMessage([fauxText("cron report acknowledged")]);
+        return fauxAssistantMessage([fauxText("unexpected continuation")]);
+      }),
+    );
+    const job = await orchestration.addJob({
+      title: "Active cron status test",
+      workspaceId: "test",
+      prompt: "blocked active cron task",
+      delivery,
+      schedule: { kind: "at", in: "1h" },
+    });
+    try {
+      await main.commit(async (tx) => {
+        (await tx.doc(OrchestrationDoc)).jobs[job.id]!.nextAt = Date.now() - 1;
+      }, context);
+      await orchestration.tick();
+      await until(async () => entered);
+      cronSessionId = (await orchestration.listRunningCron())[0]!.sessionId;
+      const worker = (await orchestrationHistory(harness)).workers[cronSessionId]!;
+      const assignmentId = String(worker.active);
+
+      const beforeQuery = (await main.context(context)).messages.length;
+      await (
+        await main.submit({ type: "input", content: "inspect active cron" }, context)
+      ).wait(context);
+      await main.waitForIdle(context);
+      const mainMessages = (await main.context(context)).messages;
+      const queryMessages = mainMessages.slice(beforeQuery);
+      expect(queryMessages.filter((message) => message.role === "assistant")).toHaveLength(1);
+      const status = mainMessages.findLast(
+        (message) => message.role === "toolResult" && message.toolName === "subagent",
+      )!;
+      expect(status).toMatchObject({
+        isError: false,
+        content: [fauxText(`Awaiting subagent. Session ID: ${cronSessionId}`)],
+      });
+      expect(
+        mainMessages
+          .filter((message) => message.role === "user")
+          .map((message) => decodeRuntimeNotice(message.content))
+          .filter((notice) => notice?.kind === "subagent"),
+      ).toHaveLength(0);
+      expect(
+        await harness.snapshot(DeliveryRecord, `batty-report:${assignmentId}`, context),
+      ).toBeUndefined();
+
+      release();
+      await until(async () => (await orchestration.listRunLogs(job.id))[0]?.status === "completed");
+      await main.waitForIdle(context);
+      const finished = await main.context(context);
+      const subagentCards = finished.messages
+        .filter((message) => message.role === "user")
+        .map((message) => decodeRuntimeNotice(message.content))
+        .filter((notice) => notice?.kind === "subagent");
+      expect(subagentCards).toHaveLength(0);
+      expect(
+        (await harness.snapshot(DeliveryRecord, `batty-report:${assignmentId}`, context))?.join,
+      ).toBeUndefined();
+      const cronNotice = finished.messages
+        .filter((message) => message.role === "user")
+        .map((message) => decodeRuntimeNotice(message.content))
+        .find((notice) => notice?.kind === "cron")!;
+      expect(cronNotice.data?.cron).toMatchObject({ delivery });
+      if (delivery === "direct") {
+        expect(entryMessages(finished.entries)).toContainEqual(
+          expect.objectContaining({
+            role: "assistant",
+            blocks: [fauxText("cron finished normally")],
+            directDelivery: expect.objectContaining({ kind: "cron" }),
+          }),
+        );
+      } else {
+        expect(entryMessages(finished.entries).at(-1)).toMatchObject({
+          role: "assistant",
+          blocks: [fauxText("cron report acknowledged")],
+        });
+      }
+    } finally {
+      release();
+    }
+  },
+  15000,
+);
 
 test.each(["NO_REPLY", "error"])("direct cron handles %s", async (output) => {
   const { faux, orchestration, open } = await fixture();

@@ -234,6 +234,7 @@ function nodeMessage(message: UiMessage | NodeMessage, fromWire: boolean): NodeM
         assignmentId,
         text,
         failed,
+        status,
         presentation,
         runtimePresentation,
         runtimeNotice,
@@ -249,6 +250,7 @@ function nodeMessage(message: UiMessage | NodeMessage, fromWire: boolean): NodeM
             assignmentId,
             text,
             failed,
+            status,
             presentation: nodePresentation(presentation as LocalPresentation | undefined),
           },
         };

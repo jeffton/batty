@@ -201,9 +201,9 @@ test.each(["running", "completed", "stop"])(
     const delivery = orchestration.extension.tasks!.find(
       (task) => task.definition.name === "batty.delivery",
     ) as ReturnType<typeof createDeliveryTask>;
-    const AwaitChild = orchestration.extension.tasks!.find(
-      (task) => task.definition.name === "batty.await-child",
-    ) as ReturnType<typeof createWorkers>["AwaitChild"];
+    const AwaitGroup = orchestration.extension.tasks!.find(
+      (task) => task.definition.name === "batty.await-group",
+    ) as ReturnType<typeof createWorkers>["AwaitGroup"];
     // Seed the same joined/queued inputs for legacy fault recovery and ordinary stop.
     const fault = vi
       .spyOn(delivery.definition.phases, "deliver")
@@ -229,11 +229,15 @@ test.each(["running", "completed", "stop"])(
               background: true,
             });
             waiter = await tx.createTask(
-              AwaitChild,
-              { target: joinedTarget, workerId: "joined-target", parentId: task.input.childId },
+              AwaitGroup,
+              {
+                targets: [{ assignmentId: joinedTarget, sessionId: "joined-target", owned: true }],
+                parentId: task.input.childId,
+                owner: task.id,
+              },
               { ownership: { kind: "task", taskId: task.id } },
             );
-            (await tx.doc(WorkerDoc, task.input.childId)).completion!.waits[String(joinedTarget)] =
+            (await tx.doc(WorkerDoc, task.input.childId)).completion!.waits[`group:${waiter}`] =
               waiter;
           }
         }, ctx);
@@ -285,11 +289,15 @@ test.each(["running", "completed", "stop"])(
             expect(completion.retiring).toBe(true);
             // Simulate a legacy/in-flight watcher missed by the retirement snapshot.
             lateWaiter = await tx.createTask(
-              AwaitChild,
-              { target: joinedTarget!, workerId: "late-target", parentId: Number(id) as never },
+              AwaitGroup,
+              {
+                targets: [{ assignmentId: joinedTarget!, sessionId: "late-target", owned: true }],
+                parentId: Number(id) as never,
+                owner: oldTask,
+              },
               { ownership: { kind: "conversation" }, background: true },
             );
-            completion.waits[String(joinedTarget)] = lateWaiter;
+            completion.waits[`group:${lateWaiter}`] = lateWaiter;
           }, context);
           const rejected = await orchestration.nodeCommand("audit", "retiring-steer", {
             action: "steer",
@@ -325,10 +333,19 @@ test.each(["running", "completed", "stop"])(
         expect((await harness.waitForTask(joinedTarget, context)).state.outcome.status).toBe(
           "completed",
         );
-      if (lateWaiter)
-        expect((await harness.waitForTask(lateWaiter, context)).state.outcome.status).toBe(
+      if (priorRun !== "completed") {
+        expect(lateWaiter).toBeDefined();
+        expect((await harness.waitForTask(lateWaiter!, context)).state.outcome.status).toBe(
           "completed",
         );
+      }
+      if (joinedTarget)
+        expect(
+          await main.commit(
+            (tx) => tx.submissionByRequest(Number(id) as never, `batty-report:${joinedTarget}`),
+            context,
+          ),
+        ).toBeUndefined();
       if (priorRun === "stop") {
         expect((await harness.waitForTask(oldTask, context)).state.outcome.status).toBe("aborted");
         expect(

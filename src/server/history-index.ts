@@ -168,7 +168,9 @@ export async function createHistoryIndex(db: SqliteDatabase) {
     async transferReceipts(conversationId: number, entryIds: readonly string[]) {
       if (!entryIds.length) return [];
       const request = "json_extract(s.record, '$.requestId')";
-      const taskId = `substr(${request}, instr(${request}, ':') + 1)`;
+      const suffix = `substr(${request}, instr(${request}, ':') + 1)`;
+      const taskId = `CASE WHEN instr(${suffix}, ':retry:') > 0
+        THEN substr(${suffix}, 1, instr(${suffix}, ':retry:') - 1) ELSE ${suffix} END`;
       return db.all<TransferReceipt>(
         `SELECT json_extract(s.record, '$.entry') AS entry, ${request} AS requestId,
            t.conversation_id AS callerId, json_extract(t.record, '$.kind') AS taskKind,

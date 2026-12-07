@@ -6,6 +6,10 @@ export interface AttachmentSelection {
 const opener = "<batty-attachments>";
 const closer = "</batty-attachments>";
 
+export function attachmentSelectionText(selection: AttachmentSelection) {
+  return `${opener}${JSON.stringify(selection)}${closer}`;
+}
+
 function parseSelection(metadata: string): AttachmentSelection {
   let value: AttachmentSelection;
   try {
@@ -50,7 +54,7 @@ export function readAttachmentText(text: string, streaming = false) {
     if (!completeOpener && !(streaming && last && opener.startsWith(tag))) continue;
     body += text.slice(offset, index);
     offset = last ? end : end + 1;
-    if (body.endsWith("\n\n") && text[offset] === "\n") offset++;
+    if ((!body || body.endsWith("\n\n")) && text[offset] === "\n") offset++;
     const metadata = tag.slice(opener.length);
     const close = metadata.indexOf(closer);
     if (close === -1) {

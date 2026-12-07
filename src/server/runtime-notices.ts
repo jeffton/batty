@@ -4,6 +4,7 @@ import type { ContextView } from "@earendil-works/pi-durable";
 import { readAttachmentText } from "@/shared/message-attachments";
 import {
   attachmentDelivery,
+  deliveredSelectionText,
   describePresentation,
   formatAttachmentDelivery,
   type PresentedAssistant,
@@ -118,6 +119,20 @@ export function projectRuntimeNoticeMessage(message: Message): Message {
   };
 }
 
+function projectModelHistoryMessage(original: Message): Message {
+  const message = projectRuntimeNoticeMessage(original);
+  if (message.role !== "assistant") return message;
+  const selection = deliveredSelectionText((original as PresentedAssistant).battyPresentation);
+  if (!selection) return message;
+  const content = [...message.content];
+  const firstVisible = content.findIndex((part) => part.type !== "thinking");
+  content.splice(firstVisible === -1 ? content.length : firstVisible, 0, {
+    type: "text",
+    text: selection,
+  });
+  return { ...message, content };
+}
+
 function deliveryFrame(message: Message): Message | undefined {
   if (message.role !== "assistant") return undefined;
   const delivery = attachmentDelivery(message as PresentedAssistant);
@@ -131,7 +146,7 @@ function deliveryFrame(message: Message): Message | undefined {
 
 function modelHistory(
   messages: readonly Message[],
-  project = projectRuntimeNoticeMessage,
+  project = projectModelHistoryMessage,
   estimate = false,
 ): Message[] {
   const history: Message[] = [];
@@ -168,7 +183,7 @@ export function projectRuntimeNoticeContext(view: ContextView): ContextView {
   const project = (message: Message) => {
     let result = projected.get(message);
     if (!result) {
-      result = projectRuntimeNoticeMessage(message);
+      result = projectModelHistoryMessage(message);
       projected.set(message, result);
     }
     return result;

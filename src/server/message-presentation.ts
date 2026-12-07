@@ -5,7 +5,11 @@ import type {
   SiteAttachmentDescriptor,
 } from "@/shared/types";
 import { fileArtifactRef, siteArtifactRef } from "@/shared/artifacts";
-import { readAttachmentText, type AttachmentSelection } from "@/shared/message-attachments";
+import {
+  attachmentSelectionText,
+  readAttachmentText,
+  type AttachmentSelection,
+} from "@/shared/message-attachments";
 export type { AttachmentSelection } from "@/shared/message-attachments";
 import type { ArtifactResolver } from "./artifact-resolver";
 import { decodeSiteAttachmentDescriptor } from "./site-attachments";
@@ -130,6 +134,26 @@ export async function resolvePresentation(
     ...(sentFiles.length ? { sentFiles } : {}),
     ...(sites.length ? { sites } : {}),
   };
+}
+
+export function deliveredSelectionText(presentation?: MessagePresentation) {
+  if (!presentation || presentation.historical) return "";
+  const artifactRefs = (presentation.sentFiles ?? []).map(({ id }) => fileArtifactRef(id));
+  const browsers: string[] = [];
+  for (const descriptor of presentation.sites ?? []) {
+    const site = decodeSiteAttachmentDescriptor(descriptor);
+    if (site.kind === "browser") browsers.push(site.browserId);
+    else artifactRefs.push(siteArtifactRef(site.id));
+  }
+  const [browserId, ...otherBrowsers] = browsers;
+  if (!artifactRefs.length && !browserId) return "";
+  return [
+    attachmentSelectionText({
+      ...(artifactRefs.length ? { artifactRefs } : {}),
+      ...(browserId ? { browserId } : {}),
+    }),
+    ...otherBrowsers.map((id) => attachmentSelectionText({ browserId: id })),
+  ].join("\n");
 }
 
 export function attachmentDelivery({ battyPresentation, timestamp }: PresentedAssistant) {

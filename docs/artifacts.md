@@ -12,7 +12,7 @@ Files are available from their messages, including worker reports. Text files op
 
 In `subagent`, use `files` for worker inputs and `artifactRefs` to attach outputs to a report. The parent must select the intended refs in the user-facing reply; nothing is forwarded automatically. A selection can include `browserId` for a live browser in the current workspace; it does not start a browser or extend its lifetime. Markers in code examples are displayed as text.
 
-Batty replaces selection markers with attachment cards. In the model context, Batty reports actual deliveries separately from reply text, including when looking up an archived reply with text. The delivery metadata contains attachment names, not selection markers, links, or payloads.
+Batty replaces selection markers with attachment cards. Live model history shows the selection for successfully delivered attachments in the original assistant turn. Batty reports actual deliveries separately, including when looking up an archived reply. Delivery metadata contains attachment names, not links or payloads. History does not send files again.
 
 Only selected files cross installations.
 

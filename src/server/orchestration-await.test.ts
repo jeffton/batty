@@ -47,13 +47,11 @@ test.each([
               const input = JSON.stringify(
                 request.messages.findLast((m) => m.role === "user")?.content,
               );
-              if (
-                !(
-                  (mode === "boundary-steer" && input.includes("finish queued outer work")) ||
-                  ((mode === "registration-race" || mode === "stop-steering-parent") &&
-                    input.includes("inspect while child waits"))
-                )
-              )
+              if (!(
+                (mode === "boundary-steer" && input.includes("finish queued outer work")) ||
+                ((mode === "registration-race" || mode === "stop-steering-parent") &&
+                  input.includes("inspect while child waits"))
+              ))
                 return;
               boundaryPaused = true;
               await new Promise<void>((resolve, reject) => {

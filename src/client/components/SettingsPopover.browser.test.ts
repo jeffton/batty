@@ -87,9 +87,9 @@ test("Antigravity usage is streamed independently of opening the shared popover"
       await page.setViewportSize({ width, height: 850 });
       await usage.click();
       expect(await details.getByText("OpenAI", { exact: true }).isVisible()).toBe(true);
-      expect(await details.getByRole("heading", { name: "Gemini Models", exact: true }).count()).toBe(
-        0,
-      );
+      expect(
+        await details.getByRole("heading", { name: "Gemini Models", exact: true }).count(),
+      ).toBe(0);
       expect(await details.getByRole("heading", { name: "Studio", exact: true }).isVisible()).toBe(
         true,
       );

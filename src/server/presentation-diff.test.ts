@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { messageDiffs } from "./presentation-hook";
+import { messageDiffs } from "./agent-turn-file-changes";
 
 test("parallel mutation results form a diff in mutation order, not tool result order", () => {
   const mutation = (order: number, before: string, after: string) =>

@@ -38,7 +38,11 @@ import { assertLegacyCodemodeSettled } from "./legacy-codemode-readiness";
 import { listWorkspaces, workspaceForCwd } from "./workspaces";
 import { normalizeMessage, normalizeBlocks } from "./pi-state";
 import { ArtifactResolver } from "./artifact-resolver";
-import { resolvePresentation, type AttachmentSelection } from "./message-presentation";
+import {
+  resolvePresentation,
+  type AttachmentSelection,
+  type MessagePresentation,
+} from "./message-presentation";
 import { replayEntryAttachments } from "./message-attachment-replay";
 import { queuedPromptDisplay } from "./queued-prompt-display";
 import {
@@ -48,6 +52,7 @@ import {
 } from "./runtime-notices";
 import { projectProviderImages } from "./provider-images";
 import { createHistoryIndex } from "./history-index";
+import { readTurnFileChanges } from "./agent-turn-file-changes";
 import { createMemorySearch } from "./memory-search";
 import { conversationPolicy } from "./conversation-policy";
 import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
@@ -644,6 +649,12 @@ export class Runtime {
         String(source.callerId) === sessionId
       ) {
         message.transferKind = "report";
+        await this.attachReportFileChanges(
+          message,
+          conversationId,
+          Number(sessionId) as ConversationId,
+          source.requestId.slice("batty-progress:".length),
+        );
       } else if (
         (action === "batty-report" &&
           source.taskKind === "batty.delivery" &&
@@ -684,6 +695,25 @@ export class Runtime {
       }
       message.steeringSender = this.localTransferSender(sessionId);
     }
+  }
+
+  private async attachReportFileChanges(
+    message: Extract<UiMessage, { role: "custom" }>,
+    parentId: ConversationId,
+    childId: ConversationId,
+    taskId: string,
+  ) {
+    const range = await this.historyIndex.workerReportRange(parentId, childId, taskId);
+    if (!range) return;
+    const fileChanges = await readTurnFileChanges((cursor) =>
+      this.storage.scanEntries({ conversationId: childId, ...range }, 200, cursor, context),
+    );
+    if (!fileChanges.length) return;
+    const presentation = message.data?.runtimePresentation as MessagePresentation | undefined;
+    message.data = {
+      ...message.data,
+      runtimePresentation: { ...presentation, fileChanges },
+    };
   }
 
   private async attachClientIds(conversationId: ConversationId, messages: UiMessage[]) {

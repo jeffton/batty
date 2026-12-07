@@ -59,6 +59,10 @@ export const DeliveryRecord = defineDocFamily<
   initial: () => ({}),
 });
 
+export function progressReportKey(taskId: string | TaskId) {
+  return `progress-report:${taskId}`;
+}
+
 const PAGE_SIZE = 100;
 const RunHead = defineDocFamily<{ page: number }, { page: number }>({
   kind: "batty.run-head",

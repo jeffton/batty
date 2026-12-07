@@ -1,42 +1,7 @@
-import { hook, GenerationTask, LiveDoc, type EntryRecord } from "@earendil-works/pi-durable";
-import { generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { DurableFileChange } from "./agent-turn-file-changes";
+import { hook, GenerationTask, LiveDoc } from "@earendil-works/pi-durable";
+import { isAnswer, readTurnFileChanges } from "./agent-turn-file-changes";
 import { WorkerDoc, type OrchestrationServices } from "./orchestration-state";
 import { applyMessageAttachments, type PresentedAssistant } from "./message-presentation";
-
-export function messageDiffs(entries: readonly EntryRecord[]) {
-  const mutations = entries.flatMap((entry) =>
-    (entry.model ?? []).flatMap((message) =>
-      message.role === "toolResult"
-        ? ((message.details as { battyFileChanges?: DurableFileChange[] } | undefined)
-            ?.battyFileChanges ?? [])
-        : [],
-    ),
-  );
-  mutations.sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
-  const changes = new Map<string, DurableFileChange>();
-  for (const change of mutations) {
-    const first = changes.get(change.path);
-    changes.set(change.path, { ...change, before: first ? first.before : change.before });
-  }
-  return [...changes.values()]
-    .filter((change) => change.before !== change.after)
-    .sort((left, right) => left.path.localeCompare(right.path))
-    .map(({ path, before, after }) => ({
-      path,
-      patch: generateUnifiedPatch(path, before ?? "", after),
-    }));
-}
-
-function isAnswer(message: AssistantMessage) {
-  return (
-    message.stopReason === "stop" ||
-    message.stopReason === "length" ||
-    (message.stopReason === "toolUse" &&
-      !message.content.some((block) => block.type === "toolCall"))
-  );
-}
 
 export function presentationHook(services: OrchestrationServices) {
   return hook(GenerationTask, {
@@ -55,19 +20,9 @@ export function presentationHook(services: OrchestrationServices) {
             : undefined;
         const first = submission?.entry ?? run?.first;
         if (first !== undefined) {
-          const entries: EntryRecord[] = [];
-          let cursor;
-          do {
-            const page = await api.entries({ minEntryId: first }, 200, cursor, ctx);
-            const boundary = page.items.findIndex((entry) =>
-              entry.model?.some(
-                (candidate) => candidate.role === "assistant" && isAnswer(candidate),
-              ),
-            );
-            entries.push(...(boundary < 0 ? page.items : page.items.slice(0, boundary)));
-            cursor = boundary < 0 ? page.next : undefined;
-          } while (cursor);
-          const fileChanges = messageDiffs(entries.reverse());
+          const fileChanges = await readTurnFileChanges((cursor) =>
+            api.entries({ minEntryId: first }, 200, cursor, ctx),
+          );
           if (fileChanges.length)
             message.battyPresentation = { ...message.battyPresentation, fileChanges };
         }

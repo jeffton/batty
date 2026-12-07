@@ -45,7 +45,7 @@ import {
 import { readAttachmentText } from "@/shared/message-attachments";
 import { presentInputNotice, selectWorkerInput } from "./worker-message-attachments";
 
-import { ArchivedWorker, DeliveryRecord } from "./orchestration-history";
+import { ArchivedWorker, DeliveryRecord, progressReportKey } from "./orchestration-history";
 
 import {
   OrchestrationDoc,
@@ -583,7 +583,7 @@ export function createWorkers(
         const parsed = readAttachmentText(args.prompt);
         const prompt = parsed.text;
         const assignmentId = metadata.completion.owner;
-        const receiptKey = `progress-report:${api.taskId}`;
+        const receiptKey = progressReportKey(api.taskId);
         const saved = await api.snapshot(DeliveryRecord, receiptKey, ctx);
         const assignment = await api.getTask(assignmentId, ctx);
         const remote = (assignment?.input as DeliveryInput | undefined)?.remoteAssignment;

@@ -9,6 +9,7 @@ import { RpcError } from "@/shared/rpc";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { markerTransportFixture } from "../test/marker-transport-fixture";
+import { workerReportDiffFixture } from "../test/report-diff-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
@@ -139,6 +140,38 @@ for (const width of [390, 1280]) {
     }
   });
 }
+
+test.each([false, true])(
+  "a report opens the checked-in worker diff next to its attachment (nested=%s)",
+  async (nested) => {
+    await workerReportDiffFixture(nested, async (messages) => {
+      const page = await browser.newPage({ viewport: { width: 771, height: 871 } });
+      try {
+        await page.goto(url);
+        await page.evaluate((detail) => {
+          document.dispatchEvent(new CustomEvent("fixture-messages", { detail }));
+        }, messages);
+        const note = page.locator(".message--custom").filter({ hasText: "Planning only" });
+        await note.waitFor();
+        expect(await note.getByRole("button", { name: /View changes/ }).count()).toBe(0);
+        const report = page.locator(".message--custom").filter({ hasText: "Committed changes" });
+        await report.getByText("watch.prg", { exact: true }).waitFor();
+        await report.getByRole("link", { name: "Download", exact: true }).waitFor();
+        const changes = report.getByRole("button", { name: "View changes 1" });
+        await changes.focus();
+        await page.keyboard.press("Enter");
+        const diff = page.locator(".agent-turn-diff-popover:popover-open");
+        await diff.getByText("Code changes", { exact: true }).waitFor();
+        await diff.getByText("config.txt", { exact: false }).first().waitFor();
+        await diff.getByText("committed worker rule", { exact: true }).first().waitFor();
+        expect(await diff.getByText("later worker rule", { exact: true }).count()).toBe(0);
+      } finally {
+        await page.close();
+      }
+    });
+  },
+  30_000,
+);
 
 test("remote transcript reports an offline peer and opens on reconnect without reopening", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });

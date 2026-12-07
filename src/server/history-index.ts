@@ -1,5 +1,6 @@
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
-import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
+import { DeliveryRecord, progressReportKey } from "./orchestration-history";
 interface TransferReceipt {
   entry: number;
   requestId: string;
@@ -186,6 +187,31 @@ export async function createHistoryIndex(db: SqliteDatabase) {
         conversationId,
         ...entryIds.map(Number),
       );
+    },
+    async workerReportRange(parentId: ConversationId, childId: ConversationId, taskId: string) {
+      // The progress receipt marks the report commit. Its latest admitted
+      // delivery in this child is the assignment that was active at that point.
+      const row = await db.get<{ minEntryId: EntryId; maxEntryId: EntryId; remote: string | null }>(
+        `SELECT json_extract(s.record, '$.entry') AS minEntryId, receipt.id - 1 AS maxEntryId,
+           json_type(delivery.record, '$.input.remoteAssignment') AS remote
+         FROM documents receipt
+         JOIN conversations c ON c.id = ?1 AND c.owner_conversation_id = ?2
+         JOIN submissions s ON s.conversation_id = c.id
+         JOIN tasks delivery
+           ON delivery.id = CAST(substr(json_extract(s.record, '$.requestId'), length('batty-deliver:') + 1) AS INTEGER)
+          AND json_extract(s.record, '$.requestId') = 'batty-deliver:' || delivery.id
+         WHERE receipt.kind = ?3 AND receipt.scope_kind = 'session' AND receipt.owner_id = 0
+           AND receipt.family = 1 AND receipt.key_value = ?4
+           AND json_extract(s.record, '$.entry') < receipt.id
+           AND delivery.kind = 'batty.delivery'
+           AND json_extract(delivery.record, '$.input.childId') = c.id
+         ORDER BY json_extract(s.record, '$.entry') DESC LIMIT 1`,
+        childId,
+        parentId,
+        DeliveryRecord.definition.kind,
+        progressReportKey(taskId),
+      );
+      if (row?.remote === null) return { minEntryId: row.minEntryId, maxEntryId: row.maxEntryId };
     },
     async clientIds(
       conversationId: number,

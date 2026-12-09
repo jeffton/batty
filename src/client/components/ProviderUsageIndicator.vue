@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Gauge } from "@lucide/vue";
 import { computed, onUnmounted, ref, useId } from "vue";
 import BasePopover from "@/client/components/BasePopover.vue";
 import AntigravityUsageDetails from "./AntigravityUsageDetails.vue";
@@ -47,7 +46,11 @@ onUnmounted(() => clearInterval(clock));
     :popovertarget="popoverId"
     :style="{ 'anchor-name': anchorName }"
   >
-    <svg v-if="rows.length" :viewBox="`0 0 28 ${chartHeight}`" aria-hidden="true">
+    <svg v-if="rows.length || !error" :viewBox="`0 0 28 ${chartHeight}`" aria-hidden="true">
+      <g v-if="!rows.length" class="usage__sketch">
+        <rect x="3" y="5" width="22" height="4" rx="2" />
+        <rect x="3" y="15" width="22" height="4" rx="2" />
+      </g>
       <g
         v-for="(row, index) in rows"
         :key="row.id"
@@ -68,8 +71,7 @@ onUnmounted(() => clearInterval(clock));
         />
       </g>
     </svg>
-    <span v-else-if="error" aria-hidden="true">!</span>
-    <Gauge v-else :size="17" aria-hidden="true" />
+    <span v-else aria-hidden="true">!</span>
   </button>
   <BasePopover
     v-if="visible"
@@ -94,6 +96,9 @@ onUnmounted(() => clearInterval(clock));
 .usage svg {
   width: 1.6rem;
   height: 1.6rem;
+}
+.usage__sketch {
+  fill: var(--color-text-subtle);
 }
 .usage__track {
   fill: var(--color-border-soft);

@@ -600,6 +600,7 @@ describe("durable tool bridge", () => {
     await tools.mcp.setServer("modes", {
       command: process.execPath,
       args: [server],
+      description: "Test tools",
       exposure: "codemode",
       toolExposure: { direct: "direct", deferred: "deferred", hidden: "hidden" },
     });
@@ -626,10 +627,17 @@ describe("durable tool bridge", () => {
         expect(declared(request)).not.toContain("mcp__modes__deferred");
         expect(declared(request)).not.toContain("mcp__modes__script");
         expect(declared(request)).not.toContain("mcp__modes__hidden");
+        expect(
+          request.messages.find(
+            (message) => message.role === "system" && message.sections?.codemode,
+          ),
+        ).toMatchObject({
+          sections: { codemode: expect.stringContaining("mcp__modes: Test tools") },
+        });
         return fauxAssistantMessage(
           [
             fauxToolCall("codemode", {
-              code: "return await Promise.all([tools.mcp__modes__direct({}), tools.mcp__modes__deferred({}), tools.mcp__modes__script({})])",
+              code: "return await Promise.all([tools.mcp.modes.Direct({}), tools.mcp__modes__deferred({}), tools.mcp__modes__script({})])",
             }),
           ],
           { stopReason: "toolUse" },
@@ -665,6 +673,18 @@ describe("durable tool bridge", () => {
     expect(
       (await restored.main.agent(BACKGROUND_CONTEXT)).tools.map((tool) => tool.name),
     ).not.toContain("mcp__modes__direct");
+    const lookup = await run(
+      'return { namespace: await api("modes"), direct: await api("modes.direct"), search: await api({ query: "deferred", namespace: "modes" }) }',
+    );
+    expect(lookup.isError, lookup.content[0].text).toBe(false);
+    const { namespace, direct, search } = JSON.parse(lookup.content[0].text);
+    expect(namespace).toContain("mcp__modes__direct");
+    expect(namespace).toContain("mcp__modes__deferred");
+    expect(namespace).toContain("mcp__modes__script");
+    expect(namespace).not.toContain("mcp__modes__hidden");
+    expect(direct).toContain("mcp__modes__direct");
+    expect(direct).not.toContain("mcp__modes__deferred");
+    expect(search).toContain("mcp__modes__deferred");
   });
 
   it("calls Streamable HTTP MCP and interrupts a spinning QuickJS script", async () => {

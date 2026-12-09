@@ -10,6 +10,11 @@ import {
   type CodemodeJsonSchema,
 } from "@earendil-works/pi-codemode";
 import {
+  CODEMODE_DESCRIPTION,
+  discover,
+  type DiscoveryNamespace,
+} from "@earendil-works/pi-codemode/discovery";
+import {
   defineDoc,
   defineTool,
   NestedCallDoc,
@@ -35,15 +40,16 @@ export const CodemodeStore = defineDoc<{ values: Record<string, JsonValue> }>({
   initial: () => ({ values: {} }),
 });
 
+export type CodemodeRegistration = ToolRegistration & { codemodeNamespace?: DiscoveryNamespace };
+
 export function createCodemodeTool(
-  resolveTools: (api: ToolExecutionApi, ctx: Context) => Promise<ToolRegistration[]>,
+  resolveTools: (api: ToolExecutionApi, ctx: Context) => Promise<CodemodeRegistration[]>,
   sandboxes: Set<CodemodeSandbox>,
   abortNested: (id: import("@earendil-works/pi-durable").TaskId, ctx: Context) => Promise<void>,
 ) {
   return defineTool({
     name: "codemode",
-    description:
-      'Run JavaScript in a QuickJS sandbox. Use await tools.<name>(args), text(value), image(block), return, store/load, ALL_TOOLS, searchTools(query), describeTool(name), and describeNamespace(name). No Node, network, filesystem, or timers. Optional first line: // @options: {"max_output_tokens": 10000, "timeout_ms": 60000}.',
+    description: `${CODEMODE_DESCRIPTION}\nQuickJS has no Node, network, filesystem, or timers. ALL_TOOLS lists callable tool names.`,
     parameters: Type.Object({ code: Type.String() }),
     executionMode: "sequential",
     replay: "safe",
@@ -61,8 +67,14 @@ export function createCodemodeTool(
       const aborts: Promise<void>[] = [];
       const abortErrors: unknown[] = [];
       let control: import("@earendil-works/pi-durable").ToolControl | undefined;
-      const tools: CodemodeTool[] = registrations.map((tool) => ({
+      const namespaces = new Map(
+        registrations.flatMap(({ codemodeNamespace: namespace }) =>
+          namespace ? [[namespace.name, namespace] as const] : [],
+        ),
+      );
+      const tools = registrations.map((tool): CodemodeTool & { namespace?: string } => ({
         name: tool.name,
+        namespace: tool.codemodeNamespace?.name,
         description:
           tool.name === "read"
             ? `${tool.description} In codemode, read returns text only; image reads return a text note and automatically forward the image to the model. Do not wrap read in image().`
@@ -192,7 +204,13 @@ export function createCodemodeTool(
           }
         },
       }));
+      const catalog = { tools, namespaces: [...namespaces.values()] };
       const globals: CodemodeTool[] = [
+        {
+          name: "api",
+          spread: true,
+          execute: (args) => discover(catalog, "api", args as unknown[]),
+        },
         {
           name: "searchTools",
           spread: true,

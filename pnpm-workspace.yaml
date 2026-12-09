@@ -39,5 +39,5 @@ overrides:
   "terser@5": 5.51.4
   vite@*: "catalog:"
 patchedDependencies:
-  "@earendil-works/pi-durable@1.8.0": patches/@earendil-works__pi-durable@1.8.0.patch
+  "@earendil-works/pi-durable@1.9.0": patches/@earendil-works__pi-durable@1.9.0.patch
   patchright-core@1.64.3: patches/patchright-core@1.64.3.patch

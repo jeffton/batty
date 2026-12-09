@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { getPackageDir, type McpServerConfig } from "@earendil-works/pi-coding-agent";
-import { toLlmContent } from "@earendil-works/pi-mcp";
+import { mcpNamespace, mcpServerSummary, toLlmContent } from "@earendil-works/pi-mcp";
 import { Type } from "typebox";
 import type { AppConfig } from "./config";
 import type { McpAuthAttempt, McpSettingsResponse, McpStatus } from "@/shared/types";
 import { stateDirPath } from "./options";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
+import type { CodemodeRegistration } from "./codemode";
 
 // Pi's public extension is tied to ExtensionAPI. These version-pinned lower-level
 // modules implement the same transports, config validation, OAuth, and reconnects
@@ -141,7 +142,21 @@ export class McpService {
     return connections;
   }
 
-  async tools(): Promise<ToolRegistration[]> {
+  discoveryNamespaces() {
+    return this.readSettings()
+      .servers.filter(
+        ({ config }) =>
+          config.enabled !== false &&
+          (config.exposure !== "hidden" ||
+            Object.values(config.toolExposure ?? {}).some((mode) => mode !== "hidden")),
+      )
+      .map(({ name, config }) => ({
+        name: mcpNamespace(name),
+        description: mcpServerSummary(config.description, undefined),
+      }));
+  }
+
+  async tools(): Promise<CodemodeRegistration[]> {
     return (await this.connections()).flatMap((connection: any) =>
       connection.tools
         .filter(
@@ -151,6 +166,13 @@ export class McpService {
         .map((tool: any) => ({
           name: `mcp__${connection.name}__${tool.name}`.replace(/[^A-Za-z0-9_]/g, "_"),
           description: tool.description ?? tool.name,
+          codemodeNamespace: {
+            name: mcpNamespace(connection.name),
+            description: mcpServerSummary(
+              connection.entry.config.description,
+              connection.instructions,
+            ),
+          },
           parameters: Type.Unsafe({
             ...tool.inputSchema,
             type: "object",

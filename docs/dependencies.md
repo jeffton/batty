@@ -1,3 +1,12 @@
+# Pi dependency review — 2026-12-09
+
+All eight direct Pi and Chord packages and the indirect TUI and Telemetry packages use the official [Pi 1.9.0 release](https://github.com/earendil-works/pi/releases/tag/v1.9.0).
+
+- [Durable](https://github.com/earendil-works/pi/blob/v1.9.0/packages/durable/CHANGELOG.md) sends incremental system and tool changes without resending reordered sections. Its `pi.live` version 4 adds the start of retry backoff; SQLite schema 3 and the generation and tool checkpoints are unchanged. Batty's external-turn and compaction patches are applied to this release.
+- Batty's receipt-backed CodeMode uses [Pi's `api()` discovery](https://github.com/earendil-works/pi/blob/v1.9.0/packages/codemode/CHANGELOG.md) and lists MCP namespaces without opening connections during prompt preparation. Hidden MCP tools remain unavailable and existing script helpers retain their behavior. [MCP 1.9](https://github.com/earendil-works/pi/blob/v1.9.0/packages/mcp/CHANGELOG.md) fixes stdio process-group cleanup and malformed OAuth callback requests. The direct-tool schema fix does not change Batty's MCP exposure.
+- The standalone CLI's Google AI Ultra login and model picker changes do not configure Batty's providers. Batty keeps its existing Antigravity authentication. [Pi AI](https://github.com/earendil-works/pi/blob/v1.9.0/packages/ai/CHANGELOG.md) adds opt-in Ultra registration and optional model labels and ranks. [Chord's](https://github.com/earendil-works/pi/blob/v1.9.0/packages/chord/CHANGELOG.md) plugin layout and link protocol are not used by Batty's worker transport. The storage and state APIs compile without changes.
+- [Patchright 1.65.2](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright/releases/tag/v1.65.2) tracks [Playwright 1.65.2](https://github.com/microsoft/playwright/releases/tag/v1.65.2) and is inside the 24-hour age hold. Patchright 1.64.3 and Playwright Core 1.64.1 still match Chromium r1248. Installed Chrome matches [Linux Stable 159.0.8154.58](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01009249016.html).
+
 # Dependency review — 2026-12-07
 
 Reviewed direct npm dependencies, both catalog entries, maintained-major overrides and the package manager. The 24-hour cutoff is December 6 at 09:00 UTC; the configured exceptions are unchanged.

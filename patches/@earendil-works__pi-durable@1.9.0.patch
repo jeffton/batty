@@ -1,5 +1,5 @@
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..f8915f355e9d9a9eb05996311d91d9cf61c0f4d5 100644
+index a3b43df..1a79f3f 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
 @@ -67,7 +67,12 @@ export const CompactionTask = defineTask({
@@ -16,7 +16,7 @@ index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..f8915f355e9d9a9eb05996311d91d9cf
              const cut = selectCut(view, policy.keepRecentTokens);
              if (cut === undefined)
                  return complete(runtime, context);
-@@ -237,8 +242,11 @@ export function selectCut(view, keepRecentTokens) {
+@@ -238,8 +243,11 @@ export function selectCut(view, keepRecentTokens) {
      let kept = 0;
      let cut;
      for (let index = contributions.length - 1; index >= start; index--) {
@@ -31,7 +31,7 @@ index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..f8915f355e9d9a9eb05996311d91d9cf
          cut = candidates.find((candidate) => candidate >= index) ?? candidates.at(-1);
 diff --git a/dist/harness/external-turn.js b/dist/harness/external-turn.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a6de48a13
+index 0000000..6d6a2b2
 --- /dev/null
 +++ b/dist/harness/external-turn.js
 @@ -0,0 +1,329 @@
@@ -365,7 +365,7 @@ index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a
 +    return { message: message(completed?.stopReason ?? "stop", { usage, ...binding, ...occupancy }) };
 +}
 diff --git a/dist/harness/generation.d.ts b/dist/harness/generation.d.ts
-index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8bf584e23 100644
+index ed1f22b..82a63fb 100644
 --- a/dist/harness/generation.d.ts
 +++ b/dist/harness/generation.d.ts
 @@ -1,10 +1,31 @@
@@ -414,19 +414,19 @@ index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8
      compacted?: TaskId<CompactionResult>;
      model: ModelRef;
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index cb9461c181f2aba124f5a0e57f8f45251026544f..d1202b1c851f513d39a889346ec34b165abd63c3 100644
+index e456da6..5dc090c 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -6,7 +6,8 @@ import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.j
  import { defineTask } from "../tasks.js";
  import { addTools, agentHooks, sectionExtension } from "./agent.js";
- import { compactionPolicy, createCompaction, estimateContext, selectCut } from "./compaction.js";
+ import { CompactionTask, compactionPolicy, createCompaction, estimateContext, selectCut } from "./compaction.js";
 -import { applyBoundary, hasQueuedReset, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
 +import { cleanupExternalTurn, executeExternalTurn, executeReplayableExternalTurn } from "./external-turn.js";
 +import { applyBoundary, hasQueuedReset, InboxDoc, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
  import { cutOffCount, cutOffTooOften, endRun, LiveDoc, PROGRESS_COMMIT, salvageable, } from "./live.js";
  import { PartialChanges } from "./partial-changes.js";
- import { planSystemEntries, renderSections, replaySections } from "./prompt.js";
+ import { planSystemEntry, renderSections, replaySections } from "./prompt.js";
 @@ -45,8 +46,9 @@ export const GenerationTask = defineTask({
              const agent = await runtime.agent(context);
              const settings = runtime.settings;
@@ -456,10 +456,10 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..d1202b1c851f513d39a889346ec34b16
 @@ -86,7 +93,7 @@ export const GenerationTask = defineTask({
                  ...optionalExtension(sectionExtension(agent, section.key)),
              }), context);
-             const entries = planSystemEntries(view, desired, agent.tools, runtime.now());
+             const entry = planSystemEntry(view, desired, agent.tools, runtime.now());
 -            const threshold = compacted === undefined
 +            const threshold = compacted === undefined && resolved !== undefined
-                 ? thresholdCompaction(view, entries, resolved.contextWindow, compactionPolicy(settings, model, agent.compaction))
+                 ? thresholdCompaction(view, entry, resolved.contextWindow, compactionPolicy(settings, model, agent.compaction))
                  : undefined;
              if (threshold === "blocking") {
 @@ -114,29 +121,45 @@ export const GenerationTask = defineTask({
@@ -727,7 +727,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..d1202b1c851f513d39a889346ec34b16
  }
  /**
   * Which threshold compaction preparation starts before its request (spec §8.3): `blocking` above
-@@ -868,10 +1065,10 @@ function prepareHookTasks(runtime, requests, prepared) {
+@@ -873,10 +1070,10 @@ function prepareHookTasks(runtime, requests, prepared) {
          throw new AggregateError(rejected, `${rejected.length} hook task requests were rejected`);
  }
  /** Create the tasks hooks asked for, prepared by `prepareHookTasks()`, as children of the generation. */
@@ -740,7 +740,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..d1202b1c851f513d39a889346ec34b16
      }
      return tasks;
  }
-@@ -990,7 +1187,7 @@ async function roundSlots(runtime, context) {
+@@ -995,7 +1192,7 @@ async function roundSlots(runtime, context) {
   * (`turn_limit`), end it at a queued reset, or hand it to the next generation at the `postTools` boundary, in the
   * handoff's new context when there is one (spec §8.5).
   */
@@ -749,7 +749,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..d1202b1c851f513d39a889346ec34b16
      const conversationId = runtime.conversationId;
      const controls = new Map();
      const outcomes = await runtime.outcomes(tools, context);
-@@ -1060,7 +1257,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1065,7 +1262,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
                  delete live.nestedTools;
                  if (live.run?.taskId === runtime.taskId)
                      live.run.inputs.push(...users);
@@ -759,7 +759,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..d1202b1c851f513d39a889346ec34b16
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1087,8 +1285,9 @@ export async function startRun(tx, conversationId, live, run, options) {
+@@ -1092,8 +1290,9 @@ export async function startRun(tx, conversationId, live, run, options) {
          delete live.runFailure;
  }
  /** A generation owned by its conversation. */
@@ -772,7 +772,7 @@ index cb9461c181f2aba124f5a0e57f8f45251026544f..d1202b1c851f513d39a889346ec34b16
  /** Hand run control from `from` to `to`; the run's inputs move with it. */
  export function handOver(live, from, to) {
 diff --git a/dist/harness/harness.js b/dist/harness/harness.js
-index 0d2d784019ed1d09e622dfe1b74571129ffe5111..cdba4f64de015e9b034f893791902ccf698fd4c9 100644
+index 0d2d784..cdba4f6 100644
 --- a/dist/harness/harness.js
 +++ b/dist/harness/harness.js
 @@ -126,6 +126,7 @@ class HarnessImpl extends SessionImpl {
@@ -784,7 +784,7 @@ index 0d2d784019ed1d09e622dfe1b74571129ffe5111..cdba4f64de015e9b034f893791902ccf
              settings,
              env: (id, callContext) => this.buildEnv(id, callContext),
 diff --git a/dist/harness/scheduler.d.ts b/dist/harness/scheduler.d.ts
-index 5881fa888ef51eec3c39e20bf75dbf30bafda05c..1ac19e14cfaf2b2e085404c1947dcebc7c2c05cd 100644
+index 5881fa8..1ac19e1 100644
 --- a/dist/harness/scheduler.d.ts
 +++ b/dist/harness/scheduler.d.ts
 @@ -32,6 +32,7 @@ export type TaskSchedulerOptions = {
@@ -796,7 +796,7 @@ index 5881fa888ef51eec3c39e20bf75dbf30bafda05c..1ac19e14cfaf2b2e085404c1947dcebc
      readonly agent: (conversationId: ConversationId, snapshot: RegistrySnapshot, context: Context) => Promise<Agent>;
      /** Resolve the settings; read at each access. */
 diff --git a/dist/harness/scheduler.js b/dist/harness/scheduler.js
-index 64e6e6e8761cab44477f2477028851b64a03c475..76c962577c6c30a7919db2c2b5db0b6d583ed47b 100644
+index 64e6e6e..76c9625 100644
 --- a/dist/harness/scheduler.js
 +++ b/dist/harness/scheduler.js
 @@ -81,6 +81,7 @@ export class TaskScheduler {
@@ -824,7 +824,7 @@ index 64e6e6e8761cab44477f2477028851b64a03c475..76c962577c6c30a7919db2c2b5db0b6d
                  return models();
              },
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
-index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..75f4648e991dac39457f2b90f43ea60fdcd6085c 100644
+index 83571ac..75f4648 100644
 --- a/dist/harness/tool.js
 +++ b/dist/harness/tool.js
 @@ -101,7 +101,7 @@ export const ToolTask = defineTask({
@@ -917,7 +917,7 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..75f4648e991dac39457f2b90f43ea60f
          throw new Error(`Tool ${call.name} cannot start nested calls or tasks in cancel`);
      };
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index b122613225b7b4238ecc80497f726d8efaf5f44d..4998f647eda8bed47d9cff31eb42a66cd6f02215 100644
+index 62b1853..6dde83e 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -15,6 +15,81 @@ export type ModelRef = {
@@ -1051,7 +1051,7 @@ index b122613225b7b4238ecc80497f726d8efaf5f44d..4998f647eda8bed47d9cff31eb42a66c
       * After range selection, before summarizing; the first decision wins. `entries` are the active entries the summary
       * replaces, the head marker first, and `messages` their model context, the summarizer's source; `firstKept` is the
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 01315042a755c9225fd17cf5d31442e51c8afe81..6025ecd4f8e28eea6470c32c33d46c8e14aafae6 100644
+index 0131504..6025ecd 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -17,7 +17,7 @@ export type { TaskGraph, TaskGraphNode, TaskGraphState, TaskGraphWatch } from ".

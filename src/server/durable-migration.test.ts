@@ -388,7 +388,7 @@ test("real Durable 1.4 data preserves rows, migrates pi.live, and recovers tasks
       const liveVersion = db
         .prepare("SELECT max(version) AS version FROM document_revisions WHERE document_id = 2")
         .get()?.version;
-      expect(liveVersion).toBe(3);
+      expect(liveVersion).toBe(4);
       expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
     } finally {
       db.close();
@@ -544,7 +544,7 @@ for (const mode of ["generation", "tool"] as const) {
           db
             .prepare("SELECT max(version) AS version FROM document_revisions WHERE document_id = 2")
             .get()?.version,
-        ).toBe(3);
+        ).toBe(4);
       } finally {
         db.close();
       }

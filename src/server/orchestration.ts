@@ -50,7 +50,10 @@ export function createOrchestration(
   networkAvailable: () => Promise<boolean> = async () => true,
   hostServices?: Pick<
     OrchestrationConfig,
-    "resolvePresentation" | "resolveFileSource" | "validateAntigravityModel"
+    | "resolvePresentation"
+    | "resolveFileSource"
+    | "validateAntigravityModel"
+    | "workerThinkingLevels"
   >,
 ) {
   const options: OrchestrationConfig =
@@ -105,6 +108,7 @@ export function createOrchestration(
     resolveFileSource: hostServices?.resolveFileSource ?? options.resolveFileSource,
     validateAntigravityModel:
       hostServices?.validateAntigravityModel ?? options.validateAntigravityModel,
+    workerThinkingLevels: hostServices?.workerThinkingLevels ?? options.workerThinkingLevels,
     fileStorage: options.fileStorage,
     get remoteWorkers() {
       return remoteWorkers;

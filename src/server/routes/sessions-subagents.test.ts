@@ -53,7 +53,6 @@ test("running subagents expose each worker's current model and effort, not serve
       workspaceId: "work",
       prompt: "hold while model metadata is inspected",
       model: "faux/worker",
-      effort: "medium",
     });
     expect(started.isError, JSON.stringify(started.output)).not.toBe(true);
     const [worker] = await runtime.orchestration.listRunning(runtime.main.id);
@@ -80,11 +79,16 @@ test("running subagents expose each worker's current model and effort, not serve
     const second = await runtime.orchestration.nodeCommand("peer", "start-second", {
       action: "run",
       workspaceId: "work",
-      prompt: "a worker with different settings",
-      model: "faux/worker",
-      effort: "low",
+      prompt: "a worker that explicitly disables reasoning",
+      effort: "off",
     });
     expect(second.isError, JSON.stringify(second.output)).not.toBe(true);
+    const inherited = await runtime.orchestration.nodeCommand("peer", "start-inherited", {
+      action: "run",
+      workspaceId: "work",
+      prompt: "inherit the parent model but not its off setting",
+    });
+    expect(inherited.isError, JSON.stringify(inherited.output)).not.toBe(true);
     const remote = {
       sessionId: "remote:peer:123",
       conversationId: 0,
@@ -98,11 +102,12 @@ test("running subagents expose each worker's current model and effort, not serve
     };
     const remoteTasks = vi.spyOn(runtime.remotes, "tasks").mockReturnValue([remote]);
     const tasks = await tasksForMain();
-    expect(tasks).toHaveLength(3);
+    expect(tasks).toHaveLength(4);
     expect(tasks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ model: "faux/changed", thinkingLevel: "high" }),
-        expect.objectContaining({ model: "faux/worker", thinkingLevel: "low" }),
+        expect.objectContaining({ model: "faux/default", thinkingLevel: "off" }),
+        expect.objectContaining({ model: "faux/default", thinkingLevel: "medium" }),
         remote,
       ]),
     );

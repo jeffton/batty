@@ -130,6 +130,7 @@ export interface OrchestrationConfig {
   resolvePresentation?: OrchestrationServices["resolvePresentation"];
   resolveFileSource?: OrchestrationServices["resolveFileSource"];
   validateAntigravityModel?: OrchestrationServices["validateAntigravityModel"];
+  workerThinkingLevels?: OrchestrationServices["workerThinkingLevels"];
   config?: unknown;
   fileStorage?: import("./worker-files").WorkerFileStorage;
   workspaces?:
@@ -203,6 +204,7 @@ export interface OrchestrationServices {
   ): Promise<MessagePresentation>;
   resolveFileSource?(ref: string): Promise<{ name: string; path: string }>;
   validateAntigravityModel?(modelId: string, effort: string | undefined): Promise<void>;
+  workerThinkingLevels?(model: ModelRef): Promise<readonly string[] | undefined>;
   readonly fileStorage?: import("./worker-files").WorkerFileStorage;
   readonly remoteWorkers?: RemoteWorkerService;
   readonly harness: Harness;

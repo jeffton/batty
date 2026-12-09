@@ -23,9 +23,12 @@ export class AntigravityModels {
     return this.current.models.find((model) => model.id === id);
   }
 
+  async find(id: string) {
+    return this.option(id) ?? (await this.list()).models.find((model) => model.id === id);
+  }
+
   async validate(id: string, level: string | undefined) {
-    if (!this.option(id)) await this.list();
-    const model = this.option(id);
+    const model = await this.find(id);
     if (!model)
       throw new Error(
         this.current.antigravityDiscoveryError ?? `Antigravity does not offer model ${id}`,

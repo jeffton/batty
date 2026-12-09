@@ -201,6 +201,14 @@ export class Runtime {
         config.antigravityEnabled === false
           ? Promise.resolve()
           : antigravityModels.validate(id, effort),
+      workerThinkingLevels: async ({ provider, modelId }) => {
+        if (provider === ANTIGRAVITY) {
+          if (config.antigravityEnabled === false) return;
+          return (await antigravityModels.find(`${provider}/${modelId}`))?.thinkingLevels;
+        }
+        const model = models.getModel(provider, modelId);
+        return model && getSupportedThinkingLevels(model);
+      },
     });
     const memory = createMemory(
       {

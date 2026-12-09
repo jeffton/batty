@@ -36,7 +36,7 @@ test.skipIf(process.platform === "win32")(
         `#!/usr/bin/env node
 require("node:fs").appendFileSync(${JSON.stringify(log)}, process.argv[2] + "\\n");
 let selected = "test-model", effort = "eco", exact;
-const levels = ["eco", "budget"];
+const levels = ["eco", "medium", "budget"];
 const configOptions = () => [{
   id: "model", category: "model", type: "select", currentValue: selected,
   options: [{ value: "test-model", name: "Test AGY" }, { value: "fixed", name: "Fixed" }],
@@ -44,13 +44,13 @@ const configOptions = () => [{
   id: "thought_level", category: "thought_level", type: "select", currentValue: effort,
   options: levels.map((value) => ({ value, name: value })),
 }] : [])];
-const alias = () => effort === "eco" ? "legacy-brilliant" : "legacy-frugal";
+const alias = () => ({ eco: "legacy-brilliant", medium: "legacy-medium", budget: "legacy-frugal" })[effort];
 const session = () => ({
   sessionId: "test-session",
   configOptions: configOptions(),
   models: {
     currentModelId: selected === "test-model" ? alias() : selected,
-    availableModels: [{ modelId: "legacy-brilliant" }, { modelId: "legacy-frugal" }, { modelId: "fixed" }],
+    availableModels: ["legacy-brilliant", "legacy-medium", "legacy-frugal", "fixed"].map((modelId) => ({ modelId })),
   },
 });
 const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\\n");
@@ -65,7 +65,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       return reply(session());
     case "session/set_config_option":
       if (params.configId === "model") selected = params.value;
-      else effort = params.value;
+      else if (selected === "test-model" && levels.includes(params.value)) effort = params.value;
+      else throw new Error("Unsupported effort " + params.value + " for " + selected);
       return reply({ configOptions: configOptions() });
     case "session/set_model":
       exact = params.modelId;
@@ -73,7 +74,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     case "session/prompt":
       send({ method: "session/update", params: {
         sessionId: "test-session",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: exact ?? selected + ":" + effort } }
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: exact ?? (selected === "fixed" ? selected : selected + ":" + effort) } }
       } });
       return reply({ stopReason: "end_turn" });
     case "session/close":
@@ -242,6 +243,46 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         model: "legacy-brilliant",
         blocks: [{ type: "text", text: "legacy-brilliant" }],
       });
+
+      const runWorker = async (
+        requestId: string,
+        selection: { model: string; effort?: string } | { sessionId: string },
+        response: string,
+      ) => {
+        const resumed = "sessionId" in selection;
+        const previousAnswer = resumed
+          ? (await active.state(selection.sessionId)).messages.findLast(
+              ({ role }) => role === "assistant",
+            )?.id
+          : undefined;
+        const started = await orchestration.nodeCommand("fixture", requestId, {
+          action: resumed ? "resume" : "run",
+          prompt: requestId,
+          ...selection,
+        });
+        expect(started.isError, JSON.stringify(started.output)).not.toBe(true);
+        const id = /Session ID: (\d+)/.exec(JSON.stringify(started.output))![1]!;
+        await vi.waitFor(async () => {
+          expect(
+            (await orchestration.listRunning()).some((worker) => worker.sessionId === id),
+          ).toBe(false);
+          const state = await active.state(id);
+          expect(state.runFailure).toBeNull();
+          const answer = state.messages.findLast(({ role }) => role === "assistant");
+          expect(answer).toMatchObject({ blocks: [{ type: "text", text: response }] });
+          expect(answer!.id).not.toBe(previousAnswer);
+        });
+        return id;
+      };
+      await runWorker("worker-default-effort", { model }, "test-model:medium");
+      const budgetWorker = await runWorker(
+        "worker-explicit-effort",
+        { model, effort: "budget" },
+        "test-model:budget",
+      );
+      await runWorker("worker-same-effort", { sessionId: budgetWorker }, "test-model:budget");
+      await runWorker("worker-without-effort", { model: "antigravity/fixed" }, "fixed");
+      expect(active.configuredEffort()).toBe("eco");
 
       await Promise.all([
         call("settings.antigravity", { enabled: false }),

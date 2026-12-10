@@ -4,6 +4,8 @@ minimumReleaseAgeExclude:
   - "@earendil-works/chord"
   # Security release fixing CVE-2026-135275.
   - "@fastify/busboy@3.2.7"
+  # Security release fixing CVE-2026-137987.
+  - undici@8.14.1
   # Security release fixing GHSA-2g3p-m8c9-hhwh and GHSA-j3h4-m3m2-7p7j.
   - "@simplewebauthn/server@14.0.2"
   - vite-plus
@@ -37,6 +39,7 @@ overrides:
   "find-my-way@9": 9.10.2
   "minimatch@11": 11.0.10
   "terser@5": 5.51.4
+  "undici@8": 8.14.1
   vite@*: "catalog:"
 patchedDependencies:
   "@earendil-works/pi-durable@1.9.0": patches/@earendil-works__pi-durable@1.9.0.patch

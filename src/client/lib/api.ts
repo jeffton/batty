@@ -308,8 +308,8 @@ export function setPushTitle(title: string) {
 export function setMemoryLanguage(language: string) {
   return value("settings.memory-language", { language });
 }
-export function setMemoryModel(modelId: string) {
-  return value("settings.memory-model", { modelId });
+export function setMemoryModel(modelId: string, thinkingLevel?: string) {
+  return value("settings.memory-model", { modelId, thinkingLevel });
 }
 export function setDefaultModel(modelId: string, thinkingLevel?: string) {
   return value("settings.default-model", { modelId, thinkingLevel });

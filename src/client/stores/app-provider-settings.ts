@@ -65,8 +65,12 @@ export const providerSettingsActions = {
     this.settings = await setMemoryLanguageRequest(language);
   },
 
-  async setMemoryModel(this: AppActionContext, modelId: string): Promise<void> {
-    this.settings = await setMemoryModelRequest(modelId);
+  async setMemoryModel(
+    this: AppActionContext,
+    modelId: string,
+    thinkingLevel?: string,
+  ): Promise<void> {
+    this.settings = await setMemoryModelRequest(modelId, thinkingLevel);
   },
 
   async setDefaultModel(

@@ -23,10 +23,12 @@ export const DEFAULT_THINKING_LEVELS = [
 export type DefaultThinkingLevel = (typeof DEFAULT_THINKING_LEVELS)[number];
 
 export const DEFAULT_BROWSER_MAX_TABS = 16;
+export const DEFAULT_MEMORY_REASONING = "low";
 
 export interface StoredAppOptions {
   workingHours?: WorkingHours;
   memoryModel?: string;
+  memoryReasoning?: DefaultThinkingLevel;
   memoryLanguage?: string;
   authSecret?: string;
   workspacesRoots?: string[];
@@ -52,6 +54,7 @@ export type AppBasePath = `/${string}`;
 export interface AppOptions {
   workingHours?: WorkingHours;
   memoryModel: string;
+  memoryReasoning?: DefaultThinkingLevel;
   memoryLanguage: string;
   authSecret: string;
   workspacesRoots: string[];
@@ -144,13 +147,16 @@ function normalizeAppColor(value: unknown): AppColor {
   );
 }
 
-function normalizeThinkingLevel(value: unknown): DefaultThinkingLevel | undefined {
+function normalizeThinkingLevel(
+  value: unknown,
+  setting = "defaultThinkingLevel in options.json",
+): DefaultThinkingLevel | undefined {
   if (value == null) {
     return undefined;
   }
   if (typeof value !== "string") {
     throw new Error(
-      `Invalid defaultThinkingLevel in options.json: ${String(value)}. Expected off, minimal, low, medium, high, xhigh, or max.`,
+      `Invalid ${setting}: ${String(value)}. Expected off, minimal, low, medium, high, xhigh, or max.`,
     );
   }
 
@@ -163,7 +169,7 @@ function normalizeThinkingLevel(value: unknown): DefaultThinkingLevel | undefine
   }
 
   throw new Error(
-    `Invalid defaultThinkingLevel in options.json: ${normalized}. Expected off, minimal, low, medium, high, xhigh, or max.`,
+    `Invalid ${setting}: ${normalized}. Expected off, minimal, low, medium, high, xhigh, or max.`,
   );
 }
 
@@ -208,6 +214,10 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     defaultProvider: normalizeOptionalString(options?.defaultProvider),
     defaultModel: normalizeOptionalString(options?.defaultModel),
     memoryModel: options?.memoryModel ?? "openai-codex/gpt-6-luna",
+    memoryReasoning: normalizeThinkingLevel(
+      options?.memoryReasoning,
+      "memoryReasoning in options.json",
+    ),
     memoryLanguage: options?.memoryLanguage ?? "English",
     defaultThinkingLevel:
       options?.defaultProvider === ANTIGRAVITY
@@ -337,8 +347,12 @@ export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {
   return updateAppOptions(projectRoot, (options) => ({ ...options, memoryLanguage }));
 }
 
-export function setMemoryModel(projectRoot: string, memoryModel: string) {
-  return updateAppOptions(projectRoot, (options) => ({ ...options, memoryModel }));
+export function setMemoryModel(
+  projectRoot: string,
+  memoryModel: string,
+  memoryReasoning: DefaultThinkingLevel,
+) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, memoryModel, memoryReasoning }));
 }
 
 export function setAppearance(projectRoot: string, appTitle: string, appColor: AppColor) {

@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Check } from "typebox/value";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { clampMemoryThinkingLevel, getMemoryModel } from "./memory-model";
 import type {
   OwnerInputs,
   OwnerOutputs,
@@ -18,6 +20,7 @@ import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
 import { readEnvironmentFile, updateEnvironmentFile } from "./config";
 import {
+  DEFAULT_MEMORY_REASONING,
   stateDirPath,
   setAppearance,
   setAntigravityEnabled,
@@ -279,9 +282,22 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     ).memoryLanguage;
     return settingsStatus();
   });
-  add("settings.memory-model", async ({ modelId }) => {
-    if (modelId.startsWith(`${ANTIGRAVITY}/`)) badInput("Memory compression requires a Pi model");
-    config.memoryModel = (await setMemoryModel(config.battyDir, modelId)).memoryModel;
+  add("settings.memory-model", async ({ modelId, thinkingLevel }) => {
+    const slash = modelId.indexOf("/");
+    if (slash < 1 || !modelId.slice(slash + 1).trim()) badInput("Model must be provider/modelId");
+    const provider = modelId.slice(0, slash);
+    if (provider === ANTIGRAVITY) badInput("Memory compression requires a Pi model");
+    const model = getMemoryModel(runtime.models, modelId);
+    if (!model) badInput(`Memory model unavailable: ${modelId}`);
+    const supported = getSupportedThinkingLevels(model).find((level) => level === thinkingLevel);
+    if (thinkingLevel !== undefined && supported === undefined)
+      badInput(`Model ${modelId} does not offer effort ${thinkingLevel}`);
+    const effort =
+      supported ??
+      clampMemoryThinkingLevel(model, config.memoryReasoning ?? DEFAULT_MEMORY_REASONING);
+    const settings = await setMemoryModel(config.battyDir, modelId, effort);
+    config.memoryModel = settings.memoryModel;
+    config.memoryReasoning = settings.memoryReasoning;
     return settingsStatus();
   });
   add("settings.push-title", async ({ title }) => {

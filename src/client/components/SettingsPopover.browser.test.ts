@@ -216,6 +216,92 @@ test("mobile Main model presents the saved AGY choice as a base model and separa
   }
 });
 
+test("memory settings expose supported efforts and save without changing the main model", async () => {
+  const memoryModel = "fixture/memory";
+  const localModel = "local/plain";
+  for (const width of [390, 1280]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 850 },
+      hasTouch: width === 390,
+    });
+    const requests: unknown[] = [];
+    try {
+      await fixtureOperation(server, page, "models.list", async () => ({
+        value: {
+          models: [
+            {
+              id: memoryModel,
+              label: "Luna",
+              provider: "fixture",
+              reasoning: true,
+              thinkingLevels: ["low", "high", "xhigh"],
+            },
+            {
+              id: localModel,
+              label: "Local Plain",
+              provider: "local",
+              reasoning: false,
+              thinkingLevels: ["off"],
+            },
+            {
+              id: "antigravity/neon",
+              label: "Neon",
+              provider: "antigravity",
+              agentOnly: true,
+              thinkingLevels: ["high"],
+            },
+          ],
+        },
+      }));
+      await fixtureOperation(server, page, "settings.memory-model", async (input) => {
+        requests.push(input);
+        return {
+          value: {
+            defaultProvider: "fixture",
+            defaultModel: "model",
+            defaultThinkingLevel: "medium",
+            memoryModel: input.modelId,
+            memoryReasoning: input.thinkingLevel ?? "off",
+          },
+        };
+      });
+      await page.goto(url);
+      const memory = page.getByRole("button", { name: "Choose memory model and effort" });
+      await memory.click();
+      const menu = page.locator("#settings-memory-model-popover:popover-open");
+      await menu.getByRole("button", { name: "XHigh", exact: true }).waitFor();
+      expect(
+        (await menu.locator(".thinking-picker button").allTextContents()).map((label) =>
+          label.trim(),
+        ),
+      ).toEqual(["Low", "High", "XHigh"]);
+      expect(await menu.locator(".thinking-picker .is-active").innerText()).toBe("High");
+      expect(await menu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(0);
+      const box = (await menu.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      if (captureScreenshots) {
+        await fs.mkdir("tmp/ui-screenshots", { recursive: true });
+        await page.screenshot({ path: `tmp/ui-screenshots/memory-effort-${width}.png` });
+      }
+      await menu.getByRole("button", { name: "XHigh", exact: true }).click();
+      await expect
+        .poll(() => menu.locator(".thinking-picker .is-active").innerText())
+        .toBe("XHigh");
+      expect(await memory.innerText()).toContain("xhigh");
+      await menu.getByRole("button", { name: "Local Plain local" }).click();
+      await expect.poll(() => menu.locator(".thinking-picker").count()).toBe(0);
+      expect(await memory.innerText()).toBe("Local Plain");
+      expect(requests).toEqual([
+        { modelId: memoryModel, thinkingLevel: "xhigh" },
+        { modelId: localModel },
+      ]);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 test("Remote settings generates tokens and adds peers with URL and token in chromium", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
   const requests: Record<string, string>[] = [];

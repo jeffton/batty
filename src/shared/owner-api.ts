@@ -67,7 +67,7 @@ export interface OwnerInputs {
   "settings.appearance": { title: string; color: import("./appearance").AppColor };
   "settings.default-model": { modelId: string; thinkingLevel?: string };
   "settings.memory-language": { language: string };
-  "settings.memory-model": { modelId: string };
+  "settings.memory-model": { modelId: string; thinkingLevel?: string };
   "settings.push-title": { title: string };
   "settings.copy-value": { kind: "provider" | "environment" | "brave-search"; name: string };
   "environment.list": Record<string, never>;

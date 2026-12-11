@@ -3,6 +3,7 @@ import { Network, Save } from "@lucide/vue";
 import SettingsField from "./SettingsField.vue";
 import { computed, ref, watch } from "vue";
 import ModelConfigSelector from "@/client/components/ModelConfigSelector.vue";
+import { resolveModelThinkingOptions } from "@/client/lib/thinking-levels";
 import { useAppStore } from "@/client/stores/app";
 
 import FullPopover from "../FullPopover.vue";
@@ -15,11 +16,20 @@ const memoryLanguageSaving = ref(false);
 const memoryLanguageError = ref("");
 const memoryModelSaving = ref(false);
 const memoryModelError = ref("");
+const memoryModels = computed(() => store.models.filter((model) => !model.agentOnly));
+const memoryModel = computed(() =>
+  memoryModels.value.find((model) => model.id === store.settings.memoryModel),
+);
 const memoryModelLabel = computed(
-  () =>
-    store.models
-      .find((model) => model.id === store.settings.memoryModel)
-      ?.label.split(" · ", 1)[0] ?? store.settings.memoryModel,
+  () => memoryModel.value?.label.split(" · ", 1)[0] ?? store.settings.memoryModel,
+);
+const memoryThinkingOptions = computed(() =>
+  memoryModel.value?.reasoning ? resolveModelThinkingOptions(memoryModel.value) : [],
+);
+const memoryThinkingLabel = computed(() =>
+  memoryThinkingOptions.value.includes(store.settings.memoryReasoning)
+    ? store.settings.memoryReasoning
+    : undefined,
 );
 watch(
   () => store.settings.memoryLanguage,
@@ -42,11 +52,11 @@ async function saveMemoryLanguage(): Promise<void> {
   }
 }
 
-async function saveMemoryModel(modelId: string): Promise<void> {
+async function saveMemoryModel(modelId: string, thinkingLevel?: string): Promise<void> {
   memoryModelSaving.value = true;
   memoryModelError.value = "";
   try {
-    await store.setMemoryModel(modelId);
+    await store.setMemoryModel(modelId, thinkingLevel);
   } catch (error) {
     memoryModelError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -60,17 +70,18 @@ async function saveMemoryModel(modelId: string): Promise<void> {
     <div class="settings-popover__group-title">Memory</div>
     <ModelConfigSelector
       :model-label="memoryModelLabel"
-      :effort-label="store.settings.memoryReasoning"
-      aria-label="Choose memory model"
+      :effort-label="memoryThinkingLabel"
+      aria-label="Choose memory model and effort"
       @refresh-models="store.refreshModels"
       popover-id="settings-memory-model-popover"
       anchor-name="--settings-memory-model-anchor"
-      :models="store.models.filter((model) => !model.agentOnly)"
+      :models="memoryModels"
       :current-model-id="store.settings.memoryModel"
       :current-thinking-level="store.settings.memoryReasoning"
-      :thinking-options="[]"
+      :thinking-options="memoryThinkingOptions"
       :disabled="memoryModelSaving"
       @set-model="saveMemoryModel"
+      @set-thinking-level="saveMemoryModel(store.settings.memoryModel, $event)"
     />
     <div v-if="memoryModelError" class="settings-popover__error" role="alert">
       {{ memoryModelError }}

@@ -3,6 +3,7 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
+import type { MemoryModelRef } from "./memory-model";
 import {
   LiveDoc,
   ProviderDoc,
@@ -63,8 +64,8 @@ export { MemoryIndexDoc, MemoryMaintenanceDoc, MemoryNodesDoc } from "./memory-d
 
 export type MemoryConfig = {
   memoryLanguage?: string;
-  memoryModel?: string | { provider: string; modelId: string };
-  memoryReasoning?: "minimal" | "low" | "medium" | "high";
+  memoryModel?: MemoryModelRef;
+  memoryReasoning?: string;
   nodeBytes?: number;
   viewBytes?: number;
   sessionTailBytes?: number;

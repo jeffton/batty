@@ -137,7 +137,7 @@ function settingsStatus() {
     defaultModel: config.defaultModel,
     memoryModel: config.memoryModel,
     memoryLanguage: config.memoryLanguage,
-    memoryReasoning: process.env.BATTY_MEMORY_REASONING ?? "low",
+    memoryReasoning: runtime.configuredMemoryEffort(),
     defaultThinkingLevel: runtime.configuredEffort(),
     appearance: { title: config.appTitle, color: config.appColor },
     pushTitle: config.pushTitle,

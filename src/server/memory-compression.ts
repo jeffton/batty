@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { Message, Models } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
+import { clampMemoryThinkingLevel, getMemoryModel } from "./memory-model";
 import type { MemoryConfig } from "./memory";
 import type { MemoryCall } from "./memory-usage";
 import { compactPrompt } from "./memory-prompts";
@@ -43,15 +44,13 @@ export function createMemoryCompressor(
           return shortest;
         }
         const ref = config.memoryModel ?? "openai-codex/gpt-6-luna";
-        const selected =
-          typeof ref === "string"
-            ? { provider: ref.slice(0, ref.indexOf("/")), modelId: ref.slice(ref.indexOf("/") + 1) }
-            : ref;
-        const model = models.getModel(selected.provider, selected.modelId);
-        if (!model)
-          throw new MemoryFatalError(
-            `Memory model unavailable: ${selected.provider}/${selected.modelId}`,
-          );
+        const model = getMemoryModel(models, ref);
+        if (!model) {
+          const label = typeof ref === "string" ? ref : `${ref.provider}/${ref.modelId}`;
+          throw new MemoryFatalError(`Memory model unavailable: ${label}`);
+        }
+        const preference = config.memoryReasoning ?? "medium";
+        const effort = preference ? clampMemoryThinkingLevel(model, preference) : "off";
         const language = config.memoryLanguage ?? "English";
         const sourceMessages: Message[] = [
           { role: "system", content: compactPrompt(language), timestamp: 0 },
@@ -91,7 +90,7 @@ export function createMemoryCompressor(
               model,
               { messages },
               {
-                reasoning: config.memoryReasoning ?? "medium",
+                reasoning: effort === "off" ? undefined : effort,
                 signal: context.abortSignal,
                 cacheRetention: "short",
               },

@@ -32,8 +32,9 @@ import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { clampMemoryThinkingLevel, getMemoryModel } from "./memory-model";
 import type { AppConfig } from "./config";
-import { stateDirPath } from "./options";
+import { DEFAULT_MEMORY_REASONING, stateDirPath } from "./options";
 import { assertLegacyCodemodeSettled } from "./legacy-codemode-readiness";
 import { listWorkspaces, workspaceForCwd } from "./workspaces";
 import { normalizeMessage, normalizeBlocks } from "./pi-state";
@@ -65,7 +66,7 @@ import { createOrchestration } from "./orchestration";
 import { networkAvailable, recoverNetwork } from "./network-recovery";
 import { MODEL_STREAM_IDLE_TIMEOUT_MS, withModelStreamTimeout } from "./model-stream-timeout";
 import { RemoteWorkers, parseRemoteSession, remoteSessionId } from "./remote-workers";
-import { createMemory, type MemoryConfig } from "./memory";
+import { createMemory } from "./memory";
 import { migrateWorkerMemory } from "./worker-memory-migration";
 import { createResources } from "./resources";
 import type {
@@ -220,8 +221,9 @@ export class Runtime {
         get memoryModel() {
           return config.memoryModel;
         },
-        memoryReasoning: (process.env.BATTY_MEMORY_REASONING ??
-          "low") as MemoryConfig["memoryReasoning"],
+        get memoryReasoning() {
+          return config.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
+        },
       },
       models,
     );
@@ -368,6 +370,12 @@ export class Runtime {
 
   configuredEffort() {
     return presentedThinkingLevel(this.config.defaultProvider, this.config.defaultThinkingLevel);
+  }
+
+  configuredMemoryEffort() {
+    const preference = this.config.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
+    const model = getMemoryModel(this.models, this.config.memoryModel);
+    return model && preference ? clampMemoryThinkingLevel(model, preference) : preference || "off";
   }
 
   validateAntigravityModel(id: string, level: string | undefined) {

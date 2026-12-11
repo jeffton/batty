@@ -5,6 +5,7 @@ import path from "node:path";
 import type { AppColor } from "@/shared/appearance";
 import {
   DEFAULT_BROWSER_MAX_TABS,
+  DEFAULT_MEMORY_REASONING,
   ensureOptionsFile,
   stateDirPath,
   type AppBasePath,
@@ -31,6 +32,7 @@ export interface AppConfig {
   defaultProvider?: string;
   defaultModel?: string;
   memoryModel: string;
+  memoryReasoning?: string;
   memoryLanguage: string;
   defaultThinkingLevel?: string;
   baseUrl: AppBasePath;
@@ -142,6 +144,8 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     defaultProvider: options.defaultProvider,
     defaultModel: options.defaultModel,
     memoryModel: options.memoryModel,
+    memoryReasoning:
+      options.memoryReasoning ?? process.env.BATTY_MEMORY_REASONING ?? DEFAULT_MEMORY_REASONING,
     memoryLanguage: options.memoryLanguage,
     defaultThinkingLevel: options.defaultThinkingLevel,
     baseUrl: options.baseUrl,

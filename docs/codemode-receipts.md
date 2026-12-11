@@ -4,7 +4,7 @@ Pi Durable 1.9.1 owns the Code Mode script, replay journal, deterministic clock 
 
 Batty reads Pi’s caller-scoped receipts for the model’s images, file changes, worker links and turn controls. The same projection runs after recovery of a committed script result. Raw nested progress stays private to the script. The scheduler retires receipts when their owner settles. Host tools must respect cancellation; browser and shell tools also manage their external work.
 
-MCP tools are callable only from tools, not directly from the model. The registry loads them on first use, or before recovery if an MCP task is unfinished. New workers inherit their parent’s tool policy. Existing explicit allowlists remain restrictive: neither a Codemode entry nor obsolete adapter names authorize unlisted MCP tools. The startup migration for memory and output paging does not add MCP grants.
+MCP tools are callable only from tools, not directly from the model. The registry loads them on first use, or before recovery if an MCP task is unfinished. New workers inherit their parent’s tool policy. A one-time startup migration removes the exact full catalog that Batty persisted on unrestricted subagents, restoring dynamic MCP access. Custom allowlists remain restrictive: neither a Codemode entry nor obsolete adapter names authorize unlisted MCP tools.
 
 ## Runner cutover
 

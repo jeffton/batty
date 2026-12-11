@@ -11,7 +11,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, awaitWithContext } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai/providers/faux";
-import { createOrchestration, OrchestrationDoc } from "./orchestration";
+import { AgentDoc, defineDoc } from "@earendil-works/pi-durable";
+import { createOrchestration, OrchestrationDoc, WorkerDoc } from "./orchestration";
 import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
 import { persistentBashOperations } from "./durable-bash";
 import { stateDirPath } from "./options";
@@ -87,6 +88,105 @@ describe("durable tool bridge", () => {
         .every((entry) => !(entry.model?.[0] as any)?.isError),
     ).toBe(true);
     view.stop();
+  });
+
+  it("restores MCP on a pre-cutover worker without lifting an explicit restriction", async () => {
+    const { directory, tools, harness, faux, reopen } = await fixture(true);
+    const ctx = BACKGROUND_CONTEXT;
+    const server = path.join(directory, "worker-mcp.cjs");
+    await fs.writeFile(
+      server,
+      `
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        const {id, method} = JSON.parse(line);
+        if (id === undefined) return;
+        const result = method === 'initialize'
+          ? {protocolVersion:'2025-11-25', capabilities:{tools:{}}, serverInfo:{name:'test',version:'1'}}
+          : method === 'tools/list'
+          ? {tools:[{name:'echo', inputSchema:{type:'object',properties:{}}}]}
+          : {content:[{type:'text',text:'resumed worker MCP'}]};
+        console.log(JSON.stringify({jsonrpc:'2.0', id, result}));
+      });`,
+    );
+    await tools.mcp.setServer("worker", { command: process.execPath, args: [server] });
+    const old = defineDoc<{ complete: boolean }>({
+      kind: "batty.migration.worker-tools-v1",
+      scope: "session",
+      version: 1,
+      checkpointWhen: () => true,
+      initial: () => ({ complete: false }),
+    });
+    const full = [
+      "read",
+      "write",
+      "edit",
+      shellName,
+      "find",
+      "grep",
+      "web_search",
+      "browser",
+      "sites",
+      "import_files",
+      "codemode",
+      "read_tool_output",
+      "subagent",
+      "cron",
+      "memory_zoom",
+      "memory_search",
+      "batty_codemode_safe",
+      "batty_codemode_unsafe",
+    ];
+    const create = async (names: string[]) => {
+      const worker = await harness.createConversation(
+        {
+          ownership: { kind: "ownerless" },
+          agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: directory },
+        },
+        ctx,
+      );
+      await worker.commit(async (tx) => {
+        (await tx.doc(WorkerDoc, worker.id)).isSubagent = true;
+        const agent = await tx.doc(AgentDoc, worker.id);
+        agent.extensions = [
+          "batty-tools",
+          "batty-orchestration",
+          "batty-optchat",
+          "batty-resources",
+        ];
+        agent.tools = names;
+        (await tx.doc(old)).complete = true;
+      }, ctx);
+      return worker.id;
+    };
+    const generated = await create(full);
+    const custom = await create(full.filter((name) => name !== "write"));
+    const upgrading = await reopen();
+    await migrateWorkerToolAllowlists(upgrading.harness, ctx);
+    const restarted = (await reopen()).harness;
+    const worker = (await restarted.conversation(generated, ctx))!;
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("codemode", {
+            code: "return (await tools.mcp.worker.echo({})).content[0].text;",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage([fauxText("done")]),
+    ]);
+    const result = await (await worker.submit({ type: "input", content: "resume" }, ctx)).wait(ctx);
+    expect(result.status).toBe("done");
+    const messages = (await worker.context(ctx)).messages;
+    expect(messages.find((message) => message.role === "toolResult")).toMatchObject({
+      isError: false,
+      content: [{ type: "text", text: "resumed worker MCP" }],
+    });
+    const restricted = (await restarted.conversation(custom, ctx))!;
+    const names = (await restricted.agent(ctx)).callable.map((tool) => tool.name);
+    expect(names).not.toContain("mcp__worker__echo");
+    expect(names).not.toContain("write");
+    expect(names).toContain("read");
   });
 
   it.skipIf(process.platform === "win32")(

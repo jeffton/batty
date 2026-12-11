@@ -87,7 +87,10 @@ export async function createTools(config: AppConfig) {
     return defineTool({
       name,
       structuredOutputSchema,
-      ...(name === "read" ? { outputLimits: { maxBytes: Infinity, maxLines: Infinity } } : {}),
+      // Read handles explicit limits; the browser adds refs after bounding its snapshot.
+      ...(name === "read" || name === "browser"
+        ? { outputLimits: { maxBytes: Infinity, maxLines: Infinity } }
+        : {}),
       description: metadata.description,
       parameters: metadata.parameters,
       replay,

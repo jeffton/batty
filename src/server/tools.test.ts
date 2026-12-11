@@ -552,6 +552,45 @@ describe("durable tool bridge", () => {
     expect(stored.content?.[0]).toEqual({ type: "text", text: "3" });
   });
 
+  it.each(["x".repeat(50 * 1024), "x\n".repeat(1999) + "x"])(
+    "preserves browser and file references after a full snapshot (%#)",
+    async (body) => {
+      const { directory, config, tools, main, run } = await fixture();
+      const cwd = path.join(directory, "workspace");
+      await fs.mkdir(cwd);
+      await main.configure({ cwd }, BACKGROUND_CONTEXT);
+      config.sentFilesDir = path.join(directory, "sent");
+      config.baseUrl = "https://batty.test";
+      const file = path.join(cwd, "example.txt");
+      await fs.writeFile(file, "downloaded");
+      const browserId = "cloud-fixture";
+      vi.spyOn(tools.browserService, "execute").mockResolvedValue({
+        text: body,
+        details: {
+          action: "download",
+          sites: [
+            {
+              kind: "browser",
+              id: browserId,
+              name: "Viewer",
+              url: "https://batty.test",
+              public: false,
+              browserId,
+            },
+          ],
+        },
+        downloadPaths: [file],
+      });
+      const result = await run(
+        'return (await tools.browser({action:"download",selector:"a"})).slice(-240);',
+      );
+      expect(result.isError, result.content[0].text).toBe(false);
+      expect(result.content[0].text).toContain("Browser ID: cloud-fixture");
+      expect(result.content[0].text).toContain('"ref":"file:');
+      expect(result.content[0].text).toContain("example.txt");
+    },
+  );
+
   it("calls stdio MCP tools through codemode and returns structured MCP results", async () => {
     const { directory, config, tools, main, run, api } = await fixture();
     const server = path.join(directory, "mcp.cjs");

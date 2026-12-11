@@ -51,7 +51,12 @@ export function createToolsTestFixture() {
       persistent
         ? await openNodeSqliteStorage(path.join(directory, "session.sqlite"))
         : new MemoryStorage(),
-      { models, registry, settings, env: () => new NodeExecutionEnv({ cwd: directory }) },
+      {
+        models,
+        registry,
+        settings,
+        env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? directory }),
+      },
       BACKGROUND_CONTEXT,
     );
     tools.bindHarness(harness);
@@ -63,7 +68,12 @@ export function createToolsTestFixture() {
       await harness.close(BACKGROUND_CONTEXT);
       harness = await Harness.open(
         await openNodeSqliteStorage(path.join(directory, "session.sqlite")),
-        { models, registry, settings, env: () => new NodeExecutionEnv({ cwd: directory }) },
+        {
+          models,
+          registry,
+          settings,
+          env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? directory }),
+        },
         BACKGROUND_CONTEXT,
       );
       tools.bindHarness(harness);

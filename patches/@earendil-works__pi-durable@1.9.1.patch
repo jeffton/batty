@@ -917,7 +917,7 @@ index 83571ac..75f4648 100644
          throw new Error(`Tool ${call.name} cannot start nested calls or tasks in cancel`);
      };
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index 62b1853..6dde83e 100644
+index 922c4cb..3f14a4c 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -15,6 +15,81 @@ export type ModelRef = {
@@ -1002,8 +1002,8 @@ index 62b1853..6dde83e 100644
  export type UserInput = UserMessage["content"];
  /**
   * The entry an input is placed as, instead of `pi.user`: an application kind, and data the transcript shows, such as its
-@@ -350,6 +425,8 @@ type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false;
- export type ToolRegistration<TParameters extends object = object, TDetails extends JsonValue = JsonValue, C extends JsonValue = JsonValue> = Tool<TParameters> & {
+@@ -355,6 +430,8 @@ export type ToolRegistration<TParameters extends object = object, TDetails exten
+     readonly namespace?: ToolNamespace;
      /** Whether an interrupted execution may rerun on recovery. Default `unsafe`. */
      readonly replay?: "safe" | "unsafe";
 +    /** Optional pure policy for validated arguments; takes precedence over replay. */
@@ -1011,7 +1011,7 @@ index 62b1853..6dde83e 100644
      /** Default: the settings' `toolExecution`. One sequential call makes its whole round sequential. */
      readonly executionMode?: ToolExecutionMode;
      /**
-@@ -726,6 +803,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
+@@ -735,6 +812,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
       * one, called at each use, so a host can replace its model configuration without reopening the Harness.
       */
      readonly models: Models | (() => Models);
@@ -1020,7 +1020,7 @@ index 62b1853..6dde83e 100644
      /**
       * How model requests identify the app to providers, merged field by field over `DEFAULT_HARNESS_IDENTITY`
       * (`{ attribution: PI_ATTRIBUTION }`, provider attribution to pi). It applies to every request through the Harness's
-@@ -1004,6 +1083,14 @@ export interface HookApi extends DocumentReader {
+@@ -1013,6 +1092,14 @@ export interface HookApi extends DocumentReader {
  export type HookResult<T> = T | undefined | Promise<T | undefined>;
  /** Hooks of the built-in generation task. */
  export interface GenerationHooks {
@@ -1035,7 +1035,7 @@ index 62b1853..6dde83e 100644
      /** Before every request attempt, including recovery; the result is used for that request only. */
      beforeRequest(request: {
          readonly messages: readonly Message[];
-@@ -1124,6 +1211,14 @@ export interface ToolHooks {
+@@ -1133,6 +1220,14 @@ export interface ToolHooks {
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {

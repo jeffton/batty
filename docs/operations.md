@@ -268,7 +268,7 @@ Run activation outside the WinSW process tree. From the running assistant, use a
 
 ## Durable schema and recovery
 
-Pi Durable 1.9 keeps SQLite schema 3 and migrates `pi.live` documents to version 4 as it writes them. Pi Durable 1.8 cannot read a written version 4 document; do not roll back only the release after those writes.
+Pi Durable 1.9.0 keeps SQLite schema 3 and migrates `pi.live` documents to version 4 as it writes them. Pi Durable 1.8 cannot read a written version 4 document; do not roll back only the release after those writes. Pi Durable 1.9.1 keeps the data formats used by 1.9.0.
 
 Pi Durable 1.8 migrates SQLite from schema 2 to 3 on open. It rewrites the indexed task kind, submission request ID and document kind/key strings, not task checkpoints or transcript payloads. It refuses to migrate stored indexed values containing NUL or a lone surrogate. Pi Durable 1.4 migrates schema 1 to 2 by rebuilding the task table.
 

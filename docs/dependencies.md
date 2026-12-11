@@ -1,3 +1,10 @@
+# Pi dependency review — 2026-12-11
+
+All eight direct Pi and Chord packages and the indirect TUI and Telemetry packages use the official [Pi 1.9.1 release](https://github.com/earendil-works/pi/releases/tag/v1.9.1).
+
+- [Durable](https://github.com/earendil-works/pi/blob/v1.9.1/packages/durable/CHANGELOG.md) adds optional fuzzy file-search and per-tool Code Mode namespaces, and accepts any non-empty key for untagged prompt sections. Batty's existing tool discovery and filesystem integration are unchanged. The local patches retain their behavior and the replay policy declaration is rebased onto the new tool type. SQLite schema 3, `pi.live` version 4, and task checkpoint versions are unchanged; there is no data migration from 1.9.0.
+- [MCP](https://github.com/earendil-works/pi/blob/v1.9.1/packages/mcp/CHANGELOG.md) fixes stdio close hanging when a launcher leaves a child holding the output open and improves Windows process-tree cleanup. The coding agent's prompt, Radius and export changes only affect standalone sessions, not Batty's native Durable turns. The [Chord](https://github.com/earendil-works/pi/blob/v1.9.1/packages/chord/CHANGELOG.md) web bundle breaking change does not apply to Batty's client.
+
 # Pi dependency review — 2026-12-09
 
 All eight direct Pi and Chord packages and the indirect TUI and Telemetry packages use the official [Pi 1.9.0 release](https://github.com/earendil-works/pi/releases/tag/v1.9.0).

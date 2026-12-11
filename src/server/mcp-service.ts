@@ -8,7 +8,6 @@ import type { AppConfig } from "./config";
 import type { McpAuthAttempt, McpSettingsResponse, McpStatus } from "@/shared/types";
 import { stateDirPath } from "./options";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
-import type { CodemodeRegistration } from "./codemode";
 
 // Pi's public extension is tied to ExtensionAPI. These version-pinned lower-level
 // modules implement the same transports, config validation, OAuth, and reconnects
@@ -156,7 +155,7 @@ export class McpService {
       }));
   }
 
-  async tools(): Promise<CodemodeRegistration[]> {
+  async tools(): Promise<ToolRegistration[]> {
     return (await this.connections()).flatMap((connection: any) =>
       connection.tools
         .filter(
@@ -166,7 +165,7 @@ export class McpService {
         .map((tool: any) => ({
           name: `mcp__${connection.name}__${tool.name}`.replace(/[^A-Za-z0-9_]/g, "_"),
           description: tool.description ?? tool.name,
-          codemodeNamespace: {
+          namespace: {
             name: mcpNamespace(connection.name),
             description: mcpServerSummary(
               connection.entry.config.description,

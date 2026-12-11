@@ -9,11 +9,7 @@ import {
   type CodemodeTool,
   type CodemodeJsonSchema,
 } from "@earendil-works/pi-codemode";
-import {
-  CODEMODE_DESCRIPTION,
-  discover,
-  type DiscoveryNamespace,
-} from "@earendil-works/pi-codemode/discovery";
+import { CODEMODE_DESCRIPTION, discover } from "@earendil-works/pi-codemode/discovery";
 import {
   defineDoc,
   defineTool,
@@ -40,10 +36,8 @@ export const CodemodeStore = defineDoc<{ values: Record<string, JsonValue> }>({
   initial: () => ({ values: {} }),
 });
 
-export type CodemodeRegistration = ToolRegistration & { codemodeNamespace?: DiscoveryNamespace };
-
 export function createCodemodeTool(
-  resolveTools: (api: ToolExecutionApi, ctx: Context) => Promise<CodemodeRegistration[]>,
+  resolveTools: (api: ToolExecutionApi, ctx: Context) => Promise<ToolRegistration[]>,
   sandboxes: Set<CodemodeSandbox>,
   abortNested: (id: import("@earendil-works/pi-durable").TaskId, ctx: Context) => Promise<void>,
 ) {
@@ -68,13 +62,13 @@ export function createCodemodeTool(
       const abortErrors: unknown[] = [];
       let control: import("@earendil-works/pi-durable").ToolControl | undefined;
       const namespaces = new Map(
-        registrations.flatMap(({ codemodeNamespace: namespace }) =>
+        registrations.flatMap(({ namespace }) =>
           namespace ? [[namespace.name, namespace] as const] : [],
         ),
       );
       const tools = registrations.map((tool): CodemodeTool & { namespace?: string } => ({
         name: tool.name,
-        namespace: tool.codemodeNamespace?.name,
+        namespace: tool.namespace?.name,
         description:
           tool.name === "read"
             ? `${tool.description} In codemode, read returns text only; image reads return a text note and automatically forward the image to the model. Do not wrap read in image().`

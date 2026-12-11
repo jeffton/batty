@@ -1,7 +1,6 @@
 import {
   AgentDoc,
   defineDoc,
-  type Agent,
   type AgentChange,
   type Cursor,
   type Harness,
@@ -9,7 +8,6 @@ import {
 import { ANTIGRAVITY, antigravityThinkingLevel } from "./antigravity-effort";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { codemodeAdapterName } from "./codemode-native";
 import { readToolOutput } from "./tool-output-pages";
 
 const WorkerToolMigration = defineDoc<{ complete: boolean }>({
@@ -23,7 +21,6 @@ const WorkerToolMigration = defineDoc<{ complete: boolean }>({
 export async function migrateWorkerToolAllowlists(harness: Harness, context: Context) {
   if ((await harness.snapshot(WorkerToolMigration, context))?.complete) return;
 
-  const adapters = [codemodeAdapterName("safe"), codemodeAdapterName("unsafe")];
   const publicTools = ["memory_search", "memory_zoom", readToolOutput];
   let cursor: Cursor | undefined;
   do {
@@ -32,10 +29,7 @@ export async function migrateWorkerToolAllowlists(harness: Harness, context: Con
       for (const conversation of page.items) {
         const agent = await tx.doc(AgentDoc, conversation.id);
         if (!Array.isArray(agent.tools)) continue;
-        const tools = agent.tools.includes("codemode")
-          ? [...adapters, ...publicTools]
-          : publicTools;
-        for (const name of tools) {
+        for (const name of publicTools) {
           if (!agent.tools.includes(name)) agent.tools.push(name);
         }
       }
@@ -72,25 +66,4 @@ export function modelChange(
     (change as { thinkingLevel: ModelThinkingLevel }).thinkingLevel = effort as ModelThinkingLevel;
   }
   return change;
-}
-export function workerTools(agent: Agent): string[] {
-  const memoryTools = agent.extensions.flatMap((extension) =>
-    extension.name === "batty-optchat" ? (extension.tools ?? []) : [],
-  );
-  return [
-    ...new Set(
-      // Model tools exclude caller-only adapters; workers still need them for nested execution.
-      [
-        ...agent.tools,
-        ...agent.extensions.flatMap((extension) =>
-          (extension.tools ?? []).filter(
-            (tool) => tool.callers?.length === 1 && tool.callers[0] === "tools",
-          ),
-        ),
-        ...memoryTools,
-      ]
-        .filter((tool) => tool.name !== "memory_overview")
-        .map((tool) => tool.name),
-    ),
-  ];
 }

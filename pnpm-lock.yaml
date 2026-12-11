@@ -206,7 +206,7 @@ overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.4.0
 
 patchedDependencies:
-  '@earendil-works/pi-durable@1.9.1': 2ec6272e6bc070c1029b8a07788d03edce18e7d55d41ac293b106cab4f2a61af
+  '@earendil-works/pi-durable@1.9.1': 1b95911ff72aa0bdeff309b34188ff90b883a5c60a821a610ed8e03ca94445dd
   patchright-core@1.64.3: fa9f17340288e9c8c66cb9ab7843516eb096fd50e0a3638983d4c6e7abd26606
 
 importers:
@@ -230,7 +230,7 @@ importers:
         version: 1.9.1(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.1)
       '@earendil-works/pi-durable':
         specifier: 1.9.1
-        version: 1.9.1(patch_hash=2ec6272e6bc070c1029b8a07788d03edce18e7d55d41ac293b106cab4f2a61af)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.1)
+        version: 1.9.1(patch_hash=1b95911ff72aa0bdeff309b34188ff90b883a5c60a821a610ed8e03ca94445dd)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.1)
       '@earendil-works/pi-mcp':
         specifier: 1.9.1
         version: 1.9.1
@@ -5856,7 +5856,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.9.1(patch_hash=2ec6272e6bc070c1029b8a07788d03edce18e7d55d41ac293b106cab4f2a61af)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.1)':
+  '@earendil-works/pi-durable@1.9.1(patch_hash=1b95911ff72aa0bdeff309b34188ff90b883a5c60a821a610ed8e03ca94445dd)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.1)':
     dependencies:
       '@earendil-works/chord': 1.9.1(esbuild@0.28.2)(ws@8.23.1)
       '@earendil-works/pi-ai': 1.9.1(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.1)

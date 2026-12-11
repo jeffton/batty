@@ -9,7 +9,6 @@ import type { JsonValue } from "@earendil-works/chord/json";
 
 import {
   AssistantEntry,
-  AgentDoc,
   LiveDoc,
   InboxDoc,
   configure,
@@ -50,8 +49,6 @@ import {
   type DeliveryInput,
   type OrchestrationServices,
 } from "./orchestration-state.js";
-
-import { workerTools } from "./orchestration-worker-config.js";
 
 // Deliveries admitted before runtime notices retain their original assignment.
 function deliveryNotice(input: DeliveryInput): RuntimeNotice {
@@ -209,10 +206,6 @@ export function createDeliveryTask(services: OrchestrationServices) {
         }
         let submissionId: SubmissionId | undefined;
         let admitted = false;
-        const childAgent = await (await services.harness.conversation(
-          task.input.childId,
-          ctx,
-        ))!.agent(ctx);
         await runtime.commit(async (tx) => {
           const existing = await tx.submissionByRequest(
             task.input.childId,
@@ -230,7 +223,6 @@ export function createDeliveryTask(services: OrchestrationServices) {
               (await tx.doc(OrchestrationDoc)).workers[task.input.workerId]!.workspaceId =
                 task.input.workspaceId;
               (await tx.doc(WorkerDoc, task.input.childId)).workspaceId = task.input.workspaceId;
-              (await tx.doc(AgentDoc, task.input.childId)).tools = workerTools(childAgent);
             }
           }
         }, ctx);

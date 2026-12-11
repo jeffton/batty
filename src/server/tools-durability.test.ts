@@ -31,7 +31,7 @@ describe("durable tool bridge", () => {
         agent: {
           model: { provider: "faux", modelId: "faux-1" },
           cwd: directory,
-          tools: tools.extension.tools!.filter((tool) => !tool.name.startsWith("batty_codemode_")),
+          tools: tools.extension.tools!.filter((tool) => ["codemode", "read"].includes(tool.name)),
         },
       },
       BACKGROUND_CONTEXT,
@@ -61,7 +61,10 @@ describe("durable tool bridge", () => {
       (await resumed.agent(BACKGROUND_CONTEXT)).callable.filter((tool) =>
         tool.name.startsWith("batty_codemode_"),
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(0);
+    expect((await resumed.agent(BACKGROUND_CONTEXT)).callable.map((tool) => tool.name)).toEqual([
+      "read",
+    ]);
     faux.setResponses([
       fauxAssistantMessage(
         [fauxToolCall("codemode", { code: 'text(await tools.read({path:"old-worker.txt"}));' })],
@@ -120,31 +123,52 @@ describe("durable tool bridge", () => {
     },
   );
 
-  it("reports an intercepted ToolPark instead of returning a successful nested result", async () => {
-    const { tools, run } = await fixture();
-    tools.registerTools([
+  it("reports an invalid nested park instead of returning a successful result", async () => {
+    const { register, run } = await fixture();
+    register([
       {
         name: "parked",
         description: "Test a park through the nested tool bridge",
         parameters: Type.Object({}),
         replay: "safe",
-        execute: async () => ({ kind: "sleep", until: Date.now() + 60_000, checkpoint: null }),
+        execute: async () => ({ kind: "sleep" }),
       },
     ]);
     const result = await run('await tools.parked({}); text("finished");');
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("Nested tool parked cannot park");
+    expect(result.content[0].text).toContain("invalid park");
     expect(result.content[0].text).not.toContain("finished");
     expect(result.details.calls).toMatchObject([{ name: "parked", status: "error" }]);
   });
 
+  it("resumes a real nested tool at its durable checkpoint before continuing the script", async () => {
+    const { register, run } = await fixture();
+    register([
+      {
+        name: "parked",
+        description: "Wait for wake",
+        parameters: Type.Object({}),
+        replay: "safe",
+        execute: async (_, api) =>
+          api.wake
+            ? { output: [{ type: "text", text: String(api.checkpoint) }] }
+            : { kind: "sleep", until: api.now() + 5, checkpoint: "awake" },
+      },
+    ]);
+    const result = await run('return await tools.parked({}) + ":finished";');
+    expect(result.isError).toBe(false);
+    expect(result.content[0].text).toBe("awake:finished");
+    expect(result.details.calls).toMatchObject([{ name: "parked", status: "ok" }]);
+  });
+
   it("retires native nested payloads while retaining small task receipts and transcript results", async () => {
-    const { directory, tools, run } = await fixture(true);
+    const { directory, register, run } = await fixture(true);
     const secret = "unique-nested-payload-".repeat(4096);
-    tools.registerTools([
+    register([
       {
         name: "payload",
         description: "large nested output",
+        outputLimits: { maxBytes: secret.length },
         parameters: Type.Object({}),
         replay: "safe",
         execute: async () => ({
@@ -181,13 +205,13 @@ describe("durable tool bridge", () => {
   });
 
   it("cancels a tool-to-tool call left running when its caller settles", async () => {
-    const { tools, run } = await fixture();
+    const { register, run } = await fixture();
     let started!: () => void;
     const running = new Promise<void>((resolve) => {
       started = resolve;
     });
     let cancelled = false;
-    tools.registerTools([
+    register([
       {
         name: "effect",
         description: "waiting effect",
@@ -220,13 +244,13 @@ describe("durable tool bridge", () => {
   });
 
   it("abandons nested work when an unsafe caller is interrupted by restart", async () => {
-    const { tools, harness, main, faux, reopen } = await fixture(true);
+    const { register, harness, main, faux, reopen } = await fixture(true);
     let started!: () => void;
     const running = new Promise<void>((resolve) => {
       started = resolve;
     });
     let effects = 0;
-    tools.registerTools([
+    register([
       {
         name: "effect",
         description: "waiting effect",
@@ -271,7 +295,7 @@ describe("durable tool bridge", () => {
   });
 
   it("stops a worker's native shell after an explicit subagent stop", async () => {
-    const { directory, tools, harness, main, registry, faux } = await fixture();
+    const { directory, harness, main, registry, faux } = await fixture();
     const orchestration = createOrchestration({
       workspaces: [
         {
@@ -285,7 +309,7 @@ describe("durable tool bridge", () => {
       ],
     });
     registry.install(orchestration.extension);
-    tools.registerTools(orchestration.extension.tools!);
+
     await orchestration.bind(harness, main);
     cleanups.push(async () => {
       orchestration.close();
@@ -349,7 +373,7 @@ describe("durable tool bridge", () => {
   }, 15_000);
 
   it("gives two subagent calls distinct durable identities and exposes their details", async () => {
-    const { directory, tools, harness, main, registry, faux } = await fixture();
+    const { directory, harness, main, registry, faux } = await fixture();
     const orchestration = createOrchestration({
       workspaces: [
         {
@@ -363,7 +387,7 @@ describe("durable tool bridge", () => {
       ],
     });
     registry.install(orchestration.extension);
-    tools.registerTools(orchestration.extension.tools!);
+
     await orchestration.bind(harness, main);
     cleanups.push(async () => {
       orchestration.close();
@@ -404,7 +428,7 @@ describe("durable tool bridge", () => {
   it.skipIf(process.platform === "win32")(
     "replays a script's read->bash journal after SQLite reopen without repeating the shell effect",
     async () => {
-      const { directory, tools, harness, main, faux, reopen } = await fixture(true);
+      const { directory, harness, main, faux, reopen } = await fixture(true);
       await fs.writeFile(path.join(directory, "seed"), "original");
       const code =
         'const source=await tools.read({path:"seed"}); const bash=await tools.bash({command:"echo run >> count; sleep 1; echo finished"}); return source+":"+bash.output;';

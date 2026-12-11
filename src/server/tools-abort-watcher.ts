@@ -1,6 +1,5 @@
 import type { Harness } from "@earendil-works/pi-durable";
 import { cancelPersistentBashJob } from "./durable-bash-cancel";
-import { codemodeAdapterName } from "./codemode-native";
 
 /** Only explicit durable abort receipts stop detached shells; shutdown leaves no such receipt. */
 export function createBashAbortWatcher(jobsDir: string) {
@@ -37,8 +36,7 @@ export function createBashAbortWatcher(jobsDir: string) {
                 task.state.status === "terminal" &&
                 task.state.outcome.status === "aborted" &&
                 input.kind === "nested" &&
-                input.call.name === codemodeAdapterName("safe") &&
-                input.call.arguments.name === "bash"
+                input.call.name === "bash"
               )
                 cancel(`${task.conversationId}-${task.id}-${input.call.id}`);
               continue;

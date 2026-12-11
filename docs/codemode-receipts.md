@@ -1,14 +1,16 @@
 # Codemode result lifecycle
 
-New calls use SDK 1.4 `api.executeTool()`. Caller-only safe/unsafe adapters preserve each target's replay policy and Batty's output, MCP structured value, details, control and image handling. Native nested results live in caller-scoped documents until settlement; terminal task records retain small receipts. Sandbox-local cancellation aborts native children and joins active host callbacks and their cancellation cleanup before returning. Abort checks prevent dispatch after asynchronous tool resolution or receipt lookup. Cancellation is cooperative: a host tool must honor its context signal; Codemode cannot preempt arbitrary host JavaScript. Browser actions enforce their own recovery boundary. Service shutdown preserves replayable work. Workers retain caller-only tools without exposing them to the model.
+Pi Durable 1.9.1 owns the Code Mode script, replay journal, deterministic clock and random seed, nested tool tasks, cancellation and result commit. It writes the outcome and updates the rewindable `batty.codemode-store` document in one transaction. Reopening or forking a conversation keeps the original store history. Each child runs with its registered replay policy. An interrupted or restart-limited effect ends the script without committing its store writes; an unknown outcome is not safe to retry.
 
-An idempotent startup migration adds the internal adapters only to saved explicit allowlists that include Codemode. It also adds the current memory and output-paging tools to explicit allowlists. Later starts skip the completed migration; older restored snapshots without its completion record still get repaired before resuming work.
+Batty reads Pi’s caller-scoped receipts for the model’s images, file changes, worker links and turn controls. The same projection runs after recovery of a committed script result. Raw nested progress stays private to the script. The scheduler retires receipts when their owner settles. Host tools must respect cancellation; browser and shell tools also manage their external work.
 
-## Retiring the pre-native runner
+MCP tools are callable only from tools, not directly from the model. The registry loads them on first use, or before recovery if an MCP task is unfinished. New workers inherit their parent’s tool policy. Existing explicit allowlists remain restrictive: neither a Codemode entry nor obsolete adapter names authorize unlisted MCP tools. The startup migration for memory and output paging does not add MCP grants.
 
-The deployment check reads task metadata before stopping or replacing the current release. It blocks only if a pre-native `batty.codemode-tool` task is nonterminal or a nonterminal caller still has a live `batty.codemode-calls` journal. The startup check also protects databases restored outside deployment. Neither check edits task records, journals, or transcript entries.
+## Runner cutover
 
-Leave a blocked installation on the previous release and inspect the reported task and session. The last release with the old runner, `36894c0`, uses the original journal to wait for the recorded child and follows its restart policy. Let it settle the original work; don't resubmit the prompt, retry an interrupted unsafe call, or mark task rows terminal by hand. Recheck with the staged release's `node dist/server/check-legacy-codemode.mjs DATA_ROOT`. If restoring an older snapshot, run the matching release and schema upgrades on an isolated copy before attempting the cutover.
+Deployment and startup check for nonterminal legacy tasks. The pre-native runner used `batty.codemode-tool` tasks and `batty.codemode-calls` journals. The adapter runner marked a started `pi.tool` with the `batty.codemode.initial-store` memo. Pi’s runner cannot replay either format safely. Settled history is left intact.
+
+If blocked, let the original release settle the reported task and session. The last adapter release is `2fcce89`; `36894c0` uses the earlier journal. Do not resubmit the prompt, retry an interrupted unsafe call or mark tasks terminal by hand. Recheck with the staged release’s `node dist/server/check-legacy-codemode.mjs DATA_ROOT`. Restore older snapshots with their matching release and schema upgrades on an isolated copy before attempting cutover.
 
 ## Legacy codemode receipts (offline recovery)
 

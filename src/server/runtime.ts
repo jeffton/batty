@@ -229,10 +229,8 @@ export class Runtime {
     );
     const database = await openDiffContentSqliteDatabase(path.join(dir, "runtime.sqlite"));
     const storage = await SqliteStorage.open(database);
-    registry.install({
-      ...tools.extension,
-      tools: [...(tools.extension.tools ?? []), createReadToolOutput(storage)],
-    });
+    tools.install(registry, [createReadToolOutput(storage)]);
+    await tools.mcp.prepareRecovery(database);
     registry.install(orchestration.extension);
     registry.install(memory.extension);
     const resources = createResources(config);
@@ -281,10 +279,6 @@ export class Runtime {
       await main.configure({ ...defaultAgentModel(config), cwd }, context);
     }
     tools.bindHarness(harness);
-    tools.registerTools([
-      ...(orchestration.extension.tools ?? []),
-      ...(memory.extension.tools ?? []),
-    ]);
     await memory.bind(harness, main, storage, await createMemorySearch(database));
     const streamSimple = recoverNetwork(
       withModelStreamTimeout(models.streamSimple.bind(models), projectProviderImages),

@@ -10,7 +10,12 @@ import {
   fauxToolCall,
   fauxText,
 } from "@earendil-works/pi-ai/providers/faux";
-import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import {
+  createRegistry,
+  Harness,
+  MemoryStorage,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createTools } from "./tools";
@@ -32,7 +37,7 @@ export function createToolsTestFixture() {
     const models = createModels();
     models.setProvider(faux.provider);
     const registry = createRegistry();
-    registry.install(tools.extension);
+    tools.install(registry);
     registry.install(createResources(config).extension);
     const settings = {
       get extensions() {
@@ -96,7 +101,8 @@ export function createToolsTestFixture() {
       snapshot: async () => undefined,
       commit: async (fn: any) => main.commit(fn, BACKGROUND_CONTEXT),
     } as any;
-    return { directory, config, tools, api, run, harness, main, registry, faux, reopen };
+    const register = (tools: ToolRegistration[]) => registry.install({ name: "fixture", tools });
+    return { directory, config, tools, register, api, run, harness, main, registry, faux, reopen };
   }
   return { fixture, cleanups };
 }

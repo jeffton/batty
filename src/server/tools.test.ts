@@ -6,6 +6,9 @@ import http from "node:http";
 import { once } from "node:events";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
+import { AgentDoc } from "@earendil-works/pi-durable";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { stateDirPath } from "./options";
 import { piShellToolNameForPlatform } from "../shared/pi-tools";
@@ -194,7 +197,7 @@ describe("durable tool bridge", () => {
     const names = tools.extension.tools!.map((tool) => tool.name);
     expect(names.every((name) => /^[a-z][a-z0-9_]*$/.test(name))).toBe(true);
     const discovered = await run(
-      'return { names: (await searchTools("import_files", {namespace: "import_"})).map(tool => tool.name).sort(), artifacts: (await searchTools("artifact")).map(tool => tool.name), declaration: await describeTool("web_search") }',
+      'return { names: (await searchTools("import_files", {limit: 1})).map(tool => tool.name).sort(), artifacts: (await searchTools("artifact")).map(tool => tool.name), declaration: await describeTool("web_search") }',
     );
     expect(discovered.isError).toBe(false);
     expect(JSON.parse(discovered.content[0].text)).toMatchObject({
@@ -208,9 +211,9 @@ describe("durable tool bridge", () => {
       name: "web_search",
       error: expect.stringContaining("Missing Brave Search API key"),
     });
-    const obsolete = await run('return await describeTool("web-search")');
-    expect(obsolete.isError).toBe(true);
-    expect(obsolete.content[0].text).toContain("Unknown tool: web-search");
+    const obsolete = await run('return (await describeTool("web-search")) === undefined;');
+    expect(obsolete.isError).toBe(false);
+    expect(obsolete.content[0].text).toBe("true");
     const obsoleteInvocation = await run('return await tools["attach_files"]({paths: []})');
     expect(obsoleteInvocation.isError).toBe(true);
     expect(obsoleteInvocation.details.calls).toEqual([]);
@@ -295,8 +298,8 @@ describe("durable tool bridge", () => {
     },
   );
   it("gives nested tools the harness model catalog without dropping shell output", async () => {
-    const { tools, run } = await fixture();
-    tools.registerTools([
+    const { register, run } = await fixture();
+    register([
       {
         name: "modelCatalog",
         description: "resolves the active model",
@@ -316,9 +319,9 @@ describe("durable tool bridge", () => {
     expect(text).toContain("nested shell output");
   });
   it("retains streamed durable output and supports tool-to-tool calls from codemode", async () => {
-    const { directory, tools, run } = await fixture();
+    const { directory, register, run } = await fixture();
     await fs.writeFile(path.join(directory, "nested.txt"), "local nested result");
-    tools.registerTools([
+    register([
       {
         name: "streamed",
         description: "streamed output",
@@ -348,8 +351,8 @@ describe("durable tool bridge", () => {
   });
 
   it("preserves structured program output independently of model-facing text", async () => {
-    const { tools, run } = await fixture();
-    tools.registerTools([
+    const { register, run } = await fixture();
+    register([
       {
         name: "structured",
         description: "structured result",
@@ -377,9 +380,9 @@ describe("durable tool bridge", () => {
   });
 
   it("returns dynamically invoked memory alongside ordinary mixed-batch output", async () => {
-    const { directory, tools, run } = await fixture();
+    const { directory, register, run } = await fixture();
     await fs.writeFile(path.join(directory, "task.txt"), "ordinary task result");
-    tools.registerTools([
+    register([
       {
         name: "memory_zoom",
         description: "main memory",
@@ -451,9 +454,9 @@ describe("durable tool bridge", () => {
   });
 
   it("forwards leaf-zoom images through codemode", async () => {
-    const { tools, run } = await fixture();
+    const { register, run } = await fixture();
     const image = { type: "image" as const, mimeType: "image/png", data: "cHJpdmF0ZQ==" };
-    tools.registerTools([
+    register([
       {
         name: "memory_zoom",
         description: "main-memory leaf with image",
@@ -469,9 +472,9 @@ describe("durable tool bridge", () => {
     expect(result.content).toEqual([{ type: "text", text: "archived screenshot" }, image]);
   });
   it("preserves nested faults and returned errors alongside successful batched calls", async () => {
-    const { directory, tools, run } = await fixture();
+    const { directory, register, run } = await fixture();
     await fs.writeFile(path.join(directory, "present.txt"), "hello");
-    tools.registerTools([
+    register([
       {
         name: "returnedError",
         description: "returns an error result",
@@ -515,7 +518,7 @@ describe("durable tool bridge", () => {
     expect(invalid.details.calls[0]).toMatchObject({
       args: "undefined",
       status: "error",
-      error: expect.stringContaining("Invalid arguments for read"),
+      error: expect.stringMatching(/Validation failed for tool "read":[\s\S]*path: missing/),
     });
     const uncaught = await run('return await tools.read({path: "missing.txt"})');
     expect(uncaught.isError).toBe(true);
@@ -524,12 +527,12 @@ describe("durable tool bridge", () => {
   });
 
   it("retains explicit read limits and executes registered tools in QuickJS with persistent store", async () => {
-    const { directory, tools, api, run } = await fixture();
+    const { directory, tools, register, api, run } = await fixture();
     await fs.writeFile(path.join(directory, "large.txt"), "x".repeat(60_000));
     const read = tools.extension.tools!.find((tool) => tool.name === "read")!;
     const result = await read.execute({ path: "large.txt", limit: 1 }, api, BACKGROUND_CONTEXT);
     expect(result.output?.[0]).toEqual({ type: "text", text: "x".repeat(60_000) });
-    tools.registerTools([
+    register([
       {
         name: "multiply",
         description: "multiply numbers",
@@ -539,7 +542,9 @@ describe("durable tool bridge", () => {
         }),
       },
     ]);
-    const codemode = tools.extension.tools!.find((tool) => tool.name === "codemode")!;
+
+    const length = await run('return (await tools.read({path: "large.txt", limit: 1})).length;');
+    expect(length.content[0].text).toEqual("60000");
     const script = await run('store("count", 3); return await tools.multiply({value: 4})');
     expect(script.isError).toBe(false);
     expect(script.content?.[0]).toEqual({ type: "text", text: "8" });
@@ -548,7 +553,7 @@ describe("durable tool bridge", () => {
   });
 
   it("calls stdio MCP tools through codemode and returns structured MCP results", async () => {
-    const { directory, config, tools, main, run } = await fixture();
+    const { directory, config, tools, main, run, api } = await fixture();
     const server = path.join(directory, "mcp.cjs");
     await fs.writeFile(
       server,
@@ -559,7 +564,7 @@ describe("durable tool bridge", () => {
       path.join(stateDirPath(config.battyDir), "mcp.json"),
       JSON.stringify({ mcpServers: { test: { command: process.execPath, args: [server] } } }),
     );
-    const codemode = tools.extension.tools!.find((tool) => tool.name === "codemode")!;
+
     const result = await run(
       'return (await tools.mcp__test__echo({value:"hello"})).structuredContent.value',
     );
@@ -586,8 +591,17 @@ describe("durable tool bridge", () => {
     const status = await tools.mcp.getStatus();
     expect(status.servers.map((server) => server.name)).toEqual(["test"]);
     expect(status.servers[0]!.state).toBe("connected");
+    const captured = (await main.agent(BACKGROUND_CONTEXT)).callable.find(
+      ({ name }) => name === "mcp__test__echo",
+    )!;
     await tools.mcp.removeServer("test");
     expect((await tools.mcp.catalog()).map((entry) => entry.tool.name)).toEqual([]);
+    await expect(captured.execute({ value: "revoked" }, api, BACKGROUND_CONTEXT)).rejects.toThrow(
+      "MCP tool no longer available",
+    );
+    expect(
+      (await run('return ALL_TOOLS.some(tool=>tool.name==="mcp__test__echo");')).content[0].text,
+    ).toBe("false");
   });
 
   it("keeps all non-hidden MCP tools inside codemode across reopen", async () => {
@@ -685,10 +699,73 @@ describe("durable tool bridge", () => {
     expect(direct).toContain("mcp__modes__direct");
     expect(direct).not.toContain("mcp__modes__deferred");
     expect(search).toContain("mcp__modes__deferred");
+
+    await restored.main.commit(async (tx) => {
+      (await tx.doc(AgentDoc, restored.main.id)).tools = [
+        "codemode",
+        "read",
+        "batty_codemode_safe",
+        "batty_codemode_unsafe",
+      ];
+    }, BACKGROUND_CONTEXT);
+    const restricted = await run(`
+      const names = ALL_TOOLS.map(tool => tool.name);
+      const search = await api({ query: "deferred", namespace: "modes" });
+      let called = false;
+      try { await tools.mcp__modes__direct({}); called = true; } catch {}
+      return { names, search, called, namespace: (await describeNamespace("mcp__modes")) === undefined };
+    `);
+    expect(restricted.isError).toBe(false);
+    const allowed = JSON.parse(restricted.content[0].text);
+    expect(allowed.names).toEqual(["read"]);
+    expect(allowed.search).not.toContain("mcp__modes__deferred");
+    expect(allowed.called).toBe(false);
+    expect(allowed.namespace).toBe(true);
+  });
+
+  it("hydrates a cold MCP registry before an unfinished nested task can resume", async () => {
+    const { directory, tools, main } = await fixture();
+    const server = path.join(directory, "restart.cjs");
+    await fs.writeFile(
+      server,
+      `
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        const {id, method} = JSON.parse(line);
+        if (id === undefined) return;
+        const result = method === 'initialize'
+          ? {protocolVersion:'2025-11-25', capabilities:{tools:{}}, serverInfo:{name:'resume',version:'1'}}
+          : {tools:[{name:'resume', inputSchema:{type:'object',properties:{}}}]};
+        console.log(JSON.stringify({jsonrpc:'2.0', id, result}));
+      });`,
+    );
+    await tools.mcp.setServer("cold", { command: process.execPath, args: [server] });
+    const db = await openNodeSqliteDatabase(path.join(directory, "recovery.sqlite"));
+    cleanups.push(() => db.close());
+    await SqliteStorage.open(db);
+    const registered = async () =>
+      (await main.agent(BACKGROUND_CONTEXT)).callable.some(
+        ({ name }) => name === "mcp__cold__resume",
+      );
+    const task = { input: { kind: "nested", call: { name: "mcp__cold__resume" } } };
+    await db.run(
+      "INSERT INTO tasks VALUES (1, 1, 'pi.tool', 'terminal', 0, 0, ?)",
+      JSON.stringify(task),
+    );
+    await tools.mcp.prepareRecovery(db);
+    expect(await registered()).toBe(false);
+    await db.run("UPDATE tasks SET status='pending' WHERE id=1");
+    await tools.mcp.prepareRecovery(db);
+    expect(await registered()).toBe(true);
+    await tools.mcp.setServer("cold", {
+      command: process.execPath,
+      args: [server],
+      exposure: "hidden",
+    });
+    expect(await registered()).toBe(false);
   });
 
   it("calls Streamable HTTP MCP and interrupts a spinning QuickJS script", async () => {
-    const { tools, api, run } = await fixture();
+    const { tools, run } = await fixture();
     const server = http.createServer(async (request, response) => {
       if (request.method !== "POST") {
         response.writeHead(405).end();
@@ -728,7 +805,7 @@ describe("durable tool bridge", () => {
       url: `http://127.0.0.1:${address.port}/mcp`,
       headers: { Authorization: "Bearer test" },
     });
-    const codemode = tools.extension.tools!.find((tool) => tool.name === "codemode")!;
+
     const result = await run("return (await tools.mcp__http__answer({})).content[0].text");
     expect(result.isError).toBe(false);
     expect(result.content?.[0]).toEqual({ type: "text", text: "42" });

@@ -4,10 +4,10 @@ import {
   type WorkerFileSource,
   type WorkerInputFile,
 } from "./worker-files.js";
-import { modelChange, workerTools } from "./orchestration-worker-config.js";
+import { modelChange } from "./orchestration-worker-config.js";
 import { ANTIGRAVITY } from "./antigravity-effort";
 import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
+import { copyJson, type JsonValue } from "@earendil-works/chord/json";
 
 import { Type } from "typebox";
 import {
@@ -209,7 +209,13 @@ export function createWorkers(
       ...change,
       cwd: ws.path,
     });
-    (await tx.doc(AgentDoc, child.id)).tools = workerTools(parentAgent);
+    // Copy the parent's policy rather than freezing whichever MCP tools happened to be connected.
+    const parent = await tx.doc(AgentDoc, parentId);
+    const agent = await tx.doc(AgentDoc, child.id);
+    for (const key of ["tools", "modelTools"] as const) {
+      if (parent[key] === undefined) delete agent[key];
+      else Object.assign(agent, { [key]: copyJson(parent[key]) });
+    }
     const metadata = await tx.doc(WorkerDoc, child.id);
     metadata.workspaceId = ws.id;
     metadata.parentId = parentId;

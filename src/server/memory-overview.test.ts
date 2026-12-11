@@ -166,7 +166,7 @@ test.each([
     const tools = await createTools(config);
     const orchestration = createOrchestration(config);
     const registry = createRegistry();
-    registry.install(tools.extension);
+    tools.install(registry);
     registry.install(orchestration.extension);
     registry.install(memory.extension);
     const storage = new MemoryStorage();
@@ -183,10 +183,6 @@ test.each([
     });
     try {
       tools.bindHarness(harness);
-      tools.registerTools([
-        ...(memory.extension.tools ?? []),
-        ...(orchestration.extension.tools ?? []),
-      ]);
       await orchestration.bind(harness, main);
       await memory.bind(harness, main, storage);
       const secret = "exact archived decision " + "x".repeat(200);
@@ -200,7 +196,7 @@ test.each([
       await memory.prepare();
       const inspected: number[] = [];
       let navigated = 0;
-      let resumedId: string;
+      let resumedId!: string;
       const overview = await memory.prepare();
       const preparedIndex = (await harness.snapshot(MemoryIndexDoc, main.id, context))!;
       const snapshot = {
@@ -330,13 +326,17 @@ text(await tools.memory_zoom({id, n: 1}));`;
       }
       if (kind === "resumed") {
         // A project worker persisted before this policy had neither memory tool enabled.
-        await main.commit(async (tx) => {
-          const agent = await tx.doc(AgentDoc, Number(resumedId) as typeof main.id);
-          if (!Array.isArray(agent.tools)) throw new Error("Expected a worker tool allowlist");
-          agent.tools = agent.tools.filter(
-            (name) => !["memory_zoom", "memory_search"].includes(name),
-          );
-        }, context);
+        const worker = (await harness.conversation(Number(resumedId) as typeof main.id, context))!;
+        const { tools: allowed } = await worker.agent(context);
+        await worker.configure(
+          {
+            tools: allowed.filter(({ name }) => !["memory_zoom", "memory_search"].includes(name)),
+          },
+          context,
+        );
+        expect((await harness.snapshot(AgentDoc, worker.id, context))!.tools).not.toContain(
+          "memory_search",
+        );
         await migrateWorkerToolAllowlists(harness, context);
         await (
           await main.submit({ type: "input", content: "resume catalog" }, context)

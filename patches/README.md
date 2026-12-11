@@ -12,6 +12,12 @@ Upstream: https://github.com/microsoft/playwright/issues/43638. Remove the patch
 
 `Harness.open` dispatches matching model references to a host-owned whole-turn runner inside `pi.generation`. The generation checkpoints the external event cursor with each live text update or native tool receipt. On restart the runner reconnects to its original helper; it does not resend the prompt. Pi owns inbox admission, tool replay policy, terminal answers, worker joins and hook delivery. If the helper is lost or an unsafe tool has an unknown outcome, the generation stops with a visible interruption. This is not a Pi AI provider or a replacement for the scheduler. Retire this patch when Pi Durable has an equivalent external-turn hook.
 
+## pi-durable 1.9.1: Code Mode host contracts
+
+Batty uses Pi’s `createCodemodeExtension` for script execution, journaling and replay. The patch lets Pi use the existing rewindable store document in its atomic outcome commit, sets the default script deadline, and preserves individual output blocks and full call arguments for Batty’s UI. Nested progress stays private. Completed nested receipts retain turn controls for the owner to forward. An interrupted or restart-limited nested effect stops the script instead of exposing an ambiguous result to a script retry.
+
+Remove these hunks when the SDK offers equivalent hooks. The two-crash SQLite fixture, worker await, cancellation and tool bridge tests cover the contracts. See [Code Mode recovery](../docs/codemode-receipts.md).
+
 ## pi-durable 1.9.1: recent-work retention and context estimation
 
 `selectCut` counts user, assistant and tool-result tokens toward `keepRecentTokens`, excluding system instructions and tool schemas. These form the replayed baseline, not recent conversation work.

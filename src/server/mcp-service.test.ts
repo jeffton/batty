@@ -30,7 +30,8 @@ for (const action of ["cancel", "dispose"] as const) {
       backend: { FileAuthStorageBackend: class {} },
     };
     const service: McpService = new (McpService as any)({ battyDir: "/tmp" }, modules);
-    (service as any).session = Promise.resolve([connection]);
+    const active = [connection];
+    Object.assign(service, { active, session: Promise.resolve(active) });
     const events = vi.fn();
     service.subscribeAttempts(events);
     const attempt = service.startAuth("remote");

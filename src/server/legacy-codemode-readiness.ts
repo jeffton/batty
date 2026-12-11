@@ -36,7 +36,14 @@ export async function assertLegacyCodemodeSettled(battyDir: string) {
           FROM documents d JOIN tasks t ON t.id=d.owner_id
           WHERE d.kind=? AND d.scope_kind='task' AND d.retired_at IS NULL
             AND t.status<>'terminal' LIMIT 1`)
-        .get(indexedKind("batty.codemode-calls"));
+        .get(indexedKind("batty.codemode-calls")) ??
+      // The adapter-era runner committed this memo before starting its VM.
+      db
+        .prepare(`SELECT id, conversation_id, status
+          FROM tasks INDEXED BY tasks_by_status
+          WHERE status IN ('pending', 'running', 'waiting', 'sleeping', 'completing') AND kind=?
+            AND json_type(record, '$.memos."batty.codemode.initial-store"') IS NOT NULL LIMIT 1`)
+        .get(indexedKind("pi.tool"));
 
     if (blocker)
       throw new Error(

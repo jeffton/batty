@@ -10,6 +10,7 @@ import {
   type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import {
+  AgentDoc,
   defineExtension,
   hook,
   GenerationTask,
@@ -18,10 +19,11 @@ import {
   type ToolRegistration,
   type ToolExecutionApi,
   type Harness,
+  type Registry,
 } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
-import { withoutAbortSignal } from "@earendil-works/chord/context";
-import type { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { copyJson } from "@earendil-works/chord/json";
+import { awaitWithContext } from "@earendil-works/chord/context";
 import { codemodeSection } from "@earendil-works/pi-codemode/discovery";
 import type { AppConfig } from "./config";
 import { stateDirPath } from "./options";
@@ -37,16 +39,17 @@ import {
   createWebSearchTool,
 } from "./custom-tools";
 import { McpService } from "./mcp-service";
-import { createCodemodeTool } from "./codemode";
+import { createCodemode } from "./codemode";
+import { WebSearchOutputSchema } from "./tool-schemas";
+import { isPiShellToolName } from "../shared/pi-tools";
 import { persistentBashOperations } from "./durable-bash";
 import { createBattyReadTool } from "./read-tool";
-import { createCodemodeAdapters } from "./codemode-native";
 import { cancelPersistentBashJobs } from "./durable-bash-cancel";
 import { createBashAbortWatcher } from "./tools-abort-watcher";
 
 type BridgedTool = Pick<
   ToolDefinition<any>,
-  "description" | "parameters" | "execute" | "promptGuidelines"
+  "description" | "parameters" | "execute" | "promptGuidelines" | "outputSchema"
 >;
 
 async function toolCwd(api: ToolExecutionApi, ctx: Context): Promise<string> {
@@ -55,13 +58,7 @@ async function toolCwd(api: ToolExecutionApi, ctx: Context): Promise<string> {
   return cwd;
 }
 
-export async function createTools(
-  config: AppConfig,
-  resolveExtraTools?: (
-    api: ToolExecutionApi,
-    ctx: Context,
-  ) => Promise<readonly ToolRegistration[]> | readonly ToolRegistration[],
-) {
+export async function createTools(config: AppConfig) {
   const browserService = new BrowserService(
     config.browserTailscaleSshDestination
       ? new SshSocksProxy(config.browserTailscaleSshDestination)
@@ -70,9 +67,7 @@ export async function createTools(
     path.join(stateDirPath(config.battyDir), "browser"),
   );
   const mcp = await McpService.create(config);
-  const sandboxes = new Set<CodemodeSandbox>();
-  const registered = new Map<string, ToolRegistration>();
-  let harness: Harness | undefined;
+  let harness: Harness;
   const guidelines = new Set<string>();
   const jobsDir = path.join(stateDirPath(config.battyDir), "jobs");
   const abortWatcher = createBashAbortWatcher(jobsDir);
@@ -84,8 +79,15 @@ export async function createTools(
     replay: "safe" | "unsafe",
   ) => {
     for (const guideline of metadata.promptGuidelines ?? []) guidelines.add(guideline);
+    const structuredOutputSchema = isPiShellToolName(name)
+      ? metadata.outputSchema
+      : name === "web_search"
+        ? WebSearchOutputSchema
+        : undefined;
     return defineTool({
       name,
+      structuredOutputSchema,
+      ...(name === "read" ? { outputLimits: { maxBytes: Infinity, maxLines: Infinity } } : {}),
       description: metadata.description,
       parameters: metadata.parameters,
       replay,
@@ -119,16 +121,20 @@ export async function createTools(
           },
           context,
         );
-        const wrapped = {
+        return {
           output: result.content,
+          ...(structuredOutputSchema && result.structuredContent !== undefined
+            ? {
+                structuredOutput: copyJson(result.structuredContent, {
+                  omitUndefinedProperties: true,
+                }),
+              }
+            : {}),
           isError: result.isError,
           ...(result.details === undefined
             ? {}
-            : { details: JSON.parse(JSON.stringify(result.details)) }),
+            : { details: copyJson(result.details, { omitUndefinedProperties: true }) }),
         };
-        if (result.structuredContent !== undefined)
-          mcp.rememberStructured(wrapped, result.structuredContent);
-        return wrapped;
       },
     });
   };
@@ -197,29 +203,22 @@ export async function createTools(
     scoped("sites", createSitesTool),
     scoped("import_files", createImportFilesTool, "safe"),
   ];
-  const resolveTools = async (api: ToolExecutionApi, ctx: Context) => {
-    const agent = await api.agent(ctx);
-    const all = new Map(
-      [
-        ...local,
-        ...agent.tools,
-        ...registered.values(),
-        ...((await resolveExtraTools?.(api, ctx)) ?? []),
-        ...(await mcp.tools()),
-      ].map((tool) => [tool.name, tool]),
-    );
-    return [...all.values()].filter(
-      (tool) => tool.name !== "memory_overview" && !tool.name.startsWith("batty_codemode_"),
-    );
-  };
-  local.push(
-    ...createCodemodeAdapters(resolveTools, mcp),
-    createCodemodeTool(resolveTools, sandboxes, async (id, ctx) => {
-      if (!harness)
-        throw new Error("Tools must bindHarness() before cancelling nested codemode calls");
-      await harness.abortTask(id, withoutAbortSignal(ctx));
-    }),
-  );
+  const codemode = createCodemode(async (api, ctx) => {
+    // The calling task's registry snapshot predates lazy MCP discovery. Resolve the
+    // current conversation again, through Pi's extension and caller filters.
+    await awaitWithContext(mcp.connect(), ctx);
+    const agent = await (await harness.conversation(api.conversationId, ctx))!.agent(ctx);
+    // Pi discovers namespace descriptions from extensions, not just callable tools.
+    const allowed = new Set(agent.callable.map((tool) => tool.name));
+    return {
+      ...agent,
+      extensions: agent.extensions.map((extension) => ({
+        ...extension,
+        tools: extension.tools?.filter((tool) => allowed.has(tool.name)),
+      })),
+    };
+  });
+  local.push(codemode.tool);
   const extension = defineExtension({
     name: "batty-tools",
     tools: local,
@@ -240,9 +239,18 @@ export async function createTools(
       }),
     ],
     sections: [
-      section("codemode", () =>
-        codemodeSection({ tools: [], namespaces: mcp.discoveryNamespaces() }, 0),
-      ),
+      section("codemode", async ({ read, conversationId, agent }, ctx) => {
+        const policy = (await read.snapshot(AgentDoc, conversationId, ctx))?.tools;
+        const namespaces = mcp.discoveryNamespaces().filter(({ name }) => {
+          if (!policy) return true;
+          if (Array.isArray(policy)) return policy.some((tool) => tool.startsWith(`${name}__`));
+          return (
+            !policy.remove.some((tool) => tool.startsWith(`${name}__`)) ||
+            agent.callable.some((tool) => tool.namespace?.name === name)
+          );
+        });
+        return codemodeSection({ tools: [], namespaces }, 0);
+      }),
       section("tool-guidelines", () =>
         [
           "Use read for files and images; explicit limit removes the read byte cap. In codemode, read returns text only: image reads return a text note and forward images to the model automatically, even if the result is ignored or the script later fails. Do not wrap read in image().",
@@ -262,8 +270,10 @@ export async function createTools(
       harness = value;
       abortWatcher.bind(value);
     },
-    registerTools(tools: readonly ToolRegistration[]) {
-      for (const tool of tools) registered.set(tool.name, tool);
+    install(registry: Registry, extra: ToolRegistration[] = []) {
+      mcp.publishTo((connected) => {
+        registry.install({ ...extension, tools: [...local, ...extra, ...connected] });
+      });
     },
     async abortConversation(conversationId: number) {
       await cancelPersistentBashJobs(jobsDir, conversationId);
@@ -271,7 +281,7 @@ export async function createTools(
     },
     async close() {
       await abortWatcher.close();
-      await Promise.all([...sandboxes].map((sandbox) => sandbox.close()));
+      await codemode.close();
       await mcp.dispose();
       await browserService.dispose();
       await closeSharedBrowser();

@@ -1,30 +1,19 @@
-import { withAbortSignal } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import {
-  CodemodeSandbox,
-  CODEMODE_SOURCE_GRAMMAR,
-  parseCodemodeSource,
-  renderDeclarations,
-  type CodemodeTool,
-  type CodemodeJsonSchema,
-} from "@earendil-works/pi-codemode";
-import { CODEMODE_DESCRIPTION, discover } from "@earendil-works/pi-codemode/discovery";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
   defineDoc,
-  defineTool,
   NestedCallDoc,
-  type ToolDiagnostic,
+  type Agent,
   type ToolExecutionApi,
+  type ToolExecutionResult,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import type { ImageContent } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
-import { Compile } from "typebox/compile";
-import type { CodemodeCall } from "../shared/types";
-import { toolReplayPolicy, codemodeAdapterName, type CodemodeResult } from "./codemode-native";
-import { isPiShellToolName } from "../shared/pi-tools";
-import { WebSearchOutputSchema } from "./tool-schemas";
+import {
+  createCodemodeExtension,
+  type CodemodeToolDetails,
+} from "@earendil-works/pi-durable/codemode";
 
 export const CodemodeStore = defineDoc<{ values: Record<string, JsonValue> }>({
   kind: "batty.codemode-store",
@@ -36,279 +25,86 @@ export const CodemodeStore = defineDoc<{ values: Record<string, JsonValue> }>({
   initial: () => ({ values: {} }),
 });
 
-export function createCodemodeTool(
-  resolveTools: (api: ToolExecutionApi, ctx: Context) => Promise<ToolRegistration[]>,
-  sandboxes: Set<CodemodeSandbox>,
-  abortNested: (id: import("@earendil-works/pi-durable").TaskId, ctx: Context) => Promise<void>,
-) {
-  return defineTool({
-    name: "codemode",
-    description: `${CODEMODE_DESCRIPTION}\nQuickJS has no Node, network, filesystem, or timers. ALL_TOOLS lists callable tool names.`,
-    parameters: Type.Object({ code: Type.String() }),
-    executionMode: "sequential",
-    replay: "safe",
-    constrainedSampling: { type: "grammar", variants: { openai_lark: CODEMODE_SOURCE_GRAMMAR } },
-    execute: async ({ code }, api, ctx) => {
-      const parsed = parseCodemodeSource(code);
-      const registrations = (await resolveTools(api, ctx)).filter(
-        (tool) => tool.name !== "codemode",
-      );
-      const calls: CodemodeCall[] = [];
-      const forwardedImages: ImageContent[] = [];
-      let interruption: ToolDiagnostic | undefined;
-      let ordinal = 0;
-      const activeCalls = new Set<Promise<unknown>>();
-      const aborts: Promise<void>[] = [];
-      const abortErrors: unknown[] = [];
-      let control: import("@earendil-works/pi-durable").ToolControl | undefined;
-      const namespaces = new Map(
-        registrations.flatMap(({ namespace }) =>
-          namespace ? [[namespace.name, namespace] as const] : [],
-        ),
-      );
-      const tools = registrations.map((tool): CodemodeTool & { namespace?: string } => ({
-        name: tool.name,
-        namespace: tool.namespace?.name,
-        description:
-          tool.name === "read"
-            ? `${tool.description} In codemode, read returns text only; image reads return a text note and automatically forward the image to the model. Do not wrap read in image().`
-            : tool.description,
-        inputSchema: tool.parameters as unknown as CodemodeJsonSchema,
-        outputSchema: isPiShellToolName(tool.name)
-          ? {
-              type: "object",
-              properties: {
-                output: { type: "string" },
-                exit_code: { type: "number" },
-                truncated: { type: "boolean" },
-                wall_time_seconds: { type: "number" },
-                full_output_path: { type: "string" },
-              },
-              required: ["output", "exit_code", "truncated", "wall_time_seconds"],
-            }
-          : tool.name.startsWith("mcp__")
-            ? {
-                type: "object",
-                properties: {
-                  content: { type: "array", items: {} },
-                  structuredContent: {},
-                  isError: { type: "boolean" },
-                },
-              }
-            : tool.name === "web_search"
-              ? (WebSearchOutputSchema as unknown as CodemodeJsonSchema)
-              : { type: "string" },
-        execute: (input, { signal }) => {
-          const pending = executeNested(input, signal);
-          activeCalls.add(pending);
-          return pending.finally(() => activeCalls.delete(pending));
+function image(value: JsonValue): value is JsonValue & ImageContent {
+  return (
+    typeof value === "object" && value !== null && !Array.isArray(value) && value.type === "image"
+  );
+}
 
-          async function executeNested(input: unknown, signal: AbortSignal) {
-            signal.throwIfAborted();
-            const index = String(ordinal++);
-            const started = performance.now();
-            const call: CodemodeCall = {
-              id: `${api.callId}-${index}`,
-              name: tool.name,
-              args: input === undefined ? "undefined" : JSON.stringify(input),
-              status: "running",
-            };
-            calls.push(call);
-            try {
-              const args = tool.prepareArguments ? tool.prepareArguments(input) : input;
-              call.args = args === undefined ? "undefined" : JSON.stringify(args);
-              const validator = Compile(tool.parameters);
-              if (!validator.Check(args))
-                throw new Error(
-                  `Invalid arguments for ${tool.name}: ${JSON.stringify([...validator.Errors(args)])}`,
-                );
-              signal.throwIfAborted();
-              if (interruption) throw new Error(interruption.message);
-              const key = `codemode-${index}`;
-              const adapter = codemodeAdapterName(toolReplayPolicy(tool, args));
-              let nested;
-              try {
-                nested = await api.executeTool(
-                  adapter,
-                  { name: tool.name, args: args as JsonValue },
-                  withAbortSignal(signal, ctx),
-                  { key, progress: false },
-                );
-              } finally {
-                // A local sandbox abort cancels the native wait, not its child task.
-                // Admission has settled before executeTool rejects, so its slot is discoverable.
-                if (signal.aborted && !ctx.abortSignal?.aborted) {
-                  const cancel = (async () => {
-                    const slot = await api.snapshot(NestedCallDoc, api.taskId, key, ctx);
-                    if (slot?.taskId) await abortNested(slot.taskId, ctx);
-                  })().catch((error) => {
-                    abortErrors.push(error);
-                  });
-                  aborts.push(cancel);
-                  await cancel;
-                }
-              }
-              interruption ??= nested.diagnostics.find(
-                ({ code }) => code === "interrupted" || code === "restart_limit",
-              );
-              if (nested.isError || nested.structuredOutput === undefined)
-                throw new Error(
-                  nested.diagnostics
-                    .map((item) => item.message.replaceAll(adapter, tool.name))
-                    .join("\n") || `Nested tool ${tool.name} failed`,
-                );
-              const { result, structured } = nested.structuredOutput as unknown as CodemodeResult;
-              call.details = result.details ?? null;
-              if (
-                result.details &&
-                typeof result.details === "object" &&
-                !Array.isArray(result.details)
-              ) {
-                Object.assign(call, result.details, {
-                  id: call.id,
-                  name: call.name,
-                  args: call.args,
-                  status: call.status,
-                });
-              }
-              if (result.control) control = result.control;
-              const text =
-                result.output
-                  ?.filter((block) => block.type === "text")
-                  .map((block) => block.text)
-                  .join("\n") ?? "";
-              const images = (result.output ?? []).filter((block) => block.type === "image");
-              if ((tool.name === "read" || tool.name === "memory_zoom") && !result.isError)
-                forwardedImages.push(...images);
-              if (result.isError && result.structuredOutput === undefined) throw new Error(text);
-              call.status = result.isError ? "error" : "ok";
-              // Image bytes stay out of the script bridge and its text/return serialization.
-              if (tool.name === "read" && images.length > 0) return text;
-              if (result.structuredOutput !== undefined) return result.structuredOutput;
-              if (structured !== null) return structured;
-              return text;
-            } catch (error) {
-              if (signal.aborted) call.status = "cancelled";
-              else if (call.status !== "cancelled") call.status = "error";
-              call.error = error instanceof Error ? error.message : String(error);
-              throw error;
-            } finally {
-              call.durationMs = performance.now() - started;
-            }
-          }
-        },
-      }));
-      const catalog = { tools, namespaces: [...namespaces.values()] };
-      const globals: CodemodeTool[] = [
-        {
-          name: "api",
-          spread: true,
-          execute: (args) => discover(catalog, "api", args as unknown[]),
-        },
-        {
-          name: "searchTools",
-          spread: true,
-          execute: (args) => {
-            const [query, options = {}] = args as [string, { limit?: number; namespace?: string }];
-            const words = query.toLowerCase().split(/\s+/);
-            return tools
-              .filter(
-                (tool) =>
-                  (!options.namespace || tool.name.startsWith(options.namespace)) &&
-                  words.every((word) =>
-                    `${tool.name} ${tool.description}`.toLowerCase().includes(word),
-                  ),
-              )
-              .slice(0, options.limit ?? 20)
-              .map((tool) => ({ name: tool.name, description: tool.description }));
-          },
-        },
-        {
-          name: "describeTool",
-          execute: (name) => {
-            const tool = tools.find((tool) => tool.name === name);
-            if (!tool) throw new Error(`Unknown tool: ${name}`);
-            return renderDeclarations({ tools: [tool] });
-          },
-        },
-        {
-          name: "describeNamespace",
-          execute: (name) =>
-            renderDeclarations({
-              tools: tools.filter((tool) => tool.name.startsWith(String(name))),
-            }),
-        },
-      ];
-      let workerExited: Promise<void> | undefined;
-      const sandbox = new CodemodeSandbox({
-        tools,
-        globals,
-        onWorkerStarted: (exited) => {
-          workerExited = exited;
-        },
-        timeoutMs: 300_000,
-        memoryLimitBytes: 256 * 1024 * 1024,
-      });
-      sandboxes.add(sandbox);
-      try {
-        const currentStore = await api.snapshot(CodemodeStore, api.conversationId, ctx);
-        const saved = await api.memo(
-          "batty.codemode.initial-store",
-          currentStore?.values ?? {},
-          ctx,
-        );
-        const result = await sandbox.execute(parsed.code, {
-          signal: ctx.abortSignal,
-          timeoutMs: parsed.options.timeoutMs,
-          store: saved,
-        });
-        if (result.ok && !interruption)
-          await api.commit(async (tx) => {
-            const state = await tx.doc(CodemodeStore, api.conversationId);
-            for (const key of result.storeWrites.delete) delete state.values[key];
-            Object.assign(state.values, result.storeWrites.set);
-          }, ctx);
-        const content = [...result.output, ...forwardedImages];
-        if (result.ok && result.value !== undefined)
-          content.push({
-            type: "text",
-            text: typeof result.value === "string" ? result.value : JSON.stringify(result.value),
-          });
-        if (!result.ok)
-          content.push({ type: "text", text: result.error.stack ?? result.error.message });
-        let budget = (parsed.options.maxOutputTokens ?? 10000) * 4;
-        const limited = content.map((block) => {
-          if (block.type !== "text") return block;
-          const text = block.text.slice(0, Math.max(0, budget));
-          budget -= block.text.length;
-          return { ...block, text };
-        });
-        const effects = (key: string) =>
-          calls.flatMap((call) => (Array.isArray(call[key]) ? (call[key] as JsonValue[]) : []));
-        const battyFileChanges = effects("battyFileChanges");
-        return {
-          output: limited,
-          isError: !result.ok || Boolean(interruption),
-          ...(interruption ? { diagnostics: [interruption] } : {}),
-          details: {
-            calls,
-            sandboxCalls: result.calls,
-            ...(battyFileChanges.length ? { battyFileChanges } : {}),
-          } as unknown as JsonValue,
-          ...(control ? { control } : {}),
-        };
-      } finally {
-        await sandbox.close();
-        // SDK close() requests shutdown; keep ownership until the worker actually exits.
-        await workerExited;
-        sandboxes.delete(sandbox);
-        // The SDK aborts host callbacks but only joins the VM worker. A callback may
-        // still be admitting a durable child and have not registered its cleanup yet.
-        await Promise.allSettled(activeCalls);
-        await Promise.all(aborts);
-        if (abortErrors.length)
-          throw new AggregateError(abortErrors, "Failed to cancel nested codemode tools");
-      }
+// The same native receipts exist on first completion and when Pi returns an already committed
+// script result after a restart. No image bytes, UI metadata or turn controls cross QuickJS.
+async function present(
+  result: ToolExecutionResult,
+  api: ToolExecutionApi,
+  ctx: Context,
+): Promise<ToolExecutionResult> {
+  if (!result.details) return result;
+  const details = result.details as CodemodeToolDetails;
+  const images: ImageContent[] = [];
+  const battyFileChanges: JsonValue[] = [];
+  let control: ToolExecutionResult["control"];
+  const calls = [];
+  for (const row of details.calls) {
+    const key = `c${row.id}`;
+    const nested = (await api.snapshot(NestedCallDoc, api.taskId, key, ctx))?.result;
+    const metadata = nested?.details;
+    const fields =
+      metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
+    if (Array.isArray(fields.battyFileChanges)) battyFileChanges.push(...fields.battyFileChanges);
+    if (nested?.control) control = nested.control;
+    if ((row.name === "read" || row.name === "memory_zoom") && nested && !nested.isError) {
+      const value = nested.structuredOutput;
+      if (Array.isArray(value)) images.push(...value.filter(image));
+      else if (value && image(value)) images.push(value);
+    }
+    calls.push({
+      ...fields,
+      ...row,
+      id: `${api.callId}/${key}`,
+      args: row.args || "undefined",
+      details: metadata ?? null,
+    });
+  }
+  return {
+    ...result,
+    output: [...(result.output ?? []), ...images],
+    details: { ...details, calls, ...(battyFileChanges.length ? { battyFileChanges } : {}) },
+    ...(control ? { control } : {}),
+  };
+}
+
+export function createCodemode(agent: (api: ToolExecutionApi, ctx: Context) => Promise<Agent>) {
+  const workers = new Set<Promise<void>>();
+  const sandbox = new CodemodeSandbox({
+    memoryLimitBytes: 256 * 1024 * 1024,
+    onWorkerStarted: (exit) => {
+      workers.add(exit);
+      void exit.then(() => workers.delete(exit));
     },
   });
+  const native = createCodemodeExtension({
+    sandbox,
+    models: false,
+    timeoutMs: 300_000,
+    storeDoc: CodemodeStore,
+    compact: true,
+  }).tools![0]!;
+  const tool: ToolRegistration = {
+    ...native,
+    description: `${native.description}\nQuickJS has no Node, network, filesystem, or timers. ALL_TOOLS lists callable tool names.`,
+    executionMode: "sequential",
+    execute: async (args, api, ctx) => {
+      const catalog = await agent(api, ctx);
+      ctx.abortSignal?.throwIfAborted();
+      const result = await native.execute(args, { ...api, agent: async () => catalog }, ctx);
+      return result.kind === undefined ? present(result, api, ctx) : result;
+    },
+  };
+  return {
+    tool,
+    async close() {
+      await sandbox.close();
+      await Promise.all(workers);
+    },
+  };
 }

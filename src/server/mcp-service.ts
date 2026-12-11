@@ -18,7 +18,8 @@ async function nativeModule(name: string): Promise<any> {
 
 export class McpService {
   private session?: Promise<any[]>;
-  private readonly structured = new WeakMap<object, unknown>();
+  private publish?: (tools: ToolRegistration[]) => void;
+  private active?: any[];
   private readonly attempts = new Map<
     string,
     {
@@ -105,6 +106,25 @@ export class McpService {
     return this.readSettings();
   }
 
+  publishTo(publish: (tools: ToolRegistration[]) => void) {
+    this.publish = publish;
+    publish(this.registrations(this.active ?? []));
+  }
+
+  async connect() {
+    await this.connections();
+  }
+
+  async prepareRecovery(
+    database: import("@earendil-works/pi-durable/storage/sqlite").SqliteExecutor,
+  ) {
+    // A recovering child can be scheduled before its script runs discovery again.
+    const pending = await database.get(`SELECT 1 FROM tasks INDEXED BY tasks_by_status
+      WHERE status IN ('pending', 'running', 'waiting', 'sleeping', 'completing')
+        AND kind='pi.tool' AND json_extract(record, '$.input.call.name') GLOB 'mcp__*' LIMIT 1`);
+    if (pending) await this.connect();
+  }
+
   private connections(): Promise<any[]> {
     if (this.closing) throw new Error("MCP service is closed");
     if (!this.session) {
@@ -133,10 +153,13 @@ export class McpService {
             cwd: this.runtimeCwd,
             credentials,
             createTransport: runtime.createDefaultTransport,
-            onTools: () => {},
+            onTools: () => {
+              if (this.active === connections) this.publish?.(this.registrations(connections));
+            },
             log: new runtime.McpServerLog(path.join(agentDir, "mcp.log")),
           }),
       );
+    this.active = connections;
     await Promise.all(connections.map((connection: any) => connection.getClient().catch(() => {})));
     return connections;
   }
@@ -155,8 +178,8 @@ export class McpService {
       }));
   }
 
-  async tools(): Promise<ToolRegistration[]> {
-    return (await this.connections()).flatMap((connection: any) =>
+  private registrations(connections: any[]): ToolRegistration[] {
+    return connections.flatMap((connection: any) =>
       connection.tools
         .filter(
           (tool: any) =>
@@ -165,6 +188,12 @@ export class McpService {
         .map((tool: any) => ({
           name: `mcp__${connection.name}__${tool.name}`.replace(/[^A-Za-z0-9_]/g, "_"),
           description: tool.description ?? tool.name,
+          callers: ["tools"],
+          structuredOutputSchema: Type.Object({
+            content: Type.Array(Type.Any()),
+            structuredContent: Type.Optional(Type.Any()),
+            isError: Type.Optional(Type.Boolean()),
+          }),
           namespace: {
             name: mcpNamespace(connection.name),
             description: mcpServerSummary(
@@ -178,14 +207,18 @@ export class McpService {
             properties: tool.inputSchema.properties ?? {},
           }),
           execute: async (args: any, _api: any, ctx: any) => {
+            if (
+              this.active !== connections ||
+              !connection.tools.some((current: any) => current.name === tool.name)
+            )
+              throw new Error(`MCP tool no longer available: ${connection.name}.${tool.name}`);
             const result = await connection.callTool(tool.name, args, { signal: ctx.abortSignal });
-            const wrapped = {
+            return {
               output: toLlmContent(result),
+              structuredOutput: result,
               isError: result.isError === true,
               details: { server: connection.name, tool: tool.name },
             };
-            this.rememberStructured(wrapped, result);
-            return wrapped;
           },
         })),
     );
@@ -194,7 +227,7 @@ export class McpService {
   async catalog(): Promise<
     Array<{ tool: ToolRegistration; exposure: "direct" | "deferred" | "codemode" }>
   > {
-    const tools = await this.tools();
+    const tools = this.registrations(await this.connections());
     const exposures = new Map<string, "direct" | "deferred" | "codemode">();
     for (const connection of await this.connections())
       for (const tool of connection.tools) {
@@ -206,13 +239,6 @@ export class McpService {
           );
       }
     return tools.map((tool) => ({ tool, exposure: exposures.get(tool.name)! }));
-  }
-
-  rememberStructured(result: object, value: unknown): void {
-    this.structured.set(result, value);
-  }
-  structuredResult(result: object): unknown {
-    return this.structured.get(result);
   }
 
   async getStatus(): Promise<McpStatus> {
@@ -367,13 +393,13 @@ export class McpService {
   }
 
   private async invalidate(): Promise<void> {
-    const pending = this.session ? [this.session] : [];
+    const active = this.active;
     this.session = undefined;
-    await Promise.all(
-      pending.map(async (value) =>
-        Promise.all((await value).map((connection: any) => connection.close())),
-      ),
-    );
+    this.active = undefined;
+    if (!this.closing) this.publish?.([]);
+    if (!active) return;
+    await Promise.all(active.map((connection: any) => connection.close()));
+    if (!this.closing) await this.connect();
   }
   async dispose(): Promise<void> {
     this.closing = true;

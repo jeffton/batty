@@ -232,7 +232,7 @@ interface MemoryUsageTotals {
   apiEquivalentCost: number;
 }
 
-/** Cron commands return persisted records rather than the enriched UI job view. */
+/** Cron commands return job details rather than the enriched UI job view. */
 export type StoredCronJob = Omit<
   Ui.CronJob,
   "model" | "thinkingLevel" | "scheduleLabel" | "state"

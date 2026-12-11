@@ -58,6 +58,7 @@ export type CronJob = {
   model?: string;
   thinkingLevel?: string;
   schedule: Schedule;
+  /** Whether thinkingLevel uses native Antigravity effort rather than legacy semantics. */
   antigravityConfig?: true;
   nextAt?: number;
   retryAt?: number;

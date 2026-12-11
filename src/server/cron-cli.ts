@@ -7,7 +7,7 @@ import { isRemoteCommand, runRemoteCli } from "./remote-cli";
 import { runMaintenanceCli } from "./maintenance-cli";
 
 export const help = `Usage: batty2 [--root /var/lib/batty2] cron ACTION [JOB_ID] [options]
-Actions: add, update, remove, list, get, import, list-running, list-run-logs, stop-running, notify
+Actions: add, update, remove, list, get, export, import, list-running, list-run-logs, stop-running, notify
 Options:
   --workspace ID --title TEXT --prompt TEXT --model PROVIDER/MODEL --thinking LEVEL
   --in DURATION --at ISO_DATE --every DURATION --cron EXPRESSION
@@ -16,7 +16,8 @@ Options:
   --delivery direct|assistant --enabled true|false --run-id ID --limit NUMBER
   --json FILE  Read request fields from JSON file (use - for stdin).
 list returns compact summaries across all workspaces; --workspace ID filters them.
-get JOB_ID returns full details including prompt.
+get JOB_ID returns job details including prompt.
+export JOB_ID returns a backup record for import.
 add requires --title, --prompt and a schedule.
 notify takes JSON { eventId, text } and publishes one system notification per eventId.
 Outputs JSON. Uses the running Batty2 service; does not start a scheduler.

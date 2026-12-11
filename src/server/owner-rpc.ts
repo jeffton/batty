@@ -37,7 +37,7 @@ import { SiteRecents } from "./site-recents";
 import { executeSiteFunction } from "./site-functions";
 import type { BrowserErrorReport } from "../shared/browser-errors";
 import type { CronJob, CronRun } from "./orchestration";
-import { cronCommand } from "./cron-command";
+import { cronCommand, cronJobView } from "./cron-command";
 import { repairMemory } from "./memory-api";
 import type { Schedule } from "./orchestration-state";
 import { workspaceGit, workspaceFiles, workspaceSearch } from "./routes/workspace-files";
@@ -193,7 +193,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   });
   add("workspace.cron.jobs", async ({ workspaceId }) =>
     (await runtime.orchestration.listJobs(workspaceId)).map((job) => ({
-      ...job,
+      ...cronJobView(job),
       ...cronModel(runtime, job),
       scheduleLabel: scheduleLabel(job.schedule),
       state: { nextRunAtMs: job.nextAt },

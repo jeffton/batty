@@ -315,6 +315,7 @@ batty2 cron list --workspace my-project
 batty2 cron get JOB_ID
 batty2 cron update JOB_ID --title 'Weekly task review'
 batty2 cron update JOB_ID --enabled false
+batty2 cron export JOB_ID > job.json
 batty2 cron remove JOB_ID
 batty2 cron import --json job.json
 batty2 cron add --title 'Offer watch' --prompt 'Check relevant deals' \
@@ -324,6 +325,8 @@ batty2 --help
 ```
 
 Jobs require a nonempty `title` on creation and import. `list` includes all workspaces by default; `--workspace ID` (AI/API: `workspaceId`) explicitly filters it. It returns only ID, title, workspace, enabled status, schedule and next/retry times; `get JOB_ID` returns the full job including prompt and execution settings. The AI cron tool uses the same `title`, `list` and `get` fields/actions. This is a breaking list-response change; full job data is fetched explicitly, with no legacy aliases or title inference.
+
+Use `export JOB_ID`, not `get`, to create a backup for `import`. The breaking change is limited to responses: job details and run snapshots omit the internal `antigravityConfig` marker. Existing backups still import unchanged.
 
 `--root` defaults to `/var/lib/batty2`. `--json FILE` accepts request fields (`-` reads stdin); flags override them. Repeat or combine `--at`, `--in`, `--every` and `--cron` for multiple triggers on one job. `--timezone` applies to every `--cron` flag; use JSON for per-trigger timezones.
 

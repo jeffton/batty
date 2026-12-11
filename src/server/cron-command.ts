@@ -1,5 +1,6 @@
+import type { StoredCronJob } from "../shared/owner-api";
 import type { createCronScheduler } from "./orchestration-cron";
-import type { CronJob, CronJobInput } from "./orchestration-state";
+import type { CronJob, CronJobInput, CronRun } from "./orchestration-state";
 
 type CronOperations =
   | "listJobSummaries"
@@ -19,6 +20,15 @@ export type CronRequest = Partial<CronJobInput> & {
   limit?: number;
 };
 
+export function cronJobView(job: CronJob): StoredCronJob {
+  const { antigravityConfig: _antigravityConfig, ...details } = job;
+  return details;
+}
+
+function cronRunView({ job, ...run }: CronRun) {
+  return job ? { ...run, job: cronJobView(job) } : run;
+}
+
 export async function cronCommand(
   orchestration: Pick<ReturnType<typeof createCronScheduler>, CronOperations>,
   input: CronRequest,
@@ -27,20 +37,22 @@ export async function cronCommand(
     case "list":
       return orchestration.listJobSummaries(input.workspaceId);
     case "get":
-      return orchestration.getJob(input.jobId!);
+      return cronJobView(await orchestration.getJob(input.jobId!));
     case "import":
-      return orchestration.importJob(input as unknown as CronJob);
+      return cronJobView(await orchestration.importJob(input as unknown as CronJob));
     case "add":
-      return orchestration.addJob(input as CronJobInput);
+      return cronJobView(await orchestration.addJob(input as CronJobInput));
     case "update":
-      return orchestration.updateJob(input.jobId!, input);
+      return cronJobView(await orchestration.updateJob(input.jobId!, input));
     case "remove":
       await orchestration.removeJob(input.jobId!);
       return { ok: true };
     case "list-running":
-      return orchestration.listRunningCron(input.jobId);
+      return (await orchestration.listRunningCron(input.jobId)).map(cronRunView);
     case "list-run-logs":
-      return orchestration.listRunLogs(input.jobId, input.limit, input.workspaceId);
+      return (await orchestration.listRunLogs(input.jobId, input.limit, input.workspaceId)).map(
+        cronRunView,
+      );
     case "stop-running": {
       if (input.runId) await orchestration.stopRunning(input.runId);
       else {

@@ -38,9 +38,12 @@ test("compact cron list and explicit details preserve full jobs and workspace fi
       (await tx.doc(OrchestrationDoc)).jobs[first.id]!.retryAt = retryAt;
     }, context);
     const before = await request({ action: "get", jobId: first.id });
-    await request({ action: "update", jobId: first.id, title: "Renamed review" });
+    const renamed = await request({ action: "update", jobId: first.id, title: "Renamed review" });
     const full = await request({ action: "get", jobId: first.id });
     expect(full).toEqual({ ...before, title: "Renamed review", updatedAt: full.updatedAt });
+    expect(renamed).toEqual(full);
+    expect(first).not.toHaveProperty("antigravityConfig");
+    expect(full).not.toHaveProperty("antigravityConfig");
     const list = await request({ action: "list" });
     expect(list).toHaveLength(2);
     expect(list[0]).toEqual({
@@ -79,7 +82,55 @@ test("compact cron list and explicit details preserve full jobs and workspace fi
   }
 });
 
-test("AI cron list defaults to all workspaces and preserves explicit filters", async () => {
+test("local cron backups round-trip private metadata without exposing it in job details", async () => {
+  const { orchestration, open } = await fixture();
+  await open();
+  const app = Fastify({ trustProxy: ["127.0.0.1", "::1"] });
+  registerCronRoutes(app, orchestration);
+  const post = (payload: object, headers?: Record<string, string>) =>
+    app.inject({ method: "POST", url: "/api/cron", payload, headers, remoteAddress: "127.0.0.1" });
+  try {
+    const job = await orchestration.addJob({
+      title: "Scheduled review",
+      prompt: "Review changes",
+      thinkingLevel: "high",
+      schedule: { kind: "every", every: "1h" },
+    });
+    const command = { action: "export", jobId: job.id };
+    expect((await post(command, { "x-forwarded-for": "192.0.2.3" })).statusCode).toBe(403);
+    const exported = await post(command);
+    expect(exported.statusCode).toBe(200);
+    expect(exported.json()).toMatchObject({ antigravityConfig: true, thinkingLevel: "high" });
+
+    await orchestration.removeJob(job.id);
+    const restored = await post({ ...exported.json(), action: "import" });
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json()).toMatchObject({
+      id: job.id,
+      nextAt: job.nextAt,
+      thinkingLevel: "high",
+    });
+    expect(restored.json()).not.toHaveProperty("antigravityConfig");
+    expect((await post(command)).json()).toEqual(exported.json());
+
+    const owner = createOwnerRpcHandler(
+      {
+        config: { defaultProvider: "faux", defaultModel: "faux-1" },
+        orchestration,
+        tools: {},
+      } as Runtime,
+      {} as OwnerRpcServices,
+    );
+    const rpc = { signal: new AbortController().signal };
+    const jobs = await owner("workspace.cron.jobs", { workspaceId: job.workspaceId }, rpc);
+    expect(jobs.value).toMatchObject([{ id: job.id, thinkingLevel: "high" }]);
+    expect(jobs.value).not.toHaveProperty(["0", "antigravityConfig"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("AI cron lists all workspaces by default and creates jobs without internal metadata", async () => {
   const { orchestration, open, faux } = await fixture(10000, console.error, "test");
   const { main } = await open();
   const cron = orchestration.extension.tools!.find((tool) => tool.name === "cron")!;
@@ -94,16 +145,13 @@ test("AI cron list defaults to all workspaces and preserves explicit filters", a
       }),
     ),
   );
-  for (const workspaceId of [undefined, "other"]) {
+  const call = async (args: Parameters<typeof fauxToolCall>[1]) => {
     faux.setResponses([
-      fauxAssistantMessage(
-        [fauxToolCall("cron", { action: "list", ...(workspaceId ? { workspaceId } : {}) })],
-        { stopReason: "toolUse" },
-      ),
-      fauxAssistantMessage([fauxText("Listed.")]),
+      fauxAssistantMessage([fauxToolCall("cron", args)], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxText("Done.")]),
     ]);
     await (
-      await main.submit({ type: "input", content: "List scheduled tasks" }, context)
+      await main.submit({ type: "input", content: "Manage scheduled tasks" }, context)
     ).wait(context);
     const result = (await main.context(context)).messages.findLast(
       (message) => message.role === "toolResult" && message.toolName === "cron",
@@ -112,15 +160,29 @@ test("AI cron list defaults to all workspaces and preserves explicit filters", a
     if (result?.role !== "toolResult") throw new Error("Missing cron result");
     const text = result.content.find((block) => block.type === "text");
     if (text?.type !== "text") throw new Error("Missing cron output");
-    const summaries = JSON.parse(text.text);
+    return text.text;
+  };
+  for (const workspaceId of [undefined, "other"]) {
+    const text = await call({ action: "list", ...(workspaceId ? { workspaceId } : {}) });
+    const summaries = JSON.parse(text);
     expect(summaries.map((job: { id: string }) => job.id).sort()).toEqual(
       jobs
         .filter((job) => !workspaceId || job.workspaceId === workspaceId)
         .map((job) => job.id)
         .sort(),
     );
-    expect(text.text).not.toContain("Private prompt");
+    expect(text).not.toContain("Private prompt");
   }
+  const created = JSON.parse(
+    await call({
+      action: "add",
+      title: "AI review",
+      prompt: "Review changes",
+      schedule: { kind: "at", in: "1h" },
+    }),
+  );
+  expect(created).toMatchObject({ title: "AI review", workspaceId: "test" });
+  expect(created).not.toHaveProperty("antigravityConfig");
 });
 
 test("cron requires explicit nonblank titles on creation, import and rename", async () => {
@@ -167,11 +229,17 @@ test("renaming an executing one-shot preserves successful retirement and its run
   const rpc = { signal: new AbortController().signal };
   const logs = () => owner("workspace.cron.logs", { workspaceId: job.workspaceId }, rpc);
   expect((await logs()).value).toMatchObject([{ runId: run!.id, title: "One-shot" }]);
+  const running = await owner("cron.command", { action: "list-running", jobId: job.id }, rpc);
+  expect(running.value).toMatchObject([{ id: run!.id, job: { prompt: job.prompt } }]);
+  expect(running.value).not.toHaveProperty(["0", "job", "antigravityConfig"]);
   await until(async () => (await orchestration.listRunLogs(job.id))[0]?.status === "completed");
   expect(await orchestration.listJobs()).toEqual([]);
   expect((await logs()).value).toMatchObject([
     { runId: run!.id, title: "One-shot", status: "success" },
   ]);
+  const archived = await owner("cron.command", { action: "list-run-logs", jobId: job.id }, rpc);
+  expect(archived.value).toMatchObject([{ id: run!.id, job: { prompt: job.prompt } }]);
+  expect(archived.value).not.toHaveProperty(["0", "job", "antigravityConfig"]);
   await expect(orchestration.getJob(job.id)).rejects.toThrow("Unknown cron job");
 }, 15000);
 

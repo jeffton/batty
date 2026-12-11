@@ -37,9 +37,9 @@ import { SiteRecents } from "./site-recents";
 import { executeSiteFunction } from "./site-functions";
 import type { BrowserErrorReport } from "../shared/browser-errors";
 import type { CronJob, CronRun } from "./orchestration";
-import { cronCommand, cronJobView } from "./cron-command";
+import { cronCommand } from "./cron-command";
 import { repairMemory } from "./memory-api";
-import type { Schedule } from "./orchestration-state";
+import { cronJobView, type Schedule } from "./orchestration-state";
 import { workspaceGit, workspaceFiles, workspaceSearch } from "./routes/workspace-files";
 import { assistantAgentsRead, assistantAgentsWrite } from "./routes/assistant-agents";
 import { createSessionOperations } from "./session-api";
@@ -84,11 +84,10 @@ function cronModel(runtime: Runtime, job: CronJob | undefined) {
       thinkingLevel:
         job?.thinkingLevel ?? presentedThinkingLevel(defaultProvider, defaultThinkingLevel),
     };
-  const requested = job?.antigravityConfig ? job.thinkingLevel : undefined;
   const inherited = job?.model
     ? undefined
     : presentedThinkingLevel(defaultProvider, defaultThinkingLevel);
-  return runtime.describeModel(model, requested ?? inherited);
+  return runtime.describeModel(model, job?.thinkingLevel ?? inherited);
 }
 
 function cronRunLog(runtime: Runtime, run: CronRun, jobs: CronJob[]): CronRunLog {

@@ -58,13 +58,32 @@ export type CronJob = {
   model?: string;
   thinkingLevel?: string;
   schedule: Schedule;
-  /** Whether thinkingLevel uses native Antigravity effort rather than legacy semantics. */
-  antigravityConfig?: true;
   nextAt?: number;
   retryAt?: number;
   createdAt: number;
   updatedAt: number;
 };
+export function cronJobView(job: CronJob): CronJob {
+  const fields: CronJob = {
+    id: job.id,
+    title: job.title,
+    workspaceId: job.workspaceId,
+    enabled: job.enabled,
+    prompt: job.prompt,
+    model: job.model,
+    thinkingLevel: job.thinkingLevel,
+    schedule: job.schedule,
+    delivery: job.delivery,
+    nextAt: job.nextAt,
+    retryAt: job.retryAt,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+  };
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  ) as CronJob;
+}
+
 type Worker = WorkerRecord;
 export type CronRun = {
   id: string;

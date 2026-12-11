@@ -214,34 +214,37 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       expect(cleared.thinkingLevel).toBeUndefined();
 
       const due = Date.now() - 1;
-      const legacyModel = "antigravity/legacy-brilliant";
-      const legacy = await orchestration.importJob({
-        id: "legacy-variant",
+      const backup = {
+        id: "restored-native",
         workspaceId: configured.workspaceId,
-        title: "Pre-upgrade AGY cron",
+        title: "Restored AGY cron",
         prompt: "cron",
         enabled: true,
-        model: legacyModel,
-        thinkingLevel: "xhigh",
-        schedule: { kind: "at", at: new Date(due).toISOString() },
+        model,
+        thinkingLevel: "budget",
+        schedule: { kind: "at" as const, at: new Date(due).toISOString() },
         nextAt: due,
-        delivery: "direct",
+        delivery: "direct" as const,
         createdAt: due - 1000,
         updatedAt: due - 1000,
-      });
+      };
+      await expect(orchestration.importJob({ ...backup, thinkingLevel: "xhigh" })).rejects.toThrow(
+        "does not offer effort xhigh",
+      );
+      const restored = await orchestration.importJob(backup);
       const run = await vi.waitFor(
         async () => {
-          const [run] = await orchestration.listRunLogs(legacy.id);
+          const [run] = await orchestration.listRunLogs(restored.id);
           expect(run).toMatchObject({ status: "completed" });
           return run!;
         },
         { timeout: 5000 },
       );
-      expect(run.job).toMatchObject({ model: legacyModel, thinkingLevel: "xhigh" });
+      expect(run.job).toMatchObject({ model, thinkingLevel: "budget" });
       expect((await active.state(run.sessionId)).messages.at(-1)).toMatchObject({
         role: "assistant",
-        model: "legacy-brilliant",
-        blocks: [{ type: "text", text: "legacy-brilliant" }],
+        model: "test-model",
+        blocks: [{ type: "text", text: "test-model:budget" }],
       });
 
       const runWorker = async (

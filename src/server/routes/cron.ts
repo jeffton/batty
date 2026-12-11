@@ -10,14 +10,10 @@ export function registerCronRoutes(
   notify?: (id: string, text: string) => Promise<{ published: boolean }>,
 ) {
   app.post<{ Body: CronRouteRequest }>("/api/cron", (request, reply) => {
-    const { action, jobId, eventId, text } = request.body;
-    const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.ip);
-    if (action === "export") {
-      if (!loopback) return reply.code(403).send({ error: "Cron exports require loopback" });
-      return orchestration.getJob(jobId!);
-    }
+    const { action, eventId, text } = request.body;
     if (action !== "notify" || !notify) return cronCommand(orchestration, request.body);
-    if (!loopback) return reply.code(403).send({ error: "System notifications require loopback" });
+    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.ip))
+      return reply.code(403).send({ error: "System notifications require loopback" });
     if (typeof eventId !== "string" || !eventId.trim() || typeof text !== "string" || !text.trim())
       return reply.code(400).send({ error: "System notification requires eventId and text" });
     return notify(eventId, text.trim());

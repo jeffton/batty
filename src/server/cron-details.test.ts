@@ -35,15 +35,17 @@ test("compact cron list and explicit details preserve full jobs and workspace fi
     });
     const retryAt = Date.now() + 60000;
     await main.commit(async (tx) => {
-      (await tx.doc(OrchestrationDoc)).jobs[first.id]!.retryAt = retryAt;
+      const job = (await tx.doc(OrchestrationDoc)).jobs[first.id]!;
+      Object.assign(job, { retryAt, antigravityConfig: true });
     }, context);
     const before = await request({ action: "get", jobId: first.id });
+    expect(before).not.toHaveProperty("antigravityConfig");
     const renamed = await request({ action: "update", jobId: first.id, title: "Renamed review" });
     const full = await request({ action: "get", jobId: first.id });
     expect(full).toEqual({ ...before, title: "Renamed review", updatedAt: full.updatedAt });
     expect(renamed).toEqual(full);
     expect(first).not.toHaveProperty("antigravityConfig");
-    expect(full).not.toHaveProperty("antigravityConfig");
+    expect(await orchestration.getJob(first.id)).toEqual(full);
     const list = await request({ action: "list" });
     expect(list).toHaveLength(2);
     expect(list[0]).toEqual({
@@ -82,13 +84,12 @@ test("compact cron list and explicit details preserve full jobs and workspace fi
   }
 });
 
-test("local cron backups round-trip private metadata without exposing it in job details", async () => {
+test("cron job details are a lossless backup without private metadata", async () => {
   const { orchestration, open } = await fixture();
   await open();
-  const app = Fastify({ trustProxy: ["127.0.0.1", "::1"] });
+  const app = Fastify();
   registerCronRoutes(app, orchestration);
-  const post = (payload: object, headers?: Record<string, string>) =>
-    app.inject({ method: "POST", url: "/api/cron", payload, headers, remoteAddress: "127.0.0.1" });
+  const post = (payload: object) => app.inject({ method: "POST", url: "/api/cron", payload });
   try {
     const job = await orchestration.addJob({
       title: "Scheduled review",
@@ -96,22 +97,16 @@ test("local cron backups round-trip private metadata without exposing it in job 
       thinkingLevel: "high",
       schedule: { kind: "every", every: "1h" },
     });
-    const command = { action: "export", jobId: job.id };
-    expect((await post(command, { "x-forwarded-for": "192.0.2.3" })).statusCode).toBe(403);
-    const exported = await post(command);
-    expect(exported.statusCode).toBe(200);
-    expect(exported.json()).toMatchObject({ antigravityConfig: true, thinkingLevel: "high" });
+    const command = { action: "get", jobId: job.id };
+    const backup = await post(command);
+    expect(backup.statusCode).toBe(200);
+    expect(backup.json()).toEqual(job);
 
     await orchestration.removeJob(job.id);
-    const restored = await post({ ...exported.json(), action: "import" });
+    const restored = await post({ ...backup.json(), action: "import" });
     expect(restored.statusCode).toBe(200);
-    expect(restored.json()).toMatchObject({
-      id: job.id,
-      nextAt: job.nextAt,
-      thinkingLevel: "high",
-    });
-    expect(restored.json()).not.toHaveProperty("antigravityConfig");
-    expect((await post(command)).json()).toEqual(exported.json());
+    expect(restored.json()).toEqual(job);
+    expect((await post(command)).json()).toEqual(job);
 
     const owner = createOwnerRpcHandler(
       {
@@ -214,11 +209,19 @@ test("renaming an executing one-shot preserves successful retirement and its run
     schedule: { kind: "at", in: "1h" },
   });
   await main.commit(async (tx) => {
-    (await tx.doc(OrchestrationDoc)).jobs[job.id]!.nextAt = Date.now() - 1;
+    const saved = (await tx.doc(OrchestrationDoc)).jobs[job.id]!;
+    Object.assign(saved, { nextAt: Date.now() - 1, antigravityConfig: true });
   }, context);
   await orchestration.tick();
   const [run] = await orchestration.listRunningCron(job.id);
   expect(run).toBeDefined();
+  expect(run?.job).not.toHaveProperty("antigravityConfig");
+  expect(await orchestration.getJob(job.id)).not.toHaveProperty("antigravityConfig");
+  await main.commit(async (tx) => {
+    Object.assign((await tx.doc(OrchestrationDoc)).runs[run!.id]!.job!, {
+      antigravityConfig: true,
+    });
+  }, context);
   await until(async () => Date.now() > run!.startedAt);
   const renamed = await orchestration.updateJob(job.id, { title: "Renamed one-shot" });
   expect(renamed.updatedAt).toBe(job.updatedAt);

@@ -1,6 +1,5 @@
-import type { StoredCronJob } from "../shared/owner-api";
 import type { createCronScheduler } from "./orchestration-cron";
-import type { CronJob, CronJobInput, CronRun } from "./orchestration-state";
+import { cronJobView, type CronJob, type CronJobInput, type CronRun } from "./orchestration-state";
 
 type CronOperations =
   | "listJobSummaries"
@@ -20,11 +19,6 @@ export type CronRequest = Partial<CronJobInput> & {
   limit?: number;
 };
 
-export function cronJobView(job: CronJob): StoredCronJob {
-  const { antigravityConfig: _antigravityConfig, ...details } = job;
-  return details;
-}
-
 function cronRunView({ job, ...run }: CronRun) {
   return job ? { ...run, job: cronJobView(job) } : run;
 }
@@ -39,11 +33,11 @@ export async function cronCommand(
     case "get":
       return cronJobView(await orchestration.getJob(input.jobId!));
     case "import":
-      return cronJobView(await orchestration.importJob(input as unknown as CronJob));
+      return orchestration.importJob(input as unknown as CronJob);
     case "add":
-      return cronJobView(await orchestration.addJob(input as CronJobInput));
+      return orchestration.addJob(input as CronJobInput);
     case "update":
-      return cronJobView(await orchestration.updateJob(input.jobId!, input));
+      return orchestration.updateJob(input.jobId!, input);
     case "remove":
       await orchestration.removeJob(input.jobId!);
       return { ok: true };

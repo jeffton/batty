@@ -333,9 +333,10 @@ async function copyAssistantMarkdown(): Promise<void> {
                 class="message__notice-btn"
                 :popovertarget="steeringPopoverId"
                 :aria-label="`Open session: ${steering.name}`"
+                :title="steering.name"
               >
                 <PanelRightOpen :size="14" aria-hidden="true" />
-                {{ steering.name }}
+                <span class="message__notice-label">{{ steering.name }}</span>
               </button>
               <strong v-else>{{ steering.name }}</strong>
               <SubagentSessionPopover
@@ -710,11 +711,16 @@ async function copyAssistantMarkdown(): Promise<void> {
   display: inline-flex;
   align-items: flex-start;
   gap: 0.55rem;
+  min-width: 0;
   max-width: 100%;
   padding: 0.5rem 0.65rem;
   border-radius: 0.5rem;
   background: var(--color-info-soft);
   color: var(--color-info);
+}
+
+.message__system-bubble > .message__text {
+  min-width: 0;
 }
 
 .message__steering-header {
@@ -723,6 +729,17 @@ async function copyAssistantMarkdown(): Promise<void> {
   align-items: center;
   gap: 0.4rem;
   margin-bottom: 0.4rem;
+}
+
+.message__steering-header .message__notice-btn {
+  flex-shrink: 1;
+  max-width: 100%;
+}
+
+.message__notice-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .message__notice-text {

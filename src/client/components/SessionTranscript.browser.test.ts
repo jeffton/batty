@@ -142,6 +142,115 @@ for (const width of [390, 1280]) {
   });
 }
 
+test.each([393, 1280])("report sender names fit the subagent drawer at %ipx", async (width) => {
+  const mobile = width === 393;
+  const page = await browser.newPage({
+    viewport: { width, height: 852 },
+    isMobile: mobile,
+    hasTouch: mobile,
+  });
+  const remote = {
+    sessionId: "remote:e90cdf41-28a4-4f4e-a913-735f4552eaf7:100048",
+    name: "Agent 100048 · e90cdf41-28a4-4f4e-a913-735f4552eaf7",
+  };
+  const local = { sessionId: "50", name: "Agent 50" };
+  try {
+    await fixtureOperation(server, page, "session.watch", ({ sessionId }) => {
+      const messages: UiMessage[] =
+        sessionId === "42"
+          ? [remote, local].map((sender, index) => ({
+              id: String(index + 1),
+              timestamp: index,
+              role: "custom",
+              customType: "batty-runtime-notice:subagent",
+              transferKind: "report",
+              steeringSender: { kind: "agent", ...sender },
+              text: "Review complete",
+            }))
+          : [
+              {
+                id: "1",
+                timestamp: 1,
+                role: "assistant",
+                turnPhase: "final",
+                blocks: [{ type: "text", text: `Worker transcript: ${sessionId}` }],
+              },
+            ];
+      const state: SessionState = {
+        id: sessionId,
+        sessionId,
+        workspaceId: "fixture",
+        cwd: "/fixture",
+        thinkingLevel: "off",
+        availableThinkingLevels: ["off"],
+        isStreaming: false,
+        pendingMessageCount: 0,
+        updatedAt: 0,
+        contextTokens: null,
+        contextWindow: null,
+        contextPercent: null,
+        totalMessageCount: messages.length,
+        hasMoreMessages: false,
+        activeTools: [],
+        isSubagentSession: true,
+        messages,
+      };
+      return {
+        value: {},
+        events: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "reset", state });
+          },
+        }),
+      };
+    });
+    await page.goto(url);
+    await state(page, "steering-senders");
+    const opener = page.getByRole("button", { name: "Open session: Agent 42", exact: true });
+    await opener.first().click();
+    const drawer = page.locator(".subagent-session-popover:popover-open");
+    const transcript = drawer.locator(".transcript");
+    const layout = (element: Element) => ({
+      client: element.clientWidth,
+      scroll: element.scrollWidth,
+    });
+    for (const { name } of [remote, local]) {
+      const button = transcript.getByRole("button", { name: `Open session: ${name}`, exact: true });
+      await button.waitFor();
+      const bounds = await button.boundingBox();
+      const card = await button.locator("xpath=ancestor::article").boundingBox();
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(card!.x + card!.width);
+      expect(await button.getAttribute("title")).toBe(name);
+      const label = button.getByText(name, { exact: true });
+      expect(await label.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(
+        "ellipsis",
+      );
+      expect(await label.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe(
+        "nowrap",
+      );
+      const dimensions = await label.evaluate(layout);
+      expect(dimensions.scroll > dimensions.client).toBe(mobile && name === remote.name);
+      expect((await button.locator("svg").boundingBox())!.width).toBe(22);
+    }
+    const scroll = await transcript.evaluate(layout);
+    expect(scroll.scroll).toBeLessThanOrEqual(scroll.client);
+    expect(scroll.client).toBeLessThanOrEqual(width);
+
+    const remoteButton = transcript.getByRole("button", { name: `Open session: ${remote.name}` });
+    if (mobile) await remoteButton.tap();
+    else {
+      await remoteButton.focus();
+      await page.keyboard.press("Enter");
+    }
+    const nested = drawer.filter({ hasText: `Worker transcript: ${remote.sessionId}` });
+    await nested.getByText(`Worker transcript: ${remote.sessionId}`, { exact: true }).waitFor();
+    await nested.getByRole("button", { name: "Close subagent transcript" }).click();
+    expect(await drawer.count()).toBe(1);
+  } finally {
+    await page.close();
+  }
+});
+
 test.each([false, true])(
   "a report opens the checked-in worker diff next to its attachment (nested=%s)",
   async (nested) => {

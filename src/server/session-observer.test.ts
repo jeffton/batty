@@ -250,7 +250,7 @@ test("deferred progress streams without a stored commit and window rollover pres
     expect(
       emit.mock.calls.some(([packet]) => JSON.stringify(packet).includes('"text":"immediate"')),
     ).toBe(true);
-    // The watched window shrinks to 50 after rollover. Its contents are only an
+    // The watched window retains only the latest entry. Its contents are an
     // invalidation signal; catch-up still starts from the browser's own cursor.
     observer.advance(
       {

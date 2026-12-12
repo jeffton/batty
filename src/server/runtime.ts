@@ -53,7 +53,7 @@ import {
 } from "./runtime-notices";
 import { projectProviderImages } from "./provider-images";
 import { createHistoryIndex } from "./history-index";
-import { readTurnFileChanges } from "./agent-turn-file-changes";
+import type { ReportRange } from "./agent-turn-file-changes";
 import { createMemorySearch } from "./memory-search";
 import { conversationPolicy } from "./conversation-policy";
 import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
@@ -619,6 +619,7 @@ export class Runtime {
           : [],
       ),
     );
+    const reports: ReportRange[] = [];
     for (const source of await this.historyIndex.transferReceipts(conversationId, [
       ...notices.keys(),
     ])) {
@@ -663,12 +664,13 @@ export class Runtime {
         String(source.callerId) === sessionId
       ) {
         message.transferKind = "report";
-        await this.attachReportFileChanges(
-          message,
+        const childId = Number(sessionId) as ConversationId;
+        const range = await this.historyIndex.workerReportRange(
           conversationId,
-          Number(sessionId) as ConversationId,
+          childId,
           source.requestId.slice("batty-progress:".length),
         );
+        if (range) reports.push({ messageId: message.id, childId, ...range });
       } else if (
         (action === "batty-report" &&
           source.taskKind === "batty.delivery" &&
@@ -712,25 +714,14 @@ export class Runtime {
       }
       message.steeringSender = this.localTransferSender(sessionId);
     }
-  }
-
-  private async attachReportFileChanges(
-    message: Extract<UiMessage, { role: "custom" }>,
-    parentId: ConversationId,
-    childId: ConversationId,
-    taskId: string,
-  ) {
-    const range = await this.historyIndex.workerReportRange(parentId, childId, taskId);
-    if (!range) return;
-    const fileChanges = await readTurnFileChanges((cursor) =>
-      this.storage.scanEntries({ conversationId: childId, ...range }, 200, cursor, context),
-    );
-    if (!fileChanges.length) return;
-    const presentation = message.data?.runtimePresentation as MessagePresentation | undefined;
-    message.data = {
-      ...message.data,
-      runtimePresentation: { ...presentation, fileChanges },
-    };
+    for (const [id, fileChanges] of await this.historyIndex.reportFileChanges(reports)) {
+      const message = notices.get(id)!;
+      const presentation = message.data?.runtimePresentation as MessagePresentation | undefined;
+      message.data = {
+        ...message.data,
+        runtimePresentation: { ...presentation, fileChanges },
+      };
+    }
   }
 
   private async attachClientIds(conversationId: ConversationId, messages: UiMessage[]) {

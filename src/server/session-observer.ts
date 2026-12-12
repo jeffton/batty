@@ -187,6 +187,7 @@ export function observeSession(
         },
       },
       BACKGROUND_CONTEXT,
+      { min: 1, max: 1 },
     )
     .then((observation) => {
       detachConversation = () => observation.detach();

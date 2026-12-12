@@ -26,7 +26,7 @@ export const SessionMemory = defineDoc<{
   snapshot: MemorySnapshot;
 }>({
   kind: "batty.session-memory",
-  checkpointWhen: () => false,
+  checkpointWhen: () => true,
   version: 1,
   scope: "conversation",
   history: "latest",
@@ -63,7 +63,7 @@ export type MemoryRebuild = {
 };
 export const MemoryMaintenanceDoc = defineDoc<{ generation: number; settled: number }>({
   kind: "batty.memory-maintenance",
-  checkpointWhen: () => false,
+  checkpointWhen: () => true,
   version: 1,
   scope: "conversation",
   history: "latest",

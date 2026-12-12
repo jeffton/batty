@@ -69,6 +69,62 @@ test("FTS backfill checkpoints survive reopen, filter noise/tools, preserve orig
   }
 });
 
+test("legacy FTS backfill preserves recall across gaps, cutoffs and conversations", async () => {
+  const db = await openNodeSqliteDatabase(":memory:");
+  try {
+    let search = await createMemorySearch(db);
+    await search.append(1, 0, [
+      leaf("Evergreen original detail"),
+      leaf("NO_REPLY", "talk"),
+      leaf("Evergreen tool secret", "echo"),
+      leaf(" "),
+    ]);
+    await search.append(2, 0, [leaf("Evergreen other conversation")]);
+    await search.append(1, 4, [
+      leaf("Evergreen visible note", "note"),
+      leaf("Evergreen older answer", "talk"),
+      leaf("NO_REPLY", "talk"),
+      leaf("Evergreen at cutoff"),
+    ]);
+    const recall = (before: number) => search.recall(1, "evergreen", [], before, new Set([4]));
+    const original = await recall(23);
+    expect(original.terms).toEqual(["evergreen"]);
+    expect(original.text.match(/^\d+\+1\|/gm)).toEqual(["5+1|", "0+1|"]);
+    expect(original.text).toContain("Evergreen older answer");
+    expect(original.text).toContain("Evergreen original detail");
+    expect((await search.search(1, { query: "original" }))[0]).toEqual({
+      id: 0,
+      date: leaf("").date,
+      kind: "user",
+      snippet: "Evergreen [original] detail",
+    });
+
+    await db.exec("DROP TABLE batty_memory_recall_docs");
+    search = await createMemorySearch(db);
+    expect(await recall(23)).toEqual(original);
+    await search.append(1, 8, [leaf("Evergreen new original")]);
+    search = await createMemorySearch(db);
+    expect(await recall(23)).toEqual(original);
+    expect((await recall(25)).text.match(/^\d+\+1\|/gm)).toEqual(["8+1|", "7+1|", "5+1|", "0+1|"]);
+    expect((await search.recall(2, "evergreen", [], 20, new Set())).text).toContain(
+      "Evergreen other conversation",
+    );
+    const ordinals = await db.all<{ original_id: number; ordinal: number }>(
+      `SELECT original_id, ordinal FROM batty_memory_recall_docs
+       WHERE conversation = 1 ORDER BY original_id`,
+    );
+    expect(ordinals.map(({ original_id, ordinal }) => [original_id, ordinal])).toEqual([
+      [0, 1],
+      [4, 2],
+      [5, 3],
+      [7, 4],
+      [8, 5],
+    ]);
+  } finally {
+    await db.close();
+  }
+});
+
 test("memory lifecycle indexes original history and exposes search to workers in every workspace", async () => {
   const dir = await mkdtemp(join(tmpdir(), "batty-search-runtime-"));
   const db = await openNodeSqliteDatabase(join(dir, "runtime.sqlite"));

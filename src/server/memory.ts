@@ -254,27 +254,15 @@ export function createMemory(config: MemoryConfig, models: Models) {
   }
   async function syncTo(maximum: number, context: Context) {
     await load(context);
-    const ranges: { min: EntryId; max: EntryId }[] = [];
+    const range = {
+      order: "ascending" as const,
+      minEntryId: (index.cursor + 1) as EntryId,
+      maxEntryId: maximum as EntryId,
+    };
     let cursor;
     do {
-      const page = await main.entries(
-        { minEntryId: (index.cursor + 1) as EntryId, maxEntryId: maximum as EntryId },
-        500,
-        cursor,
-        context,
-      );
-      if (page.items.length) ranges.push({ min: page.items.at(-1)!.id, max: page.items[0]!.id });
-      cursor = page.next;
-    } while (cursor);
-    // Storage scans newest-first. Replay bounded pages oldest-first without retaining the entire raw archive.
-    for (const range of ranges.reverse()) {
-      const page = await main.entries(
-        { minEntryId: range.min, maxEntryId: range.max },
-        500,
-        undefined,
-        context,
-      );
-      for (const entry of [...page.items].reverse()) {
+      const page = await main.entries(range, 500, cursor, context);
+      for (const entry of page.items) {
         const projected = projectEntry(entry);
         await main.commit(async (tx) => {
           const draft = await tx.doc(Index, main.id);
@@ -292,7 +280,8 @@ export function createMemory(config: MemoryConfig, models: Models) {
         index.cursor = entry.id;
         await releaseTrackers();
       }
-    }
+      cursor = page.next;
+    } while (cursor);
   }
   async function recordMemoryCall(call: MemoryCall) {
     try {

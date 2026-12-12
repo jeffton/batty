@@ -1,5 +1,5 @@
 import type { UserMessage } from "@earendil-works/pi-ai";
-import type { SubmissionId } from "@earendil-works/pi-durable";
+import { LiveDoc, type SubmissionId } from "@earendil-works/pi-durable";
 import { RpcError, rpcRegistry, type RpcContext } from "../shared/rpc";
 import type {
   OwnerInputs,
@@ -203,7 +203,9 @@ export function createSessionOperations(
         files,
         config.baseUrl,
       );
-      const wasBusy = (await runtime.state("main", undefined, false)).isStreaming;
+      const wasBusy = Boolean(
+        (await runtime.harness.snapshot(LiveDoc, runtime.main.id, context))?.run,
+      );
       const text: PresentedUserText = {
         type: "text",
         text: [parsed.text, attachments.text].filter(Boolean).join("\n\n"),

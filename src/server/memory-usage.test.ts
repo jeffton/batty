@@ -2,8 +2,56 @@ import { expect, test } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
-import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { createRegistry, defineDoc, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createMemory } from "./memory";
+import { MemoryUsageDoc } from "./memory-usage";
+import { MemoryMaintenanceDoc, SessionMemory } from "./memory-documents";
+
+test("a cold OptChat aggregate update preserves accumulated state without replaying prior deltas", async () => {
+  const db = await openNodeSqliteDatabase(":memory:");
+  const storage = await SqliteStorage.open(db);
+  const harness = await Harness.open(
+    storage,
+    { models: createModels(), registry: createRegistry() },
+    context,
+  );
+  try {
+    const main = await harness.root(context);
+    const oldUsage = defineDoc({ ...MemoryUsageDoc.definition, checkpointWhen: () => false });
+    for (let i = 0; i < 40; i++)
+      await main.commit(async (tx) => {
+        (await tx.doc(oldUsage, main.id)).incremental.attempts++;
+        (await tx.doc(MemoryMaintenanceDoc, main.id)).settled++;
+        (await tx.doc(SessionMemory, main.id)).boundary++;
+        await tx.appendEntry(main.id, { kind: "batty.memory-call", data: { attempt: i } });
+      }, context);
+    const cold = () =>
+      (harness as Harness & { unloadDocuments(): Promise<void> }).unloadDocuments();
+    await cold();
+    await main.commit(async (tx) => {
+      (await tx.doc(MemoryUsageDoc, main.id)).incremental.attempts++;
+    }, context);
+    await cold();
+    expect((await harness.snapshot(MemoryUsageDoc, main.id, context))?.incremental.attempts).toBe(
+      41,
+    );
+    expect((await harness.snapshot(MemoryMaintenanceDoc, main.id, context))?.settled).toBe(40);
+    expect((await harness.snapshot(SessionMemory, main.id, context))?.boundary).toBe(40);
+    expect(
+      await db.get(`SELECT count(*) AS n FROM document_revisions r JOIN documents d ON d.id=r.document_id
+      WHERE d.kind IN ('batty.memory-usage','batty.memory-maintenance','batty.session-memory')`),
+    ).toEqual({ n: 3 });
+    expect(
+      (await main.entries({}, 100, undefined, context)).items.filter(
+        (entry) => entry.kind === "batty.memory-call",
+      ),
+    ).toHaveLength(40);
+  } finally {
+    await harness.close(context);
+  }
+});
 
 const usage = {
   input: 10,

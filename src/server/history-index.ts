@@ -1,6 +1,7 @@
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
 import { DeliveryRecord, progressReportKey } from "./orchestration-history";
+import { readReportFileChanges, type ReportRange } from "./agent-turn-file-changes";
 interface TransferReceipt {
   entry: number;
   requestId: string;
@@ -214,6 +215,23 @@ export async function createHistoryIndex(db: SqliteDatabase) {
         progressReportKey(taskId),
       );
       if (row?.remote === null) return { minEntryId: row.minEntryId, maxEntryId: row.maxEntryId };
+    },
+    reportFileChanges(reports: ReportRange[]) {
+      return readReportFileChanges(reports, async (childId, from, to, limit) => {
+        // Only answer boundaries and file mutations can affect a report. Retain the
+        // full-record projection so packed mutations pass through the diff codec.
+        const rows = await db.all<{ record: string }>(
+          `SELECT e.record FROM entries e WHERE e.conversation_id = ?
+            AND e.id BETWEEN ? AND ?
+            AND (instr(e.record, '"battyFileChanges"') OR instr(e.record, '"stopReason"'))
+            ORDER BY e.id LIMIT ?`,
+          childId,
+          from,
+          to,
+          limit,
+        );
+        return rows.map(({ record }) => JSON.parse(record) as EntryRecord);
+      });
     },
     async clientIds(
       conversationId: number,

@@ -3,6 +3,9 @@ import { isMemoryNoise, type MemoryLeaf } from "./memory";
 
 export type MemorySearchOptions = { query: string; limit?: number; includeTools?: boolean };
 type Hit = { id: number; date: string; kind: MemoryLeaf["kind"]; snippet: string };
+type RankedHit = Hit & { rowid: number };
+const recallKinds: MemoryLeaf["kind"][] = ["user", "talk", "note"];
+const recallKindFilter = `kind IN (${recallKinds.map((kind) => `'${kind}'`).join(", ")})`;
 const words = (text: string) =>
   text
     .toLowerCase()
@@ -13,15 +16,42 @@ const quote = (term: string) => `"${term}"`;
 
 // A disposable read index of immutable original projections, never summaries.
 export async function createMemorySearch(db: SqliteDatabase) {
-  await db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS batty_memory_search USING fts5(
-    text, conversation UNINDEXED, original_id UNINDEXED, date UNINDEXED, kind UNINDEXED,
-    tokenize = 'unicode61 remove_diacritics 2'
-  );
-  CREATE VIRTUAL TABLE IF NOT EXISTS batty_memory_vocabulary USING fts5vocab(batty_memory_search, 'row');
-  CREATE VIRTUAL TABLE IF NOT EXISTS batty_memory_terms USING fts5vocab(batty_memory_search, 'instance');
-  CREATE TABLE IF NOT EXISTS batty_memory_search_cursor (
-    conversation INTEGER PRIMARY KEY, next_id INTEGER NOT NULL
-  ) STRICT;`);
+  await db.transaction(async (tx) => {
+    await tx.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS batty_memory_search USING fts5(
+      text, conversation UNINDEXED, original_id UNINDEXED, date UNINDEXED, kind UNINDEXED,
+      tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS batty_memory_vocabulary USING fts5vocab(batty_memory_search, 'row');
+    CREATE VIRTUAL TABLE IF NOT EXISTS batty_memory_terms USING fts5vocab(batty_memory_search, 'instance');
+    CREATE TABLE IF NOT EXISTS batty_memory_search_cursor (
+      conversation INTEGER PRIMARY KEY, next_id INTEGER NOT NULL
+    ) STRICT;`);
+    if (await tx.get("SELECT 1 FROM sqlite_schema WHERE name = 'batty_memory_recall_docs'")) return;
+    await tx.exec(`CREATE TABLE batty_memory_recall_docs (
+      fts_rowid INTEGER PRIMARY KEY, conversation INTEGER NOT NULL,
+      original_id INTEGER NOT NULL, ordinal INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO batty_memory_recall_docs
+      SELECT rowid, conversation, CAST(original_id AS INTEGER),
+        row_number() OVER (PARTITION BY conversation ORDER BY CAST(original_id AS INTEGER))
+      FROM batty_memory_search WHERE ${recallKindFilter};
+    CREATE INDEX batty_memory_recall_by_original
+      ON batty_memory_recall_docs(conversation, original_id, ordinal);`);
+  });
+
+  const eligibleBefore = async (
+    tx: Pick<SqliteDatabase, "get">,
+    conversation: number,
+    before: number,
+  ) =>
+    (
+      await tx.get<{ ordinal: number }>(
+        `SELECT ordinal FROM batty_memory_recall_docs WHERE conversation = ? AND original_id < ?
+       ORDER BY original_id DESC LIMIT 1`,
+        conversation,
+        before,
+      )
+    )?.ordinal ?? 0;
 
   async function variants(term: string) {
     // Only whole-word prefix relationships, at most three extra characters.
@@ -63,12 +93,12 @@ export async function createMemorySearch(db: SqliteDatabase) {
     const groups = await Promise.all(terms.map(variants));
     const join = any ? " OR " : " AND ";
     const query = async (expression: string) =>
-      db.all<Hit>(
-        `SELECT CAST(original_id AS INTEGER) AS id, date, kind,
+      db.all<RankedHit>(
+        `SELECT rowid, CAST(original_id AS INTEGER) AS id, date, kind,
         snippet(batty_memory_search, 0, '[', ']', ' … ', 48) AS snippet
        FROM batty_memory_search WHERE batty_memory_search MATCH ? AND conversation = ?
        AND CAST(original_id AS INTEGER) < ?
-       ${includeTools ? "" : "AND kind IN ('user', 'talk', 'note')"}
+       ${includeTools ? "" : `AND ${recallKindFilter}`}
        ORDER BY bm25(batty_memory_search), CAST(original_id AS INTEGER) DESC LIMIT ?`,
         expression,
         conversation,
@@ -115,16 +145,25 @@ export async function createMemorySearch(db: SqliteDatabase) {
             )
           )?.next_id ?? 0;
         if (cursor !== start) throw new Error("Memory search checkpoint changed");
+        let ordinal = await eligibleBefore(tx, conversation, start);
         for (const [offset, leaf] of leaves.entries()) {
           if (!leaf.text.trim() || isMemoryNoise(leaf)) continue;
+          const originalId = start + offset;
           await tx.run(
             "INSERT INTO batty_memory_search(text, conversation, original_id, date, kind) VALUES (?, ?, ?, ?, ?)",
             leaf.text,
             conversation,
-            start + offset,
+            originalId,
             leaf.date,
             leaf.kind,
           );
+          if (recallKinds.includes(leaf.kind))
+            await tx.run(
+              "INSERT INTO batty_memory_recall_docs VALUES (last_insert_rowid(), ?, ?, ?)",
+              conversation,
+              originalId,
+              ++ordinal,
+            );
         }
         await tx.run(
           `INSERT INTO batty_memory_search_cursor VALUES (?, ?) ON CONFLICT(conversation) DO UPDATE SET next_id = excluded.next_id`,
@@ -140,7 +179,9 @@ export async function createMemorySearch(db: SqliteDatabase) {
       const limit = options.limit ?? 8;
       if (!Number.isInteger(limit) || limit < 1 || limit > 20)
         throw new Error("Search limit must be 1–20");
-      return ranked(conversation, terms, limit, options.includeTools);
+      return (await ranked(conversation, terms, limit, options.includeTools)).map(
+        ({ id, date, kind, snippet }) => ({ id, date, kind, snippet }),
+      );
     },
     async recall(
       conversation: number,
@@ -164,9 +205,9 @@ export async function createMemorySearch(db: SqliteDatabase) {
       const frequenciesFor = (terms: string[]) =>
         db.all<{ term: string; doc: number }>(
           `SELECT v.term, count(DISTINCT v.doc) AS doc FROM batty_memory_terms v
-         JOIN batty_memory_search f ON f.rowid = v.doc
-         WHERE v.term IN (${terms.map(() => "?").join(",")}) AND f.conversation = ?
-         AND CAST(f.original_id AS INTEGER) < ? AND f.kind IN ('user', 'talk', 'note') GROUP BY v.term`,
+         CROSS JOIN batty_memory_recall_docs d ON d.fts_rowid = v.doc
+         WHERE v.term IN (${terms.map(() => "?").join(",")}) AND d.conversation = ?
+         AND d.original_id < ? GROUP BY v.term`,
           ...terms,
           conversation,
           cutoff,
@@ -195,11 +236,7 @@ export async function createMemorySearch(db: SqliteDatabase) {
           if (documents.length) vocabulary.push({ term: item.term, doc: Math.max(...documents) });
         }
       }
-      const total = (await db.get<{ count: number }>(
-        "SELECT count(*) AS count FROM batty_memory_search WHERE conversation = ? AND CAST(original_id AS INTEGER) < ? AND kind IN ('user', 'talk', 'note')",
-        conversation,
-        cutoff,
-      ))!.count;
+      const total = await eligibleBefore(db, conversation, cutoff);
       // Rarity is a weight, not an admission threshold: a common noun can
       // complete a specific topic just as well as a rare word.
       const scored = vocabulary
@@ -244,15 +281,16 @@ export async function createMemorySearch(db: SqliteDatabase) {
         // Protect terms whose hits get crowded out of the combined OR query.
         ...currentTerms.map((term) => retrieve([term], 8)),
       ]);
-      const hits = new Map<number, Hit>();
+      const hits = new Map<number, RankedHit>();
       for (const hit of [...currentHits, ...contextHits, ...individualHits.flat()])
         // Prefer the multi-term current-query excerpt over context or single-word snippets.
         if (!visible.has(hit.id) && !hits.has(hit.id)) hits.set(hit.id, hit);
       if (!hits.size) return { terms, text: "" };
+      const rowids = [...hits.values()].map((hit) => hit.rowid);
       const rows = await db.all<Hit>(
-        `SELECT CAST(original_id AS INTEGER) AS id, date, kind, text AS snippet FROM batty_memory_search WHERE conversation = ? AND CAST(original_id AS INTEGER) IN (${[...hits.keys()].map(() => "?").join(",")}) AND kind IN ('user', 'talk', 'note')`,
-        conversation,
-        ...hits.keys(),
+        `SELECT CAST(original_id AS INTEGER) AS id, date, kind, text AS snippet
+         FROM batty_memory_search WHERE rowid IN (${rowids.map(() => "?").join(",")})`,
+        ...rowids,
       );
       const groups = new Map(
         await Promise.all(terms.map(async (term) => [term, await variants(term)] as const)),

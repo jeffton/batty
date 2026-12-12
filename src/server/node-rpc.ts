@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
+import { setImmediate as yieldToIO } from "node:timers/promises";
 import type { TaskId } from "@earendil-works/pi-durable";
 import { RpcError, rpcRegistry, type RpcHandler, type RpcReply } from "../shared/rpc";
 import {
@@ -20,7 +21,7 @@ import type { RemoteConnectionCredentials } from "./remote-access";
 import type { RemoteWorkers, RemoteWorkerSummary } from "./remote-workers";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { DeliveryRecord } from "./orchestration-history";
-import { OrchestrationDoc } from "./orchestration-state";
+import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
 import { observeSession } from "./session-observer";
 import { rpcEvents, splitByteStream } from "../shared/rpc";
 import type { TranscriptImages } from "./transcript-images";
@@ -70,23 +71,30 @@ async function* fileParts(
     yield { fieldname: `file-${index++}`, stream };
 }
 
-async function catalog(remotes: RemoteWorkers) {
+async function catalog(remotes: RemoteWorkers, signal: AbortSignal, ids?: string[]) {
   const workers: RemoteWorkerSummary[] = [];
   let cursor: string | undefined;
+  let offset = 0;
+  if (ids?.length === 0) return workers;
   do {
-    const result = await remotes.runtime.orchestration.queryWorkers({
-      action: "list",
-      status: "all",
-      limit: 100,
-      ...(cursor ? { cursor } : {}),
-    });
-    const page = JSON.parse((result.output as Array<{ text: string }>)[0]!.text) as {
+    signal.throwIfAborted();
+    const limit = 100;
+    const result = await remotes.runtime.orchestration.queryWorkers(
+      { action: "list", status: "all", limit, cursor },
+      {
+        ids: ids?.slice(offset, offset + limit),
+        latestEntryId: (id) => remotes.runtime.latestEntryId(id),
+      },
+    );
+    const page = JSON.parse(result.output[0]!.text) as {
       workers: RemoteWorkerSummary[];
       nextCursor?: string;
     };
     workers.push(...page.workers);
     cursor = page.nextCursor;
-  } while (cursor);
+    offset += limit;
+    if (cursor || (ids && offset < ids.length)) await yieldToIO();
+  } while (cursor || (ids && offset < ids.length));
   return workers;
 }
 
@@ -252,7 +260,9 @@ export function createNodeRpcHandler(
       events: rpcEvents(call.signal, (emit, signal, fail) => {
         let dirty = true;
         let forced = true;
-        let workerRegistry: string | undefined;
+        let changed = new Set<string>();
+        let registry: Map<string, string> | undefined;
+        const summaries = new Map<string, RemoteWorkerSummary>();
         let flushing = false;
         const flush = async () => {
           if (flushing || signal.aborted) return;
@@ -262,23 +272,30 @@ export function createNodeRpcHandler(
               dirty = false;
               const force = forced;
               forced = false;
+              const ids = changed;
+              changed = new Set();
               const state = (await runtime.harness.snapshot(OrchestrationDoc, context))!;
-              const registry = JSON.stringify([
-                state.mainId,
-                Object.values(state.workers).map(({ id, workspaceId, active, startedAtMs }) => [
-                  id,
-                  workspaceId,
-                  active,
-                  startedAtMs,
-                ]),
-              ]);
-              // Cron definitions, join bookkeeping and delivery receipts share the
-              // orchestration document, but do not change the worker catalog.
-              if (!force && registry === workerRegistry) continue;
-              const workers = await catalog(remotes);
+              const next = new Map(
+                Object.values(state.workers).map(
+                  ({ id, workspaceId, active, startedAtMs }) =>
+                    [String(id), JSON.stringify([workspaceId, active, startedAtMs])] as const,
+                ),
+              );
+              if (registry) {
+                for (const [id, value] of next) if (registry.get(id) !== value) ids.add(id);
+                for (const id of registry.keys()) if (!next.has(id)) ids.add(id);
+                if (!ids.size && !force) continue;
+              }
+              const workers = await catalog(remotes, signal, registry ? [...ids] : undefined);
+              for (const worker of workers) {
+                summaries.set(worker.sessionId, worker);
+                ids.delete(worker.sessionId);
+              }
+              for (const id of ids) summaries.delete(id);
+              registry = next;
+              if (signal.aborted) return;
               authorizeNode(remotes, connection);
-              await emit({ workers });
-              workerRegistry = registry;
+              await emit({ workers: [...summaries.values()] });
             }
           } catch (error) {
             if (!signal.aborted) fail(error);
@@ -289,16 +306,17 @@ export function createNodeRpcHandler(
         const observation = runtime.harness.observeCommits({
           advance(publication) {
             for (const change of publication.changes) {
-              // Wake joins and command-receipt recovery even if the worker summary is unchanged.
-              if (
-                (change.type === "document" && change.record.kind === "batty.worker") ||
-                (change.type === "task" &&
-                  (change.value.kind === "batty.delivery" ||
-                    change.value.kind === "batty.node-command") &&
-                  change.value.state.status === "terminal")
-              ) {
-                forced = true;
+              if (change.type === "document" && change.record.kind === WorkerDoc.definition.kind) {
+                changed.add(String(change.conversationId));
                 dirty = true;
+              } else if (change.type === "task" && change.value.state.status === "terminal") {
+                if (change.value.kind === "batty.delivery") {
+                  changed.add((change.value.input as { workerId: string }).workerId);
+                  dirty = true;
+                } else if (change.value.kind === "batty.node-command") {
+                  forced = true;
+                  dirty = true;
+                }
               } else if (
                 change.type === "document" &&
                 change.record.kind === OrchestrationDoc.definition.kind

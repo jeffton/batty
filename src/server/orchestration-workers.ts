@@ -99,6 +99,11 @@ export type WorkerCommandContext = Pick<
   steeringPeer?: AuthenticatedSteeringPeer;
 };
 
+export interface WorkerCatalogQuery {
+  ids?: string[];
+  latestEntryId: (id: ConversationId) => Promise<number | undefined>;
+}
+
 function missingWorker(id: string) {
   return Object.assign(
     new Error(`Subagent session ${id} not found. Start a new subagent instead.`),
@@ -234,26 +239,28 @@ export function createWorkers(
     args: WorkerCommand,
     api: Pick<WorkerCommandContext, "conversationId" | "snapshot" | "commit" | "remoteAssignment">,
     ctx: Context,
+    catalog?: WorkerCatalogQuery,
   ) => {
     const state = await api.snapshot(OrchestrationDoc, ctx);
     if (args.action === "inspect" && !args.sessionId) throw new Error("inspect requires sessionId");
     const cursor = args.cursor ? (JSON.parse(args.cursor) as Cursor) : undefined;
     const history = args.status === "all";
     const page =
-      args.action === "list" && history
+      args.action === "list" && history && !catalog?.ids
         ? await api.commit(
             (tx) => tx.scanConversations({ order: "descending" }, args.limit ?? 50, cursor),
             ctx,
           )
         : undefined;
     const ids =
-      args.action !== "list"
+      catalog?.ids ??
+      (args.action !== "list"
         ? [args.sessionId!]
         : page
           ? page.items.map((item) => String(item.id))
           : Object.keys(state?.workers ?? {})
               .filter((id) => cursor?.after === undefined || Number(id) < Number(cursor.after))
-              .sort((a, b) => Number(b) - Number(a));
+              .sort((a, b) => Number(b) - Number(a)));
     // Preload only archive seeds outside the transaction. Authorization,
     // workspace and output pointers are read together under the mutation line.
     const seeds = new Map<string, NonNullable<typeof state>["workers"][string]>();
@@ -286,7 +293,9 @@ export function createWorkers(
           ...(task?.state.status === "terminal"
             ? {
                 terminalCursor: String(
-                  (await tx.scanEntries({ conversationId: candidate.id }, 1)).items[0]?.id ?? 0,
+                  (await (catalog
+                    ? catalog.latestEntryId(candidate.id)
+                    : tx.latestEntryId(candidate.id))) ?? 0,
                 ),
               }
             : {}),
@@ -881,7 +890,7 @@ export function createWorkers(
 
   return {
     command: workerTool.execute,
-    query(args: WorkerCommand, ctx: Context) {
+    query(args: WorkerCommand, ctx: Context, catalog?: WorkerCatalogQuery) {
       return queryWorkers(
         args,
         {
@@ -890,6 +899,7 @@ export function createWorkers(
           commit: (fn, context) => services.main.commit(fn, context),
         },
         ctx,
+        catalog,
       );
     },
     Anchor,

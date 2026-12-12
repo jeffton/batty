@@ -156,8 +156,10 @@ export function createOrchestration(
     extension,
     nodeCommand: nodeCommands.execute,
     nodeAssignmentSessions: nodeCommands.assignmentSessions,
-    queryWorkers: (args: import("./orchestration-workers").WorkerCommand) =>
-      workers.query(args, context),
+    queryWorkers: (
+      args: import("./orchestration-workers").WorkerCommand,
+      catalog?: import("./orchestration-workers").WorkerCatalogQuery,
+    ) => workers.query(args, context, catalog),
     remoteJoinTask: RemoteJoin,
     setRemoteWorkers(value: import("./orchestration-state").RemoteWorkerService) {
       remoteWorkers = value;

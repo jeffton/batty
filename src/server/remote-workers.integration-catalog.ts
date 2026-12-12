@@ -64,6 +64,8 @@ export function registerRemoteWorkerCatalogTests() {
       expect(historical[0]!.status).toBe("completed");
       const historicalId = historical[0]!.sessionId;
 
+      const reads = vi.spyOn(remote.runtime.storage, "scanEntries");
+      const cursor = vi.spyOn(remote.runtime, "latestEntryId");
       await connect(local, remote);
       await eventually(
         async () =>
@@ -73,6 +75,12 @@ export function registerRemoteWorkerCatalogTests() {
         "historical worker discovery",
       );
       expect(remote.sessionStreams).toHaveLength(0);
+      expect(cursor).toHaveBeenCalledWith(Number(historicalId));
+      expect(
+        reads.mock.calls.some(([query]) => String(query.conversationId) === historicalId),
+      ).toBe(false);
+      reads.mockRestore();
+      cursor.mockRestore();
       const streamsFor = (id: string) =>
         remote.sessionStreams.filter((stream) => stream.url === `node.session.watch:${id}`);
       const owner = createSessionOperations(local.runtime, {

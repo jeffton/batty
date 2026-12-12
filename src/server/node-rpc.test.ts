@@ -22,8 +22,15 @@ test("catalog bookkeeping does not rescan history; lifecycle and report wakeups 
     workspaceId: "work",
     status: index === 0 ? "running" : "completed",
   }));
-  const queryPage = async ({ cursor }: { cursor?: string }) => {
+  let yielded = false;
+  const queryPage = async ({ cursor }: { cursor?: string }, { ids }: { ids?: string[] }) => {
+    if (ids) {
+      expect(ids).toEqual(["2"]);
+      return { output: [{ text: JSON.stringify({ workers: [summaries[0]] }) }] };
+    }
     const offset = Number(cursor ?? 0);
+    if (!offset) setImmediate(() => (yielded = true));
+    else expect(yielded).toBe(true);
     return {
       output: [
         {
@@ -78,35 +85,44 @@ test("catalog bookkeeping does not rescan history; lifecycle and report wakeups 
     worker.active = "task-2";
     orchestration();
     await reader.read();
-    expect(queryWorkers).toHaveBeenCalledTimes(102);
+    expect(queryWorkers).toHaveBeenCalledTimes(52);
 
     // Explicit reports can have an unchanged summary but wake a pending join.
-    changed([{ type: "document", record: { kind: "batty.worker" } }]);
+    changed([{ type: "document", conversationId: 2, record: { kind: "batty.worker" } }]);
     await reader.read();
-    expect(queryWorkers).toHaveBeenCalledTimes(153);
+    expect(queryWorkers).toHaveBeenCalledTimes(53);
 
     summaries[0]!.status = "completed";
-    changed([{ type: "task", value: { kind: "batty.delivery", state: { status: "terminal" } } }]);
+    changed([
+      {
+        type: "task",
+        value: { kind: "batty.delivery", input: { workerId: "2" }, state: { status: "terminal" } },
+      },
+    ]);
     expect((await reader.read()).value).toEqual({ workers: summaries });
-    expect(queryWorkers).toHaveBeenCalledTimes(204);
+    expect(queryWorkers).toHaveBeenCalledTimes(54);
 
     const blocked = Promise.withResolvers<void>();
     const entered = Promise.withResolvers<void>();
-    queryWorkers.mockImplementationOnce(async (input) => {
+    queryWorkers.mockImplementationOnce(async (input, catalog) => {
       entered.resolve();
       await blocked.promise;
-      return queryPage(input);
+      return queryPage(input, catalog);
     });
     worker.active = "task-3";
     orchestration();
     await entered.promise;
     // A report arrives while the first page is still being read. Its forced
     // wakeup must survive the in-flight registry refresh, even without a diff.
-    changed([{ type: "document", record: { kind: "batty.worker" } }]);
+    changed([{ type: "document", conversationId: 2, record: { kind: "batty.worker" } }]);
     blocked.resolve();
     await reader.read();
     await reader.read();
-    expect(queryWorkers).toHaveBeenCalledTimes(306);
+    expect(queryWorkers).toHaveBeenCalledTimes(56);
+
+    queryWorkers.mockResolvedValueOnce({ output: [{ text: JSON.stringify({ workers: [] }) }] });
+    changed([{ type: "document", conversationId: 2, record: { kind: "batty.worker" } }]);
+    expect((await reader.read()).value).toEqual({ workers: summaries.slice(1) });
   } finally {
     controller.abort();
     await reader.cancel();

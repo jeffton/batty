@@ -332,6 +332,10 @@ export class Runtime {
     return runtime;
   }
 
+  latestEntryId(id: ConversationId) {
+    return this.historyIndex.latestEntry(id);
+  }
+
   async conversation(id: string): Promise<Conversation> {
     const conversation =
       id === "main"

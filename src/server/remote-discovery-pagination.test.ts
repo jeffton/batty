@@ -202,7 +202,7 @@ test("inspect exposes a faulted assignment's concrete error without hiding its p
         outcome: { status: "faulted", error: { message: "prepareAgent exploded" } },
       },
     }),
-    scanEntries: async () => ({ items: [] }),
+    latestEntryId: async () => 55,
   };
   const workers = createWorkers({} as never, undefined as never);
   const result = await workers.command(
@@ -216,6 +216,7 @@ test("inspect exposes a faulted assignment's concrete error without hiding its p
   );
   expect(JSON.parse((result.output as Array<{ text: string }>)[0]!.text)).toMatchObject({
     status: "faulted",
+    terminalCursor: "55",
     error: "prepareAgent exploded",
     latest: { kind: "report", text: "earlier progress" },
   });

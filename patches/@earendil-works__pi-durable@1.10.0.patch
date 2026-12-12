@@ -1,8 +1,8 @@
 diff --git a/dist/codemode/codemode.d.ts b/dist/codemode/codemode.d.ts
-index 7cf835d76303eb3a316d76cc9693a8c3d1e60663..732bb17bc2352bc6a55f376fa2b77d5b8ecbd2b9 100644
+index 3f0a436a1a3cb9319283126ae3be2ed29a81d573..20a5ab56b26aa2489dd362b9a063decacaaf6e20 100644
 --- a/dist/codemode/codemode.d.ts
 +++ b/dist/codemode/codemode.d.ts
-@@ -147,6 +147,12 @@ export type CodemodeToolInput = Static<typeof codemodeSchema>;
+@@ -146,6 +146,12 @@ export type CodemodeToolInput = Static<typeof codemodeSchema>;
  export type CodemodeToolOptions = {
      /** Runs the scripts: `CodemodeSandbox` on Node, `RemoteCodemodeSandbox` on Cloudflare. */
      readonly sandbox: CodemodeSandboxBase;
@@ -16,10 +16,10 @@ index 7cf835d76303eb3a316d76cc9693a8c3d1e60663..732bb17bc2352bc6a55f376fa2b77d5b
      readonly inlineBudget?: number;
      /** Give scripts `models.*`: the model catalog, classifiers, and image generation. Default true. */
 diff --git a/dist/codemode/codemode.js b/dist/codemode/codemode.js
-index b002cc3a7f34758190abfa07ca0871758b04d233..054a597a270b21f99a0ec8fc414392041400ee9b 100644
+index 576da316e1ed6de603d15c8d9656fbd1369341d4..772d8f853f6c4ffa86a7333b71927d4b867adbbb 100644
 --- a/dist/codemode/codemode.js
 +++ b/dist/codemode/codemode.js
-@@ -211,8 +211,8 @@ class CodemodeCall {
+@@ -213,8 +213,8 @@ class CodemodeCall {
                  return { kind: "done", done: copyJson(run.result) };
              const rerun = run.start !== undefined;
              if (run.start === undefined) {
@@ -30,7 +30,7 @@ index b002cc3a7f34758190abfa07ca0871758b04d233..054a597a270b21f99a0ec8fc41439204
                  run.start = {
                      version: CODEMODE_MODULE_VERSION,
                      startedAt: now,
-@@ -350,6 +350,7 @@ class CodemodeCall {
+@@ -354,6 +354,7 @@ class CodemodeCall {
                  message: `Additional nested calls with truncated output: ${omitted}.`,
              });
          const formatted = await formatResult(result, {
@@ -38,7 +38,7 @@ index b002cc3a7f34758190abfa07ca0871758b04d233..054a597a270b21f99a0ec8fc41439204
              generatedImages: this.generatedImages,
              wallMs: this.api.now() - this.start.startedAt,
              maxOutputTokens: this.start.maxOutputTokens,
-@@ -373,7 +374,7 @@ class CodemodeCall {
+@@ -377,7 +378,7 @@ class CodemodeCall {
                  return run.result;
              run.result = copyJson(tool, { omitUndefinedProperties: true });
              if (writes !== undefined && (Object.keys(writes.set).length > 0 || writes.delete.length > 0)) {
@@ -47,16 +47,15 @@ index b002cc3a7f34758190abfa07ca0871758b04d233..054a597a270b21f99a0ec8fc41439204
                  for (const key of writes.delete)
                      delete store.values[key];
                  for (const [key, value] of Object.entries(writes.set))
-@@ -647,7 +648,7 @@ class CodemodeCall {
-         }
-         let result;
+@@ -656,6 +657,7 @@ class CodemodeCall {
          try {
--            result = await this.api.executeTool(call.name, args, this.context, { key: `c${call.id}` });
-+            result = await this.api.executeTool(call.name, args, this.context, { key: `c${call.id}`, progress: false });
+             result = await this.api.executeTool(call.name, args, this.context, {
+                 key: `c${call.id}`,
++                progress: false,
+                 ...(namespace === undefined ? {} : { namespace }),
+             });
          }
-         finally {
-             if (model)
-@@ -661,6 +662,12 @@ class CodemodeCall {
+@@ -672,6 +674,12 @@ class CodemodeCall {
              this.noteTruncation(call, result.diagnostics);
          const outcome = outcomeOf(call.name, structured, result);
          this.finishRow(call.id, outcome, result);
@@ -69,7 +68,7 @@ index b002cc3a7f34758190abfa07ca0871758b04d233..054a597a270b21f99a0ec8fc41439204
          return outcome;
      }
      /** The script made a tool call: its row appears, running, also while it waits to launch. */
-@@ -671,7 +678,7 @@ class CodemodeCall {
+@@ -682,7 +690,7 @@ class CodemodeCall {
          const name = call.name.startsWith(CODEMODE_INTERNAL_PREFIX)
              ? call.name.slice(CODEMODE_INTERNAL_PREFIX.length)
              : call.name;
@@ -135,13 +134,13 @@ index a3b43dff65f73927f288e84478acc4f2d7d1fb7c..1a79f3f273f73e7c2e8f4238c55b7e7b
          cut = candidates.find((candidate) => candidate >= index) ?? candidates.at(-1);
 diff --git a/dist/harness/external-turn.js b/dist/harness/external-turn.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a6de48a13
+index 0000000000000000000000000000000000000000..90b7387301a08d03c5220b49935c8682c3dca0ec
 --- /dev/null
 +++ b/dist/harness/external-turn.js
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,181 @@
 +import { copyJson } from "@earendil-works/chord/json";
 +import { errorMessage } from "../errors.js";
-+import { LiveDoc, PROGRESS_COMMIT } from "./live.js";
++import { LiveDoc } from "./live.js";
 +import { PartialChanges } from "./partial-changes.js";
 +import { closeSignal } from "./scheduler.js";
 +
@@ -150,7 +149,7 @@ index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a
 +    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 +});
 +
-+export function externalRunId(taskId, attempt) {
++function externalRunId(taskId, attempt) {
 +    return `${taskId}-${attempt}`;
 +}
 +
@@ -164,151 +163,13 @@ index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a
 +}
 +
 +export async function executeExternalTurn(runtime, adapter, request, context, runTool) {
-+    const { conversationId, taskId } = runtime;
-+    const { attempt, checkpoint, ...input } = request;
-+    const { model, thinkingLevel, cwd } = input;
-+    let content = [];
-+    let changes = new PartialChanges();
-+    let pending;
-+    let timer;
-+    let publishing;
-+    let paused = false;
-+    let closed = false;
-+    let dirty = false;
-+    let boundary;
-+    let ordinal = 0;
-+    let usage = zeroUsage();
-+    const timestamp = runtime.now();
-+
-+    const message = (stopReason, extra = {}) => ({
-+        role: "assistant", api: "external-harness", provider: model.provider, model: model.modelId,
-+        thinkingLevel, timestamp, stopReason, content: content.map((item) => ({ ...item })),
-+        usage: zeroUsage(), ...extra,
-+    });
-+    function schedule() {
-+        if (closed || paused || !dirty || timer !== undefined || publishing !== undefined)
-+            return;
-+        timer = runtime.setTimer(publish, runtime.settings.progress.partialIntervalMs);
-+    }
-+    function publish() {
-+        timer = undefined;
-+        dirty = false;
-+        const partial = message("stop");
-+        const delta = changes.take(partial);
-+        publishing = runtime.commit(async (tx) => {
-+            const live = await tx.doc(LiveDoc, conversationId);
-+            live.generation ??= { attempt };
-+            changes.commit(live.generation, partial, delta);
-+        }, context, PROGRESS_COMMIT).catch((error) => {
-+            if (!runtime.signal.aborted)
-+                runtime.report(error);
-+        }).finally(() => {
-+            publishing = undefined;
-+            schedule();
-+        });
-+    }
-+    async function pause() {
-+        paused = true;
-+        timer?.();
-+        timer = undefined;
-+        await publishing;
-+    }
-+    function appendText(delta, kind) {
-+        if (boundary !== undefined || runtime.signal.aborted)
-+            return;
-+        const type = kind === "thought" ? "thinking" : "text";
-+        const last = content.at(-1);
-+        if (last?.type === type)
-+            last[type] += delta;
-+        else
-+            content.push({ type, [type]: delta });
-+        changes.observe({ type: type + "_delta", contentIndex: content.length - 1, delta });
-+        dirty = true;
-+        schedule();
-+    }
-+    function enqueue(event) {
-+        const dispatched = (pending ?? Promise.resolve()).then(event);
-+        const clear = () => {
-+            if (pending === settled)
-+                pending = undefined;
-+        };
-+        const settled = dispatched.then(clear, clear);
-+        pending = settled;
-+        return dispatched;
-+    }
-+    const emitText = (delta, kind = "message") => {
-+        if (closed || delta === "")
-+            return;
-+        if (pending === undefined)
-+            appendText(delta, kind);
-+        else
-+            enqueue(() => appendText(delta, kind));
-+    };
-+    const callTool = (name, args, signal) => {
-+        if (closed || boundary !== undefined)
-+            return Promise.reject(new Error("External agent turn ended"));
-+        return enqueue(async () => {
-+            try {
-+                runtime.signal.throwIfAborted();
-+                signal?.throwIfAborted();
-+                if (boundary !== undefined || closed)
-+                    throw new Error("External agent turn ended");
-+                await pause();
-+                const call = { type: "toolCall", id: `external-${taskId}-${++ordinal}`, name,
-+                    arguments: copyJson(args) };
-+                const assistant = message("toolUse");
-+                assistant.content.push(call);
-+                content = [];
-+                changes = new PartialChanges();
-+                dirty = false;
-+                const outcome = await runTool(assistant, call, signal);
-+                if (outcome.endsRound)
-+                    boundary = outcome;
-+                return { result: outcome.result, terminate: outcome.endsRound };
-+            }
-+            finally {
-+                paused = false;
-+                schedule();
-+            }
-+        });
-+    };
-+    let first;
-+    await runtime.commit(async (tx) => {
-+        const live = await tx.doc(LiveDoc, conversationId);
-+        first = live.run?.first;
-+        live.generation = { attempt, message: message("stop") };
-+        return { status: "running", checkpoint: { ...checkpoint, externalStarted: true } };
-+    }, context);
-+    let completed;
-+    let failure;
-+    try {
-+        completed = await adapter.run({
-+            ...input, first, conversationId, taskId, runId: externalRunId(taskId, attempt), cursor: 0,
-+            recovering: false, signal: runtime.signal, stopSignal: runtime.signal,
-+            applyEvent: notReplayable, emitText, callTool,
-+            setUsage: (measured) => { usage = measured; },
-+        });
-+    }
-+    catch (error) {
-+        failure = errorMessage(error);
-+    }
-+    finally {
-+        closed = true;
-+        await pending;
-+        await pause();
-+    }
-+    runtime.signal.throwIfAborted();
-+    if (boundary !== undefined)
-+        return { boundary };
-+    return externalResult(cwd, message, usage, completed, failure);
-+}
-+
-+export async function executeReplayableExternalTurn(runtime, adapter, request, context, runTool) {
 +    const { conversationId, taskId, signal } = runtime;
 +    const { attempt, checkpoint, ...input } = request;
 +    const { model, thinkingLevel, cwd } = input;
 +    const recovering = checkpoint.externalReplay !== undefined;
-+    let state = checkpoint.externalReplay;
++    const live = await runtime.snapshot(LiveDoc, conversationId, context);
++    let state = checkpoint.externalReplay ?? { cursor: 0, timestamp: runtime.now() };
++    let content = recovering ? live.generation?.message?.content ?? [] : [];
 +
 +    const persist = async (change, next) => {
 +        await runtime.commit(async (tx) => {
@@ -317,20 +178,18 @@ index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a
 +        }, context);
 +        state = next;
 +    };
-+    if (!recovering) {
-+        const live = await runtime.snapshot(LiveDoc, conversationId, context);
-+        const first = live.run?.first;
-+        await persist(async (tx) => {
-+            (await tx.doc(LiveDoc, conversationId)).generation = { attempt };
-+        }, { cursor: 0, timestamp: runtime.now(), ...(first === undefined ? {} : { first }) });
-+    }
-+    const live = await runtime.snapshot(LiveDoc, conversationId, context);
-+    let content = live.generation?.message?.content ?? [];
 +    const message = (stopReason, extra = {}) => ({
 +        role: "assistant", api: "external-harness", provider: model.provider, model: model.modelId,
 +        thinkingLevel, timestamp: state.timestamp, stopReason, content: content.map((item) => ({ ...item })),
 +        usage: zeroUsage(), ...extra,
 +    });
++    if (!recovering) {
++        const first = live.run?.first;
++        if (first !== undefined) state.first = first;
++        await persist(async (tx) => {
++            (await tx.doc(LiveDoc, conversationId)).generation = { attempt, message: message("stop") };
++        }, state);
++    }
 +    let boundary = state.receipt?.endsRound ? state.receipt : undefined;
 +    if (state.receipt?.interrupted !== undefined)
 +        return { interrupted: state.receipt.interrupted };
@@ -354,6 +213,7 @@ index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a
 +        if (state.pending !== undefined && (event.type !== "tool" || event.callId !== state.pending.callId))
 +            throw new Error(`External turn event ${seq} does not match the admitted tool`);
 +        if (event.type === "tool") {
++            if (state.pending === undefined) toolSignal?.throwIfAborted();
 +            const call = {
 +                type: "toolCall", id: `external-${taskId}-${attempt}-${seq}`, name: event.name,
 +                arguments: copyJson(event.args),
@@ -409,7 +269,6 @@ index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a
 +            ...input, conversationId, taskId, runId: externalRunId(taskId, attempt), first: state.first,
 +            cursor: state.cursor, pendingEventSeq: state.pending?.seq, boundaryEventSeq: boundary?.seq,
 +            recovering, signal, stopSignal: stop.signal, applyEvent,
-+            emitText: useReplay, setUsage: useReplay, callTool: useReplay,
 +        });
 +    }
 +    catch (error) {
@@ -443,14 +302,6 @@ index 0000000000000000000000000000000000000000..6d6a2b291b33fe24d6d91bdf76fb229a
 +        throw new Error(receipt.interrupted);
 +    const result = (await runtime.entry(receipt.entry, context)).model[0];
 +    return { result, terminate: receipt.endsRound, entry: receipt.entry };
-+}
-+
-+function notReplayable() {
-+    throw new Error("This external runner does not use ordered events");
-+}
-+
-+function useReplay() {
-+    throw new Error("Use applyEvent to commit ordered external events");
 +}
 +
 +function externalResult(cwd, message, usage, completed, failure) {
@@ -518,7 +369,7 @@ index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8
      compacted?: TaskId<CompactionResult>;
      model: ModelRef;
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0982ffa3e 100644
+index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb797ac889 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -6,7 +6,8 @@ import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.j
@@ -526,7 +377,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
  import { addTools, agentHooks, sectionExtension } from "./agent.js";
  import { CompactionTask, compactionPolicy, createCompaction, estimateContext, selectCut } from "./compaction.js";
 -import { applyBoundary, hasQueuedReset, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
-+import { cleanupExternalTurn, executeExternalTurn, executeReplayableExternalTurn } from "./external-turn.js";
++import { cleanupExternalTurn, executeExternalTurn } from "./external-turn.js";
 +import { applyBoundary, hasQueuedReset, InboxDoc, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
  import { cutOffCount, cutOffTooOften, endRun, LiveDoc, PROGRESS_COMMIT, salvageable, } from "./live.js";
  import { PartialChanges } from "./partial-changes.js";
@@ -643,7 +494,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
          const polled = deferredOf(checkpoint);
          if (polled !== undefined)
              await cancelDeferred(runtime, polled, context);
-@@ -333,6 +360,176 @@ export const GenerationTask = defineTask({
+@@ -333,6 +360,154 @@ export const GenerationTask = defineTask({
          }, context);
      },
  });
@@ -656,8 +507,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
 +    const offered = new Set(tools.map((tool) => tool.name));
 +    const previousAnswer = view.entries.findLast((entry) => entry.model?.some((part) => part.role === "assistant"))
 +        ?.model.findLast((part) => part.role === "assistant");
-+    const execute = adapter.replayable ? executeReplayableExternalTurn : executeExternalTurn;
-+    const result = await execute(runtime, adapter, {
++    const result = await executeExternalTurn(runtime, adapter, {
 +        attempt, checkpoint, cutoff, model, thinkingLevel, cwd, tools, messages, previousAnswer, head: view.head?.id,
 +        externalContinuation: task.input.externalContinuation,
 +    }, context, (message, call, signal, replay) => externalTool(runtime, message, call, {
@@ -684,9 +534,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
 +
 +async function externalTool(runtime, message, call, { offered, restartOnImage, signal, replay }, context) {
 +    const { conversationId } = runtime;
-+    if (replay === undefined)
-+        signal?.throwIfAborted();
-+    const admission = replay?.pending === undefined
++    const admission = replay.pending === undefined
 +        ? await admitExternalTool(runtime, message, call, offered, replay, context)
 +        : { ...replay.pending };
 +    const { assistant, tool } = admission;
@@ -716,14 +564,10 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
 +            live.tools[0].entry = entry;
 +            admission.entry = entry;
 +        };
-+        if (replay === undefined)
-+            await runtime.commit(append, context);
-+        else
-+            await replay.save(append, admission);
++        await replay.save(append, admission);
 +    }
 +    const committed = await runtime.entry(entry, context);
-+    if (replay !== undefined && (interruptedTool(failureReason) ||
-+        committed.data?.diagnostics?.some(({ code }) => interruptedTool(code)))) {
++    if (interruptedTool(failureReason) || committed.data?.diagnostics?.some(({ code }) => interruptedTool(code))) {
 +        return {
 +            seq: replay.seq, callId: replay.callId, entry, assistant, tool, terminate: false, endsRound: false,
 +            interrupted: `Tool ${call.name} was interrupted and may have partially run`,
@@ -742,9 +586,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
 +        (control?.addTools?.length ?? 0) > 0 || (maxTurns !== undefined && live.run.turns >= maxTurns) ||
 +        inbox.items.some((item) => item.mode !== "followUp") ||
 +        (restartOnImage === true && result.content.some((part) => part.type === "image"));
-+    return replay === undefined
-+        ? { result, assistant, tool, terminate: taskTerminates, endsRound }
-+        : { seq: replay.seq, callId: replay.callId, entry, assistant, tool, terminate: taskTerminates, endsRound };
++    return { seq: replay.seq, callId: replay.callId, entry, assistant, tool, terminate: taskTerminates, endsRound };
 +}
 +
 +function interruptedTool(code) {
@@ -754,13 +596,13 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
 +async function admitExternalTool(runtime, message, call, offered, replay, context) {
 +    const { conversationId, taskId } = runtime;
 +    await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
-+    const admission = replay === undefined ? {} : { seq: replay.seq, callId: replay.callId };
-+    const append = async (tx) => {
++    const admission = { seq: replay.seq, callId: replay.callId };
++    await replay.save(async (tx) => {
 +        const live = await tx.doc(LiveDoc, conversationId);
 +        const assistant = (await appendAssistant(tx, conversationId, message)).id;
 +        const unoffered = offered ? undefined : true;
 +        const tool = await createToolTask(tx, runtime, assistant, call.id, unoffered,
-+            replay === undefined ? { abandonOnRestart: true } : undefined);
++            { abandonOnRestart: !runtime.externalTurn.replayable });
 +        live.tools = [{ callId: call.id, name: call.name, taskId: tool, status: "pending", ...(unoffered ? { unoffered } : {}) }];
 +        delete live.generation;
 +        if (live.run?.taskId === taskId) {
@@ -768,11 +610,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
 +            live.run.first ??= assistant;
 +        }
 +        Object.assign(admission, { assistant, tool });
-+    };
-+    if (replay === undefined)
-+        await runtime.commit(append, context);
-+    else
-+        await replay.save(append, admission);
++    }, admission);
 +    return admission;
 +}
 +
@@ -783,20 +621,11 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
 +        if (asked !== undefined)
 +            prepareHookTasks(runtime, asked.tasks, prepared);
 +    });
-+    if (replay !== undefined) {
-+        const pending = { ...admission, entry };
-+        await replay.save(async (tx) => {
-+            pending.tasks = await createHookTasks(tx, runtime, prepared);
-+        }, pending);
-+        return pending.tasks;
-+    }
-+    let tasks = [];
-+    if (prepared.length > 0) {
-+        await runtime.commit(async (tx) => {
-+            tasks = await createHookTasks(tx, runtime, prepared, { abandonOnRestart: true });
-+        }, context);
-+    }
-+    return tasks;
++    const pending = { ...admission, entry };
++    await replay.save(async (tx) => {
++        pending.tasks = await createHookTasks(tx, runtime, prepared, { abandonOnRestart: !runtime.externalTurn.replayable });
++    }, pending);
++    return pending.tasks;
 +}
 +
 +async function interruptExternal(runtime, context, detail = "The host stopped during the external agent turn; its effects may have partially run") {
@@ -820,7 +649,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
  /** The calls `callIds` of the assistant entry, in the given order. */
  async function readCalls(runtime, assistant, callIds, context) {
      const message = (await runtime.entry(AssistantEntry, assistant, context))?.model?.[0];
-@@ -340,8 +537,8 @@ async function readCalls(runtime, assistant, callIds, context) {
+@@ -340,8 +515,8 @@ async function readCalls(runtime, assistant, callIds, context) {
      return callIds.flatMap((id) => calls.filter((call) => call.id === id).slice(0, 1));
  }
  /** A tool task for call `callId`, owned by the generation; `unoffered` for a call to a tool its request did not offer. */
@@ -831,7 +660,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
  }
  /**
   * Which threshold compaction preparation starts before its request (spec §8.3): `blocking` above
-@@ -873,10 +1070,10 @@ function prepareHookTasks(runtime, requests, prepared) {
+@@ -873,10 +1048,10 @@ function prepareHookTasks(runtime, requests, prepared) {
          throw new AggregateError(rejected, `${rejected.length} hook task requests were rejected`);
  }
  /** Create the tasks hooks asked for, prepared by `prepareHookTasks()`, as children of the generation. */
@@ -844,7 +673,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
      }
      return tasks;
  }
-@@ -995,7 +1192,7 @@ async function roundSlots(runtime, context) {
+@@ -995,7 +1170,7 @@ async function roundSlots(runtime, context) {
   * (`turn_limit`), end it at a queued reset, or hand it to the next generation at the `postTools` boundary, in the
   * handoff's new context when there is one (spec §8.5).
   */
@@ -853,7 +682,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
      const conversationId = runtime.conversationId;
      const controls = new Map();
      const outcomes = await runtime.outcomes(tools, context);
-@@ -1065,7 +1262,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1065,7 +1240,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
                  delete live.nestedTools;
                  if (live.run?.taskId === runtime.taskId)
                      live.run.inputs.push(...users);
@@ -863,7 +692,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..5dc090ccdbc0ca9e22afc83481441cb0
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1092,8 +1290,9 @@ export async function startRun(tx, conversationId, live, run, options) {
+@@ -1092,8 +1268,9 @@ export async function startRun(tx, conversationId, live, run, options) {
          delete live.runFailure;
  }
  /** A generation owned by its conversation. */
@@ -928,19 +757,19 @@ index 64e6e6e8761cab44477f2477028851b64a03c475..76c962577c6c30a7919db2c2b5db0b6d
                  return models();
              },
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
-index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5ad8129fc 100644
+index 9851ba7bee013b2edc3e0f6c3f8e166db36be9c7..27e71ef4b596d7c5cf926b0db3867c1d906a7e10 100644
 --- a/dist/harness/tool.js
 +++ b/dist/harness/tool.js
-@@ -101,7 +101,7 @@ export const ToolTask = defineTask({
-                 return reject(runtime, task.input, call, tool, invalid(validated.error), context);
-             // Strict JSON: repair may set optional properties to undefined, which the slot and checkpoint cannot hold.
-             const final = copyJson(validated.args, { omitUndefinedProperties: true });
--            await commitIntent(runtime, { phase: "execute", arguments: final, replay: tool.replay ?? "unsafe" }, context);
-+            await commitIntent(runtime, { phase: "execute", arguments: final, replay: replayPolicy(tool, final) }, context);
-             await run(runtime, task.input, call, tool, final, {}, context);
-         },
-         /**
-@@ -124,7 +124,7 @@ export const ToolTask = defineTask({
+@@ -111,7 +111,7 @@ export const ToolTask = defineTask({
+             const intent = {
+                 phase: "execute",
+                 arguments: final,
+-                replay: tool.replay ?? "unsafe",
++                replay: replayPolicy(tool, final),
+                 ...renamed(task.input, call),
+             };
+             await commitIntent(runtime, intent, context);
+@@ -137,7 +137,7 @@ export const ToolTask = defineTask({
              const intent = {
                  phase: "execute",
                  arguments: args,
@@ -948,8 +777,8 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5
 +                replay: replayPolicy(tool, args),
                  ...(wake === undefined ? {} : { wake }),
                  ...(checkpoint === undefined ? {} : { checkpoint }),
-             };
-@@ -139,7 +139,7 @@ export const ToolTask = defineTask({
+                 ...(resolved === undefined ? {} : { tool: resolved }),
+@@ -153,7 +153,7 @@ export const ToolTask = defineTask({
              if (cutOffTooOften(task, runtime))
                  return endCutOff(runtime, task, call, context);
              const tool = await resolveTool(runtime, task.input, call.name, context);
@@ -958,7 +787,7 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5
                  // The rerun reports from scratch: clear what the interrupted attempt published, and show the slot running with
                  // the arguments it runs with again, as the deferred commit that showed them may have been lost with the crash.
                  // A woken run keeps the details and diagnostics earlier runs left, as a park does.
-@@ -163,7 +163,7 @@ export const ToolTask = defineTask({
+@@ -177,7 +177,7 @@ export const ToolTask = defineTask({
                  await cancel(runtime, task.input, call, tool, args, checkpoint, context);
              const message = `Tool ${call.name} was interrupted and may have partially run`;
              // `failed` records cancellation intent, so the call's owned conversations, left unsupervised, are aborted.
@@ -967,7 +796,7 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5
              // Not cut off too often (checked above), so the hooks run.
              await settleFromSlot(runtime, task.input, call, { tool }, ending, "interrupted", message, context);
          },
-@@ -368,12 +368,15 @@ function validate(tool, call, args) {
+@@ -437,12 +437,15 @@ function validate(tool, call, args) {
          return { kind: "invalid", error: errorMessage(error) };
      }
  }
@@ -984,7 +813,7 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5
      let returned;
      let ending = COMPLETED;
      // Execution time of this attempt, for a record without `startedAt` (`settle()`).
-@@ -428,7 +431,7 @@ async function run(runtime, input, call, tool, args, resumed, context) {
+@@ -498,7 +501,7 @@ async function run(runtime, input, call, tool, args, resumed, context) {
   * Start a run of the tool's code. A woken run adds to the details and diagnostics earlier runs left in the slot (spec
   * suspendable §4.2), so it starts from them; a nested call without progress keeps none there.
   */
@@ -993,7 +822,7 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5
      const limits = outputLimits(tool);
      const streams = input.kind === "model" || input.progress !== false;
      const live = resumed.wake !== undefined && streams
-@@ -446,7 +449,7 @@ async function startAttempt(runtime, input, call, tool, resumed, context) {
+@@ -516,7 +519,7 @@ async function startAttempt(runtime, input, call, tool, resumed, context) {
      const admissions = [];
      // A caller that can rerun reattaches to its nested calls and child tasks after a restart; any other caller never
      // resumes, so they are abandoned (`TaskOptions.abandonOnRestart`).
@@ -1002,16 +831,16 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5
      /** Default keys: the order of this attempt's calls, so a rerun that calls in the same order reattaches. */
      let sequence = 0;
      /** This attempt's commit of the `MADE_NESTED_CALLS` memo. */
-@@ -620,7 +623,7 @@ async function park(runtime, input, call, tool, args, returned, attempt, context
+@@ -690,7 +693,7 @@ async function park(runtime, input, call, tool, args, returned, attempt, context
      const parked = {
          phase: "parked",
          arguments: args,
 -        replay: tool.replay ?? "unsafe",
 +        replay: replayPolicy(tool, args),
          ...(checkpoint === undefined ? {} : { checkpoint }),
+         ...renamed(input, call),
      };
-     const streams = input.kind === "model" || input.progress !== false;
-@@ -670,7 +673,7 @@ async function park(runtime, input, call, tool, args, returned, attempt, context
+@@ -741,7 +744,7 @@ async function park(runtime, input, call, tool, args, returned, attempt, context
  async function cancel(runtime, input, call, tool, args, checkpoint, context) {
      if (tool.cancel === undefined)
          return;
@@ -1020,35 +849,35 @@ index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..267b1d39d3f0378aa3fe269767d6d0d5
      const refused = () => {
          throw new Error(`Tool ${call.name} cannot start nested calls or tasks in cancel`);
      };
-@@ -909,7 +912,7 @@ async function settle(runtime, input, call, ending, result, context, measured) {
+@@ -981,7 +984,7 @@ async function settle(runtime, input, call, ending, result, context, executed) {
          const found = findSlot(live, runtime.taskId);
          let settled;
          if (input.kind === "nested") {
--            const nested = nestedResult(runtime.taskId, result, durationMs);
-+            const nested = nestedResult(runtime.taskId, result, durationMs, ending);
+-            const nested = nestedResult(runtime.taskId, result, durationMs, executed?.structured === true);
++            const nested = nestedResult(runtime.taskId, result, durationMs, executed?.structured === true, ending);
              if (nested.usage !== undefined)
                  await recordUsage(tx, conversationId, "tools", call.name, nested.usage);
              // The caller is never terminal before its owned nested calls, so its document is open; another task in it is a
-@@ -955,11 +958,12 @@ async function settle(runtime, input, call, ending, result, context, measured) {
+@@ -1027,11 +1030,12 @@ async function settle(runtime, input, call, ending, result, context, executed) {
  }
  /**
   * A nested call's result, as stored and returned: strict JSON, without `output`, which only the model reads, and
 - * without `control`, which only model-issued calls apply.
 + * with completed controls available to the owning tool but never applied automatically.
   */
--function nestedResult(taskId, result, durationMs) {
-+function nestedResult(taskId, result, durationMs, ending) {
+-function nestedResult(taskId, result, durationMs, structured) {
++function nestedResult(taskId, result, durationMs, structured, ending) {
      const nested = {
          taskId,
 +        control: ending.status === "completed" ? result.control : undefined,
          structuredOutput: result.structuredOutput,
+         structured: structured ? true : undefined,
          isError: result.isError ?? false,
-         details: result.details,
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffccb2f5335 100644
+index 3f8cb4c526574682416f8b6593a5836deb78d374..9dc0c38e04de9539695b8a595b43eff01b152f70 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
-@@ -15,6 +15,81 @@ export type ModelRef = {
+@@ -15,6 +15,77 @@ export type ModelRef = {
      readonly provider: string;
      readonly modelId: string;
  };
@@ -1102,17 +931,13 @@ index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffc
 +    readonly externalContinuation?: ExternalToolContinuation;
 +    readonly messages: readonly Message[];
 +    readonly tools: readonly Tool[];
-+    emitText(delta: string, kind?: "message" | "thought"): void;
-+    setUsage(usage: Usage): void;
-+    /** Run a normal, owned ToolTask. On `terminate`, stop the external process's turn promptly. */
-+    callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ExternalTurnToolReply>;
 +};
 +export type ExternalTurnRunner = {
 +    /** Replay a committed image tool result in the next prompt instead of returning it over tool transport. */
 +    readonly restartOnImage?: boolean;
 +    /** Rejoin an already-committed tool boundary after a host restart to confirm native session cancellation. */
 +    readonly resumeAfterImage?: boolean;
-+    /** This adapter uses ordered applyEvent calls and reattaches to the same turn after host shutdown. */
++    /** Reattach to the same turn after host shutdown instead of abandoning its pending tool calls. */
 +    readonly replayable?: boolean;
 +    /** Release the external turn after Pi commits its outcome; stop even an unattached turn on explicit abort. */
 +    cleanup?(runId: string, options: { stop: boolean }): Promise<void> | void;
@@ -1130,7 +955,7 @@ index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffc
  export type UserInput = UserMessage["content"];
  /**
   * The entry an input is placed as, instead of `pi.user`: an application kind, and data the transcript shows, such as its
-@@ -175,11 +250,12 @@ export type ToolExecutionResult<TDetails extends JsonValue = JsonValue> = {
+@@ -175,11 +246,12 @@ export type ToolExecutionResult<TDetails extends JsonValue = JsonValue> = {
  };
  /**
   * Result of a nested call, as `executeTool()` returns it. Programs read `structuredOutput`; the output for the model
@@ -1144,7 +969,7 @@ index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffc
      /**
       * The tool's value for programs. A tool with `structuredOutputSchema`: its validated `structuredOutput`, also on an
       * error result that has one; absent otherwise, and an error's text is then in an error diagnostic. A tool without:
-@@ -355,6 +431,8 @@ export type ToolRegistration<TParameters extends object = object, TDetails exten
+@@ -366,6 +438,8 @@ export type ToolRegistration<TParameters extends object = object, TDetails exten
      readonly namespace?: ToolNamespace;
      /** Whether an interrupted execution may rerun on recovery. Default `unsafe`. */
      readonly replay?: "safe" | "unsafe";
@@ -1153,7 +978,7 @@ index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffc
      /** Default: the settings' `toolExecution`. One sequential call makes its whole round sequential. */
      readonly executionMode?: ToolExecutionMode;
      /**
-@@ -735,6 +813,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
+@@ -752,6 +826,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
       * one, called at each use, so a host can replace its model configuration without reopening the Harness.
       */
      readonly models: Models | (() => Models);
@@ -1162,7 +987,7 @@ index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffc
      /**
       * How model requests identify the app to providers, merged field by field over `DEFAULT_HARNESS_IDENTITY`
       * (`{ attribution: PI_ATTRIBUTION }`, provider attribution to pi). It applies to every request through the Harness's
-@@ -1013,6 +1093,14 @@ export interface HookApi extends DocumentReader {
+@@ -1030,6 +1106,14 @@ export interface HookApi extends DocumentReader {
  export type HookResult<T> = T | undefined | Promise<T | undefined>;
  /** Hooks of the built-in generation task. */
  export interface GenerationHooks {
@@ -1177,7 +1002,7 @@ index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffc
      /** Before every request attempt, including recovery; the result is used for that request only. */
      beforeRequest(request: {
          readonly messages: readonly Message[];
-@@ -1133,6 +1221,14 @@ export interface ToolHooks {
+@@ -1150,6 +1234,14 @@ export interface ToolHooks {
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {
@@ -1193,15 +1018,15 @@ index 922c4cbe3add924a7c71a1170d3c6c92c93d2ba0..88eb53b164e7ab934797ee2c52786ffc
       * After range selection, before summarizing; the first decision wins. `entries` are the active entries the summary
       * replaces, the head marker first, and `messages` their model context, the summarizer's source; `firstKept` is the
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 01315042a755c9225fd17cf5d31442e51c8afe81..6025ecd4f8e28eea6470c32c33d46c8e14aafae6 100644
+index c89a7ae2ac851a1a3b1020be2532cd6179291dd2..ccbd4d8a46303a94c4433fbcfd4ff6be0cf70cc7 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -17,7 +17,7 @@ export type { TaskGraph, TaskGraphNode, TaskGraphState, TaskGraphWatch } from ".
  export { DURABLE_TELEMETRY_SCHEMA } from "./harness/telemetry.ts";
  export { NestedCallDoc, type NestedCallState, ToolTask, type ToolTaskCheckpoint, type ToolTaskInput, type ToolTaskResult, } from "./harness/tool.ts";
  export { ConversationTranscript, type ConversationTranscriptOptions, type EntryLoader, type TranscriptItem, type TranscriptView, } from "./harness/transcript.ts";
--export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
-+export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, ExternalAssistantMessage, ExternalTurnEvent, ExternalTurnRequest, ExternalTurnRunner, ExternalTurnToolReply, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
+-export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedCallOptions, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
++export type { AfterFailedRun, AfterToolsDecision, Agent, AgentChange, AgentState, AnyTask, CompactionHooks, CompactionPolicy, CompactionReason, CompactionResult, CompactionSettings, ContextView, Conversation, ConversationAbortOptions, ConversationCreateOptions, ConversationHandle, ConversationInit, ConversationRetryPolicy, ConversationStreamOptions, ConversationWatch, EnvTarget, Extension, ExternalAssistantMessage, ExternalTurnEvent, ExternalTurnRequest, ExternalTurnRunner, ExternalTurnToolReply, GenerationHooks, HarnessInspection, HarnessOptions, HarnessSettings, HookApi, HookRegistration, HookResult, HooksOf, HookTask, InputEntry, InputSubmissionDraft, ModelRef, NestedCallOptions, NestedToolCall, NestedToolExecutionResult, ProgressPolicy, PromptInput, PromptSection, QueueMode, Registry, RegistryReader, RegistrySnapshot, RunSummary, Settings, SettledSubmissionRecord, SettledTask, Submission, SubmissionDraft, TaskInspection, ToolControl, ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolHookCall, ToolHooks, ToolNamespace, ToolPark, ToolRegistration, UserInput, Wake, Wrap, YieldDecision, } from "./harness/types.ts";
  export { UsageDoc, type UsageState } from "./harness/usage.ts";
  export type { ConversationView, ConversationWindow } from "./harness/view.ts";
  export { createSession } from "./session/session.ts";

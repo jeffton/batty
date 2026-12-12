@@ -1,6 +1,6 @@
 # Codemode result lifecycle
 
-Pi Durable 1.9.1 owns the Code Mode script, replay journal, deterministic clock and random seed, nested tool tasks, cancellation and result commit. It writes the outcome and updates the rewindable `batty.codemode-store` document in one transaction. Reopening or forking a conversation keeps the original store history. Each child runs with its registered replay policy. An interrupted or restart-limited effect ends the script without committing its store writes; an unknown outcome is not safe to retry.
+Pi Durable owns the Code Mode script, replay journal, deterministic clock and random seed, nested tool tasks, cancellation and result commit. It writes the outcome and updates the rewindable `batty.codemode-store` document in one transaction. Reopening or forking a conversation keeps the original store history. Each child runs with its registered replay policy. An interrupted or restart-limited effect ends the script without committing its store writes; an unknown outcome is not safe to retry.
 
 Batty reads Pi’s caller-scoped receipts for the model’s images, file changes, worker links and turn controls. The same projection runs after recovery of a committed script result. Raw nested progress stays private to the script. The scheduler retires receipts when their owner settles. Host tools must respect cancellation; browser and shell tools also manage their external work.
 

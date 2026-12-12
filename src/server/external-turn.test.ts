@@ -13,6 +13,16 @@ import { Type } from "typebox";
 import { externalPrompt } from "./external-prompt";
 import { fixture, image, model, stopWhenAborted, submit } from "./external-turn-fixture";
 
+function events({ applyEvent }: ExternalTurnRequest) {
+  let seq = 0;
+  return {
+    text: (delta: string, kind: "message" | "thought" = "message") =>
+      applyEvent({ seq: ++seq, type: "text", delta, kind }),
+    tool: (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+      applyEvent({ seq: ++seq, type: "tool", callId: String(seq), name, args }, signal),
+  };
+}
+
 test("external turns get prepared context, write ordered native tool history and stream live", async () => {
   const calls: ExternalTurnRequest[] = [];
   const hooks: string[] = [];
@@ -56,20 +66,20 @@ test("external turns get prepared context, write ordered native tool history and
   const f = await fixture(
     async (request) => {
       calls.push(request);
+      const { text, tool: callTool } = events(request);
       if (calls.length > 1) {
-        request.emitText("Next answer");
+        await text("Next answer");
         return;
       }
-      request.emitText("Private thought", "thought");
-      request.emitText("Before tool");
+      await text("Private thought", "thought");
+      await text("Before tool");
       started.resolve();
       await Promise.race([finish.promise, stopWhenAborted(request.signal)]);
-      const pendingTool = request.callTool("echo", { value: "Hello" });
-      request.emitText("After call, ");
-      const tool = await pendingTool;
+      const tool = await callTool("echo", { value: "Hello" });
+      await text("After call, ");
       if (tool.result.isError) throw new Error(JSON.stringify(tool.result));
       expect(tool.result.content).toEqual([{ type: "text", text: "Hello" }, image]);
-      request.emitText("Answer");
+      await text("Answer");
       return {
         sessionId: "vendor-session",
         contextKey: "context-v1",
@@ -174,8 +184,15 @@ test.each(["continue", "await", "abort"] as const)(
       async (request) => {
         turns.push(request);
         if (turns.length === 1) {
+          await expect(
+            events(request).tool("capture", {}, AbortSignal.abort(cancelled)),
+          ).rejects.toBe(cancelled);
           const connection = new AbortController();
-          const { result, terminate } = await request.callTool("capture", {}, connection.signal);
+          const { result, terminate } = await events(request).tool(
+            "capture",
+            {},
+            connection.signal,
+          );
           if (!terminate || result.isError) {
             const error = new Error("Image boundary did not settle");
             receipt.reject(error);
@@ -192,7 +209,7 @@ test.each(["continue", "await", "abort"] as const)(
           request.model.modelId,
           request.cwd!,
         );
-        request.emitText("I saw the image");
+        await events(request).text("I saw the image");
       },
       [extension],
       false,
@@ -285,11 +302,12 @@ test("request projection cannot expose blocked tools or restore hidden tools", a
   let names: string[] = [];
   const outcomes: boolean[] = [];
   const f = await fixture(
-    async ({ tools, callTool, emitText }) => {
-      names = tools.map(({ name }) => name);
+    async (request) => {
+      const { tool: callTool, text } = events(request);
+      names = request.tools.map(({ name }) => name);
       for (const name of ["hidden", "introduced", "kept"])
         outcomes.push((await callTool(name, {})).result.isError);
-      emitText("Done");
+      await text("Done");
     },
     [extension],
   );
@@ -324,10 +342,10 @@ test("terminating native tool ends the turn even when cancelling the external ru
     async (request) => {
       requests.push(request);
       if (requests.length === 1) {
-        exit = await request.callTool("await_child", {});
+        exit = await events(request).tool("await_child", {});
         throw new Error("transport cancelled");
       }
-      request.emitText("Child result received");
+      await events(request).text("Child result received");
     },
     [extension],
   );
@@ -366,7 +384,9 @@ test("a queued steer reaches the successor turn at the native tool boundary", as
     ],
   });
   const f = await fixture(
-    async ({ messages, callTool, emitText }) => {
+    async (request) => {
+      const { messages } = request;
+      const { tool: callTool, text } = events(request);
       const input = JSON.stringify(
         messages.findLast((message) => message.role === "user")?.content,
       );
@@ -375,7 +395,7 @@ test("a queued steer reaches the successor turn at the native tool boundary", as
         ended = (await callTool("wait_for_steer", {})).terminate;
         throw new Error("cancelled for steer");
       }
-      emitText("Steered answer");
+      await text("Steered answer");
     },
     [extension],
   );
@@ -397,18 +417,20 @@ test("external main awaits through Batty and receives exactly one native subagen
   let received = 0;
   let joined = false;
   const f = await fixture(
-    async ({ messages, callTool, emitText, signal }) => {
+    async (request) => {
+      const { messages, signal } = request;
+      const { tool: callTool, text } = events(request);
       const input = JSON.stringify(
         messages.findLast((message) => message.role === "user")?.content,
       );
       if (input.includes("Child task")) {
         await Promise.race([finishChild.promise, stopWhenAborted(signal)]);
-        emitText("Unique child answer");
+        await text("Unique child answer");
         return;
       }
       if (input.includes("Unique child answer")) {
         received++;
-        emitText("Acknowledged child");
+        await text("Acknowledged child");
         delivered.resolve();
         return;
       }
@@ -448,7 +470,7 @@ test("recovering an interrupted external turn does not replay or reuse its previ
   const f = await fixture(async (request) => {
     invocations++;
     if (invocations === 1) {
-      request.emitText("Saved answer");
+      await events(request).text("Saved answer");
       return { sessionId: "old-vendor-session" };
     }
     if (invocations === 2) {
@@ -456,7 +478,7 @@ test("recovering an interrupted external turn does not replay or reuse its previ
       await stopWhenAborted(request.signal);
     }
     previous = request.previousAnswer;
-    request.emitText("New answer");
+    await events(request).text("New answer");
   });
   let state = await f.open();
   expect(await (await submit(state.main, "First")).wait(context)).toMatchObject({ status: "done" });
@@ -512,9 +534,9 @@ test("reopening discards external tool children before replaying their gates", a
     ],
   });
   const f = await fixture(
-    async ({ callTool }) => {
+    async (request) => {
       requests++;
-      await callTool("never_run", {});
+      await events(request).tool("never_run", {});
     },
     [extension],
   );
@@ -559,11 +581,11 @@ test("native stop aborts the external runner and its in-flight ToolTask", async 
     ],
   });
   const f = await fixture(
-    async ({ callTool, signal }) => {
+    async (request) => {
       try {
-        await callTool("wait", {});
+        await events(request).tool("wait", {});
       } finally {
-        turnAborted = signal.aborted;
+        turnAborted = request.signal.aborted;
       }
     },
     [extension],

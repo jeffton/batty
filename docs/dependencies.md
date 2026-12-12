@@ -1,3 +1,11 @@
+# Pi dependency review — 2026-12-12
+
+All eight direct Pi and Chord packages plus TUI and Telemetry use [1.10.0](https://github.com/earendil-works/pi/releases/tag/v1.10.0).
+
+- [Durable](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/CHANGELOG.md) migrates active `pi.tool` v4 tasks to v5 with optional namespace and resolved-name fields. SQLite schema 3 and `pi.live` v4 are unchanged. Finish running Code Mode v2 scripts before restarting: [v3](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/codemode/codemode.ts#L400-L447) cannot replay their uncommitted journals.
+- [Code Mode](https://github.com/earendil-works/pi/blob/v1.10.0/packages/codemode/CHANGELOG.md) resolves segmented tool names regardless of case. Durable can park calls to pending namespaces; waiting for a named `api()` lookup is a [CLI extension feature](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/extensions/codemode/execute.ts). Batty resolves MCP through the conversation's filtered registry before launching the script, including its initial `ALL_TOOLS` list. Neither the CLI's `reachesTools` change nor Chord's plugin build restrictions affect this path.
+- [Pi AI](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/CHANGELOG.md) includes GPT-6.3 Astra on OpenAI and Codex. The configured Codex effort list exposes low through max rather than offering minimal as an alias for low.
+
 # Pi dependency review — 2026-12-11
 
 All eight direct Pi and Chord packages and the indirect TUI and Telemetry packages use the official [Pi 1.9.1 release](https://github.com/earendil-works/pi/releases/tag/v1.9.1).

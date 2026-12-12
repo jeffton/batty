@@ -224,23 +224,6 @@ export class McpService {
     );
   }
 
-  async catalog(): Promise<
-    Array<{ tool: ToolRegistration; exposure: "direct" | "deferred" | "codemode" }>
-  > {
-    const tools = this.registrations(await this.connections());
-    const exposures = new Map<string, "direct" | "deferred" | "codemode">();
-    for (const connection of await this.connections())
-      for (const tool of connection.tools) {
-        const exposure = this.modules.core.getMcpToolExposure(connection.entry.config, tool.name);
-        if (exposure !== "hidden")
-          exposures.set(
-            `mcp__${connection.name}__${tool.name}`.replace(/[^A-Za-z0-9_]/g, "_"),
-            exposure,
-          );
-      }
-    return tools.map((tool) => ({ tool, exposure: exposures.get(tool.name)! }));
-  }
-
   async getStatus(): Promise<McpStatus> {
     const connections = await this.connections();
     const agentDir = stateDirPath(this.config.battyDir);

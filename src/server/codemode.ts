@@ -8,12 +8,8 @@ import {
   type Agent,
   type ToolExecutionApi,
   type ToolExecutionResult,
-  type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import {
-  createCodemodeExtension,
-  type CodemodeToolDetails,
-} from "@earendil-works/pi-durable/codemode";
+import { createCodemodeTool, type CodemodeToolDetails } from "@earendil-works/pi-durable/codemode";
 
 export const CodemodeStore = defineDoc<{ values: Record<string, JsonValue> }>({
   kind: "batty.codemode-store",
@@ -82,14 +78,14 @@ export function createCodemode(agent: (api: ToolExecutionApi, ctx: Context) => P
       void exit.then(() => workers.delete(exit));
     },
   });
-  const native = createCodemodeExtension({
+  const native = createCodemodeTool({
     sandbox,
     models: false,
     timeoutMs: 300_000,
     storeDoc: CodemodeStore,
     compact: true,
-  }).tools![0]!;
-  const tool: ToolRegistration = {
+  });
+  const tool: typeof native = {
     ...native,
     description: `${native.description}\nQuickJS has no Node, network, filesystem, or timers. ALL_TOOLS lists callable tool names.`,
     executionMode: "sequential",

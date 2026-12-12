@@ -512,7 +512,7 @@ for (const mode of ["generation", "tool"] as const) {
           },
         ]);
         expect(await harness.getTask(12 as TaskId, context)).toMatchObject({
-          version: 4,
+          version: 5,
           state: { status: "terminal", outcome: { status: "completed" } },
         });
       }

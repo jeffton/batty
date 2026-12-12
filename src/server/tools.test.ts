@@ -609,6 +609,10 @@ describe("durable tool bridge", () => {
     );
     expect(result.isError).toBe(false);
     expect(result.content?.[0]).toEqual({ type: "text", text: "hello" });
+    const segmented = await run(
+      'return (await tools.MCP.Test.Echo({value:"alias"})).structuredContent.value',
+    );
+    expect(segmented.content?.[0]).toEqual({ type: "text", text: "alias" });
     const inspect = () =>
       run(
         'return { catalog: (await searchTools("mcp__")).map(tool => tool.name), result: (await tools.mcp__test__echo({value:"shared"})).structuredContent }',
@@ -634,7 +638,11 @@ describe("durable tool bridge", () => {
       ({ name }) => name === "mcp__test__echo",
     )!;
     await tools.mcp.removeServer("test");
-    expect((await tools.mcp.catalog()).map((entry) => entry.tool.name)).toEqual([]);
+    expect(
+      (await main.agent(BACKGROUND_CONTEXT)).callable.filter((tool) =>
+        tool.name.startsWith("mcp__"),
+      ),
+    ).toEqual([]);
     await expect(captured.execute({ value: "revoked" }, api, BACKGROUND_CONTEXT)).rejects.toThrow(
       "MCP tool no longer available",
     );

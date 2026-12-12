@@ -10,6 +10,7 @@ import {
   defineTool,
   LiveDoc,
   type ExternalTurnRequest,
+  type ExternalTurnToolReply,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import {
@@ -38,7 +39,7 @@ test("replay restores the same generation, deduplicates a tool reply and preserv
   const cleaned = Promise.withResolvers<{ runId: string; stop: boolean }>();
   const cursors: number[] = [];
   let runs = 0;
-  let receivedReceipt: Awaited<ReturnType<ExternalTurnRequest["callTool"]>> | undefined;
+  let receivedReceipt: ExternalTurnToolReply | undefined;
   const extension = defineExtension({
     name: "external-ordered-replay",
     tools: [
@@ -652,7 +653,7 @@ test.skipIf(process.platform === "win32")(
     const seen: Array<{ task: number; call: string }> = [];
     let posts = 0;
     let cwd!: string;
-    let reply: Awaited<ReturnType<ExternalTurnRequest["callTool"]>> | undefined;
+    let reply: ExternalTurnToolReply | undefined;
     const server = createServer(async (req, res) => {
       if (req.method === "POST") {
         posts++;

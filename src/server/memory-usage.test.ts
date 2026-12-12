@@ -19,7 +19,12 @@ test("a cold OptChat aggregate update preserves accumulated state without replay
   );
   try {
     const main = await harness.root(context);
-    const oldUsage = defineDoc({ ...MemoryUsageDoc.definition, checkpointWhen: () => false });
+    const oldUsage = defineDoc({
+      ...MemoryUsageDoc.definition,
+      history: "latest",
+      fork: "initial",
+      checkpointWhen: () => false,
+    });
     for (let i = 0; i < 40; i++)
       await main.commit(async (tx) => {
         (await tx.doc(oldUsage, main.id)).incremental.attempts++;

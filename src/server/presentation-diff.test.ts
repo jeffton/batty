@@ -83,8 +83,18 @@ test("out-of-order report snapshots share one sparse, paged pass per assignment"
     expect(patch("423")).toContain("-" + text("c") + "+" + text("d"));
     expect(patch("424")).toBeUndefined();
     const retained = (await Promise.all(read.mock.results.map(({ value }) => value))).flat();
-    expect(retained).toHaveLength(209);
+    const hydratedIds = (rows: object[]) =>
+      rows.flatMap((row) => ("record" in row ? [JSON.parse(row.record as string).id] : []));
+    expect(hydratedIds(retained)).toEqual([10, 420, 423]);
     expect(JSON.stringify(retained)).not.toContain("unrelated");
+    expect(retained.filter((row) => "candidate" in row)).toHaveLength(413);
+
+    read.mockClear();
+    const latest = await index.reportFileChanges([report(423)]);
+    expect(latest.get("423")).toEqual(snapshots.get("423"));
+    const recent = (await Promise.all(read.mock.results.map(({ value }) => value))).flat();
+    expect(hydratedIds(recent)).toEqual([423]);
+    expect(recent.length).toBeLessThan(413);
   } finally {
     await storage.close(context);
   }

@@ -53,7 +53,7 @@ import {
 } from "./runtime-notices";
 import { projectProviderImages } from "./provider-images";
 import { createHistoryIndex } from "./history-index";
-import type { ReportRange } from "./agent-turn-file-changes";
+import type { ReportRange } from "./report-file-changes";
 import { createMemorySearch } from "./memory-search";
 import { conversationPolicy } from "./conversation-policy";
 import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";

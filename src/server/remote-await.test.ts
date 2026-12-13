@@ -4,7 +4,9 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import { expect, test, vi } from "vite-plus/test";
 import { RemoteWorkers } from "./remote-workers";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { OrchestrationDoc } from "./orchestration-state";
+import { fixture as orchestrationFixture, until } from "./orchestration-test-fixture";
 import type { WorkerCommandContext } from "./orchestration-workers";
 
 type Status = { status: string; text?: string };
@@ -201,8 +203,8 @@ test.each(
 )(
   "$caller may await only its own remote child when $status, before dispatch",
   async ({ caller, status }) => {
-    const parentId = 2 as ConversationId;
-    const connection = vi.fn().mockReturnValue({ id: "mac" });
+    const { faux, open, orchestration } = await orchestrationFixture();
+    const { harness, main } = await open();
     const nodeRequest = vi.fn().mockResolvedValue({
       output: [
         {
@@ -213,64 +215,78 @@ test.each(
       details: { assignmentId: "34", originRequestId: "owned" },
     });
     const assignment = vi.fn().mockResolvedValue({ status: "completed", text: "child finished" });
-    const commit = vi.fn().mockResolvedValue(undefined);
-    const snapshot = vi
-      .fn()
-      .mockImplementation(async (doc) =>
-        doc === OrchestrationDoc ? { mainId: 1 } : { isSubagent: caller === "worker" },
-      );
-    const api = {
-      conversationId: parentId,
-      taskId: 7,
-      snapshot,
-      commit,
-      details: vi.fn(),
-    } as unknown as WorkerCommandContext;
-    const assignments = [
-      // Neither another parent's child nor this parent's same-ID child on a different peer qualifies.
-      { node: "mac", session: "12", parentId: 3, requestId: "unrelated" },
-      { node: "other-peer", session: "12", parentId, requestId: "other-peer" },
-      { node: "mac", session: "13", parentId, requestId: "other-session" },
-    ];
-    const receiver = {
+    const assignments: { node: string; session: string; parentId: number; requestId: string }[] =
+      [];
+    orchestration.setRemoteWorkers({
+      changes: new EventEmitter(),
       index: { assignments },
-      connection,
+      connection: () => ({ id: "mac" }),
       nodeRequest,
       assignment,
-      mirrors: new Map(),
-      follow: vi.fn(),
-    } as unknown as RemoteWorkers;
-    const command = () =>
-      RemoteWorkers.prototype.command.call(
-        receiver,
-        { action: "await", sessionId: "remote:mac:12" },
-        api,
-        context,
-      );
-
-    await expect(command()).rejects.toThrow("Await requires a remote child of this session");
-    expect(connection).not.toHaveBeenCalled();
-    expect(nodeRequest).not.toHaveBeenCalled();
-    expect(assignment).not.toHaveBeenCalled();
-    expect(commit).not.toHaveBeenCalled();
-
-    assignments.push({ node: "mac", session: "12", parentId, requestId: "owned" });
-    const result = await command();
+      awaitTarget: RemoteWorkers.prototype.awaitTarget,
+      waitForAssignment: RemoteWorkers.prototype.waitForAssignment,
+    } as unknown as RemoteWorkers);
+    const call = (args: Record<string, string>) =>
+      fauxAssistantMessage([fauxToolCall("subagent", args)], { stopReason: "toolUse" });
+    const prompt = "check remote child ownership";
+    const lookup = () => call({ action: "await", sessionId: "remote:mac:12" });
+    let parentId!: ConversationId;
+    faux.setResponses(
+      Array.from({ length: 12 }, () => async (request) => {
+        const last = request.messages.findLast((message) => message.role !== "system")!;
+        const text = JSON.stringify(last.content);
+        if (last.role === "user" && text.includes("launch worker"))
+          return call({ action: "run", prompt });
+        if (last.role === "user" && text.includes(prompt)) {
+          parentId = (await orchestration.listRunning())[0]!.conversationId;
+          assignments.push(
+            { node: "mac", session: "12", parentId: main.id, requestId: "unrelated" },
+            { node: "other-peer", session: "12", parentId, requestId: "other-peer" },
+            { node: "mac", session: "13", parentId, requestId: "other-session" },
+          );
+          return lookup();
+        }
+        if (last.role === "toolResult" && text.includes("Await requires a remote child")) {
+          assignments.push({ node: "mac", session: "12", parentId, requestId: "owned" });
+          return lookup();
+        }
+        return fauxAssistantMessage([fauxText("done")]);
+      }),
+    );
+    if (caller === "worker") {
+      await (await main.submit({ type: "input", content: "launch worker" }, context)).wait(context);
+    } else {
+      const job = await orchestration.addJob({
+        title: "Test",
+        prompt,
+        schedule: { kind: "at", in: "1h" },
+      });
+      await main.commit(async (tx) => {
+        (await tx.doc(OrchestrationDoc)).jobs[job.id]!.nextAt = Date.now() - 1;
+      }, context);
+      await orchestration.tick();
+    }
+    await until(async () => (await orchestration.listRunning()).length === 0);
+    const parent = (await harness.conversation(parentId, context))!;
+    const history = (await parent.context(context)).messages;
+    expect(JSON.stringify(history)).toContain("Await requires a remote child");
     expect(nodeRequest).toHaveBeenCalledExactlyOnceWith(
       { id: "mac" },
       "node.command",
-      { requestId: "tool:2:7", command: { action: "await", sessionId: "12" } },
-      {},
+      {
+        requestId: expect.stringMatching(/^tool:\d+:\d+:remote:mac:12$/),
+        command: { action: "await", sessionId: "12" },
+      },
+      expect.anything(),
     );
-    if (status === "running") {
-      expect(result).toMatchObject({ control: { terminate: true } });
-      expect(commit).toHaveBeenCalledTimes(1);
-      expect(assignment).not.toHaveBeenCalled();
-    } else {
-      expect(result).toMatchObject({ output: [{ text: "child finished" }] });
-      expect(assignment).toHaveBeenCalledExactlyOnceWith("mac", "34");
-      expect(commit).not.toHaveBeenCalled();
-    }
+    expect(assignment).toHaveBeenCalledOnce();
+    expect(assignment.mock.calls[0]!.slice(0, 2)).toEqual(["mac", "34"]);
+    expect(
+      history.filter(
+        (message) =>
+          message.role === "user" && JSON.stringify(message.content).includes("child finished"),
+      ),
+    ).toHaveLength(1);
   },
 );
 

@@ -34,7 +34,6 @@ import {
   parseRemoteSession,
   remoteSessionId,
 } from "./remote-transcript-projection";
-import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
 import type { RemoteAwaitTarget } from "./orchestration-await-group";
 import { workerResultNotice } from "./orchestration-result";
 import {
@@ -568,7 +567,7 @@ export class RemoteWorkers {
     } = args;
     if (parsed) command.sessionId = parsed.session;
     const { action, ...workerInput } = command;
-    if (action === "report" || action === "workspaces")
+    if (action === "report" || action === "workspaces" || action === "await")
       throw new RpcError("BAD_INPUT", "Invalid node worker action or requestId");
     if (["run", "queue", "resume"].includes(action)) {
       await this.persist(async () => {
@@ -584,20 +583,6 @@ export class RemoteWorkers {
           });
         await this.write("assignments.json", this.index);
       });
-    }
-    const childOnly =
-      action === "await" &&
-      api.conversationId !== (await api.snapshot(OrchestrationDoc, context))?.mainId;
-    if (childOnly) {
-      if (
-        !this.index.assignments.some(
-          (item) =>
-            item.node === node &&
-            item.session === parsed?.session &&
-            item.parentId === api.conversationId,
-        )
-      )
-        throw new Error("Await requires a remote child of this session");
     }
     const result = await this.nodeRequest(
       this.connection(node),
@@ -626,16 +611,6 @@ export class RemoteWorkers {
           .join("\n")
       : String(result.output ?? "");
     if (result.isError) throw new Error(text);
-    if (
-      childOnly &&
-      !ownsAssignment(
-        this.index.assignments,
-        node,
-        api.conversationId,
-        result.details?.originRequestId,
-      )
-    )
-      throw new Error("Await requires a remote child of this session");
     const session = /Session ID: (\d+)/.exec(text)?.[1];
     if (session) {
       const assignment = this.index.assignments.find(
@@ -688,43 +663,6 @@ export class RemoteWorkers {
         };
       }
       output = JSON.stringify(decoded);
-    }
-    if (args.action === "await") {
-      const assignmentId = result.details!.assignmentId;
-      if (text.startsWith("Awaiting")) {
-        await api.commit(async (tx) => {
-          const metadata = await tx.doc(WorkerDoc, api.conversationId);
-          const key = `remote:${node}:${assignmentId}`;
-          if (metadata.completion?.waits[key] !== undefined) return;
-          const waiter = await tx.createTask(
-            this.runtime.orchestration.remoteJoinTask,
-            { node, session: session!, assignmentId, parentId: api.conversationId },
-            {
-              ownership: metadata.completion
-                ? { kind: "task", taskId: metadata.completion.owner }
-                : { kind: "conversation" },
-              background: !metadata.completion,
-            },
-          );
-          if (metadata.completion) metadata.completion.waits[key] = waiter;
-        }, context);
-        return {
-          output: [{ type: "text" as const, text: output }],
-          control: { terminate: true as const },
-        };
-      }
-      const finished = await this.assignment(node, assignmentId);
-      return {
-        output: [
-          {
-            type: "text" as const,
-            text: describePresentation(finished.text ?? finished.status, finished.presentation),
-          },
-        ],
-        ...(finished.presentation
-          ? { details: { presentation: finished.presentation } as unknown as JsonValue }
-          : {}),
-      };
     }
     return { output: [{ type: "text" as const, text: output }] };
   }

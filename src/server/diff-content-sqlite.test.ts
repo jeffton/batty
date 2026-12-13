@@ -9,7 +9,7 @@ import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { expect, test } from "vite-plus/test";
 import { createDiffContentStore, openDiffContentSqliteDatabase } from "./diff-content-sqlite";
 import { createHistoryIndex } from "./history-index";
-import { readCatalogScope } from "./catalog-scope";
+import { readWorkerMetadata } from "./worker-metadata";
 import { encodeRuntimeNotice } from "./runtime-notices";
 
 const before = `before\u0000\ud800😀\\\n${"x".repeat(500)}`;
@@ -194,9 +194,9 @@ test("replays revisions with inlined Chord operands before applying deltas", asy
       await db.get<{ count: number }>("SELECT count(*) AS count FROM batty_artifact_text_v1"),
     ).toEqual({ count: 6 });
 
-    // A catalog reader must not fetch report bodies, even for an append to a packed patch.
+    // Session metadata does not need report bodies, even for an append to a packed patch.
     await db.run("DELETE FROM batty_artifact_text_v1");
-    expect(await readCatalogScope(db, 1 as never)).toEqual({
+    expect(await readWorkerMetadata(db, 1 as never)).toEqual({
       isCron: false,
       isSubagent: true,
       parentId: 8,
@@ -206,7 +206,7 @@ test("replays revisions with inlined Chord operands before applying deltas", asy
       id,
       JSON.stringify({ isCron: true, isSubagent: false }),
     );
-    expect(await readCatalogScope(db, 1 as never)).toEqual({ isCron: true, isSubagent: false });
+    expect(await readWorkerMetadata(db, 1 as never)).toEqual({ isCron: true, isSubagent: false });
     await db.run(
       "INSERT INTO document_revisions VALUES (?,4,'delta',1,?)",
       id,
@@ -215,7 +215,7 @@ test("replays revisions with inlined Chord operands before applying deltas", asy
         ["d", ["parentId"]],
       ]),
     );
-    expect(await readCatalogScope(db, 1 as never)).toEqual({ isCron: false, isSubagent: true });
+    expect(await readWorkerMetadata(db, 1 as never)).toEqual({ isCron: false, isSubagent: true });
   } finally {
     await storage.close(context);
   }

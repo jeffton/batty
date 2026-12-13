@@ -452,11 +452,11 @@ export function registerRemoteWorkerPairingTests() {
         "completed worker visible without a background transcript subscription",
       );
       expect(mac.sessionStreams).toHaveLength(0);
-      const metadata = mac.runtime.orchestration.metadata.bind(mac.runtime.orchestration);
+      const lookup = mac.runtime.orchestration.registeredWorker.bind(mac.runtime.orchestration);
       const spy = vi
-        .spyOn(mac.runtime.orchestration, "metadata")
+        .spyOn(mac.runtime.orchestration, "registeredWorker")
         .mockImplementation(async (...args) => {
-          const result = await metadata(...args);
+          const result = await lookup(...args);
           if (String(args[0]) === session) {
             entered.resolve();
             await release.promise;
@@ -480,7 +480,7 @@ export function registerRemoteWorkerPairingTests() {
       });
       expect(removed.statusCode, removed.body).toBe(200);
       // Creator removal writes an unpair control event, not an acknowledged RPC.
-      // Keep metadata paused until the receiving peer has persisted revocation.
+      // Keep registration lookup paused until the receiving peer has persisted revocation.
       await eventually(
         async () => mac.runtime.remotes.access.getConnection(windows.id) === undefined,
         "receiving peer persisted unpair before session admission resumes",

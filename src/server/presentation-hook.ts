@@ -1,6 +1,6 @@
 import { hook, GenerationTask, LiveDoc } from "@earendil-works/pi-durable";
 import { isAnswer, readTurnFileChanges } from "./agent-turn-file-changes";
-import { WorkerDoc, type OrchestrationServices } from "./orchestration-state";
+import type { OrchestrationServices } from "./orchestration-state";
 import { applyMessageAttachments, type PresentedAssistant } from "./message-presentation";
 
 export function presentationHook(services: OrchestrationServices) {
@@ -11,7 +11,7 @@ export function presentationHook(services: OrchestrationServices) {
       );
       if (isAnswer(message)) {
         const run = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run;
-        const assignment = (await api.snapshot(WorkerDoc, api.conversationId, ctx))?.completion;
+        const assignment = (await services.workerMetadata(api.conversationId, ctx))?.completion;
         const original = assignment?.inputs[0];
         // Await starts another model run, but leaves the worker's assignment open.
         const submission =

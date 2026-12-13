@@ -278,7 +278,7 @@ export function createAwaitGroup(services: OrchestrationServices) {
       const cron = (
         await Promise.all(
           [...local].map(async ([id, worker]) =>
-            (await api.snapshot(WorkerDoc, worker.id, ctx))?.isCron
+            (await services.workerMetadata(worker.id, ctx))?.isCron
               ? ([id, worker] as const)
               : undefined,
           ),

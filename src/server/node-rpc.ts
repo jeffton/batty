@@ -83,7 +83,6 @@ async function catalog(remotes: RemoteWorkers, signal: AbortSignal, ids?: string
       { action: "list", status: "all", limit, cursor },
       {
         ids: ids?.slice(offset, offset + limit),
-        scope: (id) => remotes.runtime.catalogScope(id),
         latestEntryId: (id) => remotes.runtime.latestEntryId(id),
       },
     );
@@ -296,8 +295,8 @@ export function createNodeRpcHandler(
               registry = next;
               if (signal.aborted) return;
               authorizeNode(remotes, connection);
-              // The peer upserts summaries. Resync the full snapshot for assignment
-              // recovery after a node command, or if a summary disappeared.
+              // The peer upserts summaries. A lost assignment reply can require
+              // recovery even when the worker itself did not change.
               await emit({ workers: force || ids.size ? [...summaries.values()] : workers });
             }
           } catch (error) {
@@ -317,8 +316,14 @@ export function createNodeRpcHandler(
                   changed.add((change.value.input as { workerId: string }).workerId);
                   dirty = true;
                 } else if (change.value.kind === "batty.node-command") {
-                  forced = true;
-                  dirty = true;
+                  const input = change.value.input as { grantId: string; args: { action: string } };
+                  if (
+                    input.grantId === grantId &&
+                    ["run", "queue", "resume"].includes(input.args.action)
+                  ) {
+                    forced = true;
+                    dirty = true;
+                  }
                 }
               } else if (
                 change.type === "document" &&
@@ -338,8 +343,7 @@ export function createNodeRpcHandler(
   const nativeWorker = async (sessionId: string) => {
     if (!/^\d+$/.test(sessionId)) throw new RpcError("BAD_INPUT", "Invalid worker ID");
     const conversation = await runtime.conversation(sessionId);
-    const metadata = await runtime.orchestration.metadata(conversation.id);
-    if (!metadata?.isSubagent && !metadata?.isCron)
+    if (!(await runtime.orchestration.registeredWorker(conversation.id)))
       throw new RpcError("NOT_FOUND", "Unknown worker");
     authorizeNode(remotes, connection);
     return conversation.id;

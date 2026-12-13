@@ -48,6 +48,7 @@ test("batty.delivery retry sleeps across reopen and completes its existing assig
     },
   );
   const services: OrchestrationServices = {
+    workerMetadata: (id, ctx) => harness!.snapshot(WorkerDoc, id, ctx),
     resolvePresentation,
     get harness() {
       return harness!;
@@ -57,7 +58,6 @@ test("batty.delivery retry sleeps across reopen and completes its existing assig
     },
     prepareAgent,
     workspace: async () => ({ id: "test", path: directory }),
-    assistantWorkspaceId: async () => "test",
   };
   registry.install(
     defineExtension({

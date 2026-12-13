@@ -117,26 +117,31 @@ export const OrchestrationDoc = defineDoc<{
   checkpointWhen: (_, __, info) => info.deltasSinceBase >= 31,
 });
 
-export const WorkerDoc = defineDoc<{
+export type WorkerMetadata = {
   workspaceId?: string;
   parentId?: ConversationId;
   isSubagent: boolean;
   isCron: boolean;
   cronJobId?: string;
   latestResultAssignment?: TaskId<string>;
-  latestReport?: {
-    taskId: TaskId;
-    assignmentId: TaskId<string>;
-    text: string;
-    presentation: MessagePresentation & Record<string, JsonValue>;
-  };
   completion?: {
     owner: TaskId<string>;
     retiring?: boolean;
     inputs: SubmissionId[];
     waits: Record<string, TaskId<null>>;
   };
-}>({
+};
+
+export const WorkerDoc = defineDoc<
+  WorkerMetadata & {
+    latestReport?: {
+      taskId: TaskId;
+      assignmentId: TaskId<string>;
+      text: string;
+      presentation: MessagePresentation & Record<string, JsonValue>;
+    };
+  }
+>({
   kind: "batty.worker",
   checkpointWhen: () => false,
   version: 1,
@@ -218,6 +223,7 @@ export interface RemoteWorkerService {
 }
 
 export interface OrchestrationServices {
+  workerMetadata(id: ConversationId, ctx: Context): Promise<Readonly<WorkerMetadata> | undefined>;
   resolvePresentation(
     conversationId: ConversationId,
     selection: AttachmentSelection,
@@ -231,5 +237,4 @@ export interface OrchestrationServices {
   readonly main: Conversation;
   readonly prepareAgent: PrepareAgent | undefined;
   workspace(id?: string, parentId?: ConversationId): Promise<Pick<WorkspaceInfo, "id" | "path">>;
-  assistantWorkspaceId(): Promise<string | undefined>;
 }

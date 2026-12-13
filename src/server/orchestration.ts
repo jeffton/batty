@@ -54,7 +54,8 @@ export function createOrchestration(
     | "resolveFileSource"
     | "validateAntigravityModel"
     | "workerThinkingLevels"
-  >,
+  > &
+    Pick<OrchestrationServices, "workerMetadata">,
 ) {
   const options: OrchestrationConfig =
     "workspacesRoots" in input
@@ -72,8 +73,6 @@ export function createOrchestration(
     typeof options.workspaces === "function"
       ? await options.workspaces()
       : (options.workspaces ?? []);
-  const assistantWorkspaceId = async () =>
-    (await workspaceList()).find((workspace) => workspace.isAssistant)?.id;
   const onError = options.onError ?? console.error;
   const workspace = async (id?: string, parentId?: ConversationId) => {
     if (options.resolveWorkspace) return options.resolveWorkspace(id, parentId);
@@ -97,6 +96,8 @@ export function createOrchestration(
     return found;
   };
   const services: OrchestrationServices = {
+    workerMetadata:
+      hostServices?.workerMetadata ?? ((id, ctx) => harness.snapshot(WorkerDoc, id, ctx)),
     resolvePresentation:
       hostServices?.resolvePresentation ??
       options.resolvePresentation ??
@@ -123,7 +124,6 @@ export function createOrchestration(
       return prepareAgent;
     },
     workspace,
-    assistantWorkspaceId,
   };
   const Delivery = createDeliveryTask(services);
   const workers = createWorkers(services, Delivery);
@@ -264,8 +264,12 @@ export function createOrchestration(
     stopWorker(workerId: string) {
       return workers.stopWorker(workerId, context);
     },
+    async registeredWorker(id: ConversationId) {
+      const key = String(id);
+      return (await snapshot()).workers[key] ?? harness.snapshot(ArchivedWorker, key, context);
+    },
     metadata(id: ConversationId) {
-      return harness.snapshot(WorkerDoc, id, context);
+      return services.workerMetadata(id, context);
     },
     listJobs,
     listJobSummaries,

@@ -3,11 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
+import { withAbortSignal } from "@earendil-works/chord/context";
 import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { loadConfig } from "./config";
 import { writeStoredOptions } from "./options";
 import { createOwnerRpcHandler, type OwnerRpcServices } from "./owner-rpc";
 import { OrchestrationDoc } from "./orchestration";
+import { ArchivedWorker } from "./orchestration-history";
 import { Runtime, context } from "./runtime";
 import { presentedThinkingLevel } from "./antigravity-effort";
 
@@ -18,7 +20,7 @@ vi.mock(import("./network-recovery"), async (original) => ({
 
 test.skipIf(process.platform === "win32")(
   "Antigravity can be disabled persistently without invoking the CLI from any Batty role",
-  async () => {
+  async ({ signal }) => {
     const directory = await mkdtemp(join(tmpdir(), "batty-agy-settings-"));
     const workspace = join(directory, "work");
     const bin = join(directory, "bin");
@@ -265,16 +267,22 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         });
         expect(started.isError, JSON.stringify(started.output)).not.toBe(true);
         const id = /Session ID: (\d+)/.exec(JSON.stringify(started.output))![1]!;
-        await vi.waitFor(async () => {
-          expect(
-            (await orchestration.listRunning()).some((worker) => worker.sessionId === id),
-          ).toBe(false);
-          const state = await active.state(id);
-          expect(state.runFailure).toBeNull();
-          const answer = state.messages.findLast(({ role }) => role === "assistant");
-          expect(answer).toMatchObject({ blocks: [{ type: "text", text: response }] });
-          expect(answer!.id).not.toBe(previousAnswer);
-        });
+        const registration =
+          (await active.harness.snapshot(OrchestrationDoc, context))!.workers[id] ??
+          (await active.harness.snapshot(ArchivedWorker, id, context))!;
+        const task = await active.harness.waitForTask(
+          registration.active!,
+          withAbortSignal(signal, context),
+        );
+        expect(task.state.outcome, requestId).toMatchObject({ status: "completed" });
+        expect((await orchestration.listRunning()).some((worker) => worker.sessionId === id)).toBe(
+          false,
+        );
+        const state = await active.state(id);
+        expect(state.runFailure).toBeNull();
+        const answer = state.messages.findLast(({ role }) => role === "assistant");
+        expect(answer).toMatchObject({ blocks: [{ type: "text", text: response }] });
+        expect(answer!.id).not.toBe(previousAnswer);
         return id;
       };
       await runWorker("worker-default-effort", { model }, "test-model:medium");

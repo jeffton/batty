@@ -25,7 +25,6 @@ import {
 } from "@earendil-works/pi-durable";
 
 import type { WorkspaceInfo } from "../shared/types.js";
-import type { CatalogScope } from "./catalog-scope";
 
 import {
   buildSubagentRuntimeNotice,
@@ -102,7 +101,6 @@ export type WorkerCommandContext = Pick<
 
 export interface WorkerCatalogQuery {
   ids?: string[];
-  scope: (id: ConversationId) => Promise<CatalogScope | undefined>;
   latestEntryId: (id: ConversationId) => Promise<number | undefined>;
 }
 
@@ -122,34 +120,6 @@ export function createWorkers(
   Delivery: ReturnType<typeof createDeliveryTask>,
 ) {
   const { AwaitChild, AwaitGroup, awaitGroup } = createAwaitGroup(services);
-  // Tool-level coordination only: these rules are not an OS security boundary.
-  async function workerScope(
-    tx: Tx,
-    id: ConversationId,
-    mainId: ConversationId,
-    catalog?: WorkerCatalogQuery,
-  ) {
-    while (id !== mainId) {
-      if (!(await tx.conversation(id))) return false;
-      const metadata = catalog ? await catalog.scope(id) : await tx.doc(WorkerDoc, id);
-      if (!metadata) return false;
-      if (metadata.isCron) return true;
-      if (!metadata.isSubagent || metadata.parentId === undefined) return false;
-      id = metadata.parentId;
-    }
-    return true;
-  }
-
-  async function coordinationScope(tx: Tx, callerId: ConversationId, catalog?: WorkerCatalogQuery) {
-    const state = await tx.doc(OrchestrationDoc);
-    const scope = await workerScope(tx, callerId, state.mainId!, catalog);
-    if (!scope) throw new Error("Subagent tools require main or an assigned worker");
-    return {
-      visible: (candidate: { id: ConversationId }) =>
-        workerScope(tx, candidate.id, state.mainId!, catalog),
-    };
-  }
-
   async function captureStop(workerId: string, ctx: Context) {
     if (!(await services.harness.conversation(Number(workerId) as ConversationId, ctx)))
       return undefined;
@@ -246,7 +216,7 @@ export function createWorkers(
   };
   const queryWorkers = async (
     args: WorkerCommand,
-    api: Pick<WorkerCommandContext, "conversationId" | "snapshot" | "commit" | "remoteAssignment">,
+    api: Pick<WorkerCommandContext, "snapshot" | "commit" | "remoteAssignment">,
     ctx: Context,
     catalog?: WorkerCatalogQuery,
   ) => {
@@ -270,8 +240,8 @@ export function createWorkers(
           : Object.keys(state?.workers ?? {})
               .filter((id) => cursor?.after === undefined || Number(id) < Number(cursor.after))
               .sort((a, b) => Number(b) - Number(a)));
-    // Preload only archive seeds outside the transaction. Authorization,
-    // workspace and output pointers are read together under the mutation line.
+    // ArchivedWorker is a seeded Pi document family: discover existing records
+    // without creating new ones, then read the current registration in the commit.
     const seeds = new Map<string, NonNullable<typeof state>["workers"][string]>();
     for (const id of ids) {
       const candidate = state?.workers[id] ?? (await api.snapshot(ArchivedWorker, id, ctx));
@@ -284,7 +254,6 @@ export function createWorkers(
         const seed = seeds.get(id);
         return state.workers[id] ?? (seed ? await tx.doc(ArchivedWorker, id, seed) : undefined);
       };
-      const { visible } = await coordinationScope(tx, api.conversationId, catalog);
       const summary = async (candidate: NonNullable<typeof state>["workers"][string]) => {
         const task = candidate.active === undefined ? undefined : await tx.task(candidate.active);
         return {
@@ -316,8 +285,7 @@ export function createWorkers(
           const candidate = await findWorker(id);
           if (
             !candidate ||
-            (args.workspaceId !== undefined && candidate.workspaceId !== args.workspaceId) ||
-            !(await visible(candidate))
+            (args.workspaceId !== undefined && candidate.workspaceId !== args.workspaceId)
           )
             continue;
           const item = await summary(candidate);
@@ -340,7 +308,6 @@ export function createWorkers(
       if (!args.sessionId) throw new Error("inspect requires sessionId");
       const candidate = await findWorker(args.sessionId);
       if (!candidate) throw missingWorker(args.sessionId);
-      if (!(await visible(candidate))) throw new Error("Unknown or inaccessible subagent");
       const status = await summary(candidate);
       const task = candidate.active === undefined ? undefined : await tx.task(candidate.active);
       const metadata = (await tx.doc(WorkerDoc, candidate.id))!;
@@ -492,9 +459,14 @@ export function createWorkers(
         throw new Error("artifactRefs and browserId are supported only on report");
       if (args.files !== undefined && !["run", "queue", "resume", "steer"].includes(args.action))
         throw new Error("files are supported only on run, queue, resume and steer");
-      await api.commit(async (tx) => {
-        await coordinationScope(tx, api.conversationId);
-      }, ctx);
+      const registry = (await api.snapshot(OrchestrationDoc, ctx))!;
+      if (api.conversationId !== registry.mainId) {
+        const callerId = String(api.conversationId);
+        const caller =
+          registry.workers[callerId] ?? (await api.snapshot(ArchivedWorker, callerId, ctx));
+        if (!caller || !(await api.conversation(api.conversationId, ctx)))
+          throw new Error("Subagent tools require main or an assigned worker");
+      }
       if (args.sessionIds !== undefined) {
         if (
           args.action !== "await" ||
@@ -550,7 +522,7 @@ export function createWorkers(
         if (args.sessionId !== undefined)
           throw new Error("Report targets the actual parent; omit sessionId");
         if (!args.prompt?.trim()) throw new Error("report requires prompt");
-        const metadata = await api.snapshot(WorkerDoc, api.conversationId, ctx);
+        const metadata = await services.workerMetadata(api.conversationId, ctx);
         if (!metadata?.isSubagent || metadata.parentId === undefined || !metadata.completion)
           throw new Error("Only an assigned subagent can report to its parent");
         const parentId = metadata.parentId;
@@ -620,7 +592,6 @@ export function createWorkers(
         );
         return reply(`Reported to parent. Session ID: ${api.conversationId}. Work may continue.`);
       }
-      const state = await api.snapshot(OrchestrationDoc, ctx);
       if (args.action === "list" || args.action === "inspect") {
         if (args.action !== "list" || api.remoteAssignment || !services.remoteWorkers)
           return queryWorkers(args, api, ctx);
@@ -676,6 +647,7 @@ export function createWorkers(
           }),
         );
       }
+      const state = await api.snapshot(OrchestrationDoc, ctx);
       const existingCall = (await api.snapshot(DeliveryRecord, String(api.taskId), ctx))?.call;
       const workerId = existingCall?.workerId ?? args.sessionId;
       const worker = workerId
@@ -683,23 +655,11 @@ export function createWorkers(
         : undefined;
       if (args.action !== "run" && (!worker || !(await api.conversation(worker.id, ctx))))
         throw missingWorker(workerId!);
-      if (worker && !existingCall && args.action !== "await")
-        await api.commit(async (tx) => {
-          if (!(await tx.conversation(worker.id))) throw missingWorker(workerId!);
-          const current = (await tx.doc(OrchestrationDoc)).workers[workerId!] ?? worker;
-          const scope = await coordinationScope(tx, api.conversationId);
-          if (!(await scope.visible(current)))
-            throw new Error("Subagent is outside this session's coordination scope");
-        }, ctx);
-      const active =
-        worker?.active === undefined ? undefined : await api.getTask(worker.active, ctx);
-      const running = active !== undefined && active.state.status !== "terminal";
       if (args.action === "await") {
         const assignmentId = api.remoteAssignment
           ? await api.memo("batty.remote-await-target", worker!.active!, ctx)
           : worker!.active!;
-        const assignment =
-          assignmentId === worker!.active ? active : await api.getTask(assignmentId, ctx);
+        const assignment = await api.getTask(assignmentId, ctx);
         const origin = (assignment?.input as DeliveryInput | undefined)?.remoteAssignment;
         const pending = assignment !== undefined && assignment.state.status !== "terminal";
         return {
@@ -754,11 +714,14 @@ export function createWorkers(
         await api.commit(async (tx) => {
           const requestId = STEERING_REQUEST_PREFIX + api.taskId;
           if (await tx.submissionByRequest(worker!.id, requestId)) return;
+          const active = (await tx.doc(OrchestrationDoc)).workers[workerId!]?.active;
+          const task = active === undefined ? undefined : await tx.task(active);
+          const running = task !== undefined && task.state.status !== "terminal";
           const completion = (await tx.doc(WorkerDoc, worker!.id)).completion;
           if (
             running &&
             !completion &&
-            !(await tx.submissionByRequest(worker!.id, `batty-deliver:${worker!.active}`))
+            !(await tx.submissionByRequest(worker!.id, `batty-deliver:${active}`))
           )
             throw new Error("Cannot steer a preparing subagent; use queue");
           // Delivery remains nonterminal while reporting a closed assignment.
@@ -813,15 +776,12 @@ export function createWorkers(
           if (args.sessionId && !(await tx.conversation(Number(args.sessionId) as ConversationId)))
             throw missingWorker(args.sessionId);
           if (prior) return { ...prior };
-          const scope = await coordinationScope(tx, api.conversationId);
           if (args.sessionId && !doc.workers[args.sessionId]) {
             doc.workers[args.sessionId] = {
               ...(await tx.doc(ArchivedWorker, args.sessionId, worker!)),
             };
           }
           const currentWorker = args.sessionId ? doc.workers[args.sessionId] : undefined;
-          if (currentWorker && !(await scope.visible(currentWorker)))
-            throw new Error("Subagent is outside this session's coordination scope");
           const currentTask =
             currentWorker?.active === undefined ? undefined : await tx.task(currentWorker.active);
           const currentlyRunning =
@@ -903,7 +863,6 @@ export function createWorkers(
       return queryWorkers(
         args,
         {
-          conversationId: services.main.id,
           snapshot: services.harness.snapshot.bind(services.harness),
           commit: (fn, context) => services.main.commit(fn, context),
         },

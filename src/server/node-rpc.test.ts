@@ -102,10 +102,26 @@ test("catalog bookkeeping does not rescan history; lifecycle and report wakeups 
     expect((await reader.read()).value).toEqual({ workers: [summaries[0]] });
     expect(queryWorkers).toHaveBeenCalledTimes(54);
 
-    changed([
-      { type: "task", value: { kind: "batty.node-command", state: { status: "terminal" } } },
-    ]);
-    expect((await reader.read()).value).toEqual({ workers: summaries });
+    const command = (action: string, grantId = "grant") =>
+      changed([
+        {
+          type: "task",
+          value: {
+            kind: "batty.node-command",
+            input: { grantId, args: { action } },
+            state: { status: "terminal" },
+          },
+        },
+      ]);
+    const beforeCommands = snapshot.mock.calls.length;
+    for (const action of ["list", "inspect", "await", "steer", "stop"]) command(action);
+    command("run", "another-peer");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(snapshot).toHaveBeenCalledTimes(beforeCommands);
+    for (const action of ["run", "resume", "queue"]) {
+      command(action);
+      expect((await reader.read()).value).toEqual({ workers: summaries });
+    }
 
     const blocked = Promise.withResolvers<void>();
     const entered = Promise.withResolvers<void>();
@@ -155,7 +171,7 @@ test.each([false, true])(
       },
       runtime: {
         conversation: async () => ({ id: 2 }),
-        orchestration: { metadata: async () => ({ isSubagent: true }) },
+        orchestration: { registeredWorker: async () => ({ id: 2 }) },
         main: { id: 1 },
         memory: { status: () => ({}) },
         harness: {

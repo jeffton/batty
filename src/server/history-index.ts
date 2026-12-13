@@ -1,7 +1,7 @@
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
 import { DeliveryRecord, progressReportKey } from "./orchestration-history";
-import { readCatalogScope } from "./catalog-scope";
+import { readWorkerMetadata } from "./worker-metadata";
 import { readReportFileChanges, type ReportRange } from "./report-file-changes";
 
 interface TransferReceipt {
@@ -144,7 +144,7 @@ export async function createHistoryIndex(db: SqliteDatabase) {
         nextBefore: entries[0] === undefined ? undefined : String(entries[0].id),
       };
     },
-    catalogScope: (id: ConversationId) => readCatalogScope(db, id),
+    workerMetadata: (id: ConversationId) => readWorkerMetadata(db, id),
     async latestEntry(conversationId: number) {
       return (
         await db.get<{ id: number }>(

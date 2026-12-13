@@ -196,6 +196,7 @@ export class Runtime {
       });
     const antigravityModels = new AntigravityModels();
     const orchestration = createOrchestration(config, networkAvailable, {
+      workerMetadata: (id) => historyIndex.workerMetadata(id),
       resolvePresentation: resolveAttachments,
       resolveFileSource: (ref) => artifactResolver.resolveFileSource(ref),
       validateAntigravityModel: (id, effort) =>
@@ -330,10 +331,6 @@ export class Runtime {
     runtime.remotes.start();
     if (resume) harness.resume();
     return runtime;
-  }
-
-  catalogScope(id: ConversationId) {
-    return this.historyIndex.catalogScope(id);
   }
 
   latestEntryId(id: ConversationId) {
@@ -482,7 +479,10 @@ export class Runtime {
         ),
       ),
     );
-    const worker = await this.orchestration.metadata(conversation.id);
+    const worker =
+      conversation.id === this.main.id
+        ? undefined
+        : await this.orchestration.metadata(conversation.id);
     const role =
       conversation.id === this.main.id ? "assistant" : worker?.isCron ? "cron" : "worker";
     const policy = conversationPolicy(role);

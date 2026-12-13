@@ -5,6 +5,7 @@ import { expect, test as serialTest, vi } from "vite-plus/test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { context } from "./runtime";
 import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
+import { ArchivedWorker } from "./orchestration-history";
 import { createSessionOperations } from "./session-api";
 import type { TranscriptImages } from "./transcript-images";
 import type { OwnerSessionEvent } from "../shared/owner-api";
@@ -18,51 +19,59 @@ import {
 } from "./remote-workers.integration-fixtures";
 
 export function registerRemoteWorkerCatalogTests() {
-  test("peer catalog checks the current parent chain, including cron roots", async () => {
-    const directory = await mkdtemp(join(storageRoot, "batty-remote-scope-"));
+  test("catalog needs a live conversation and a registration, not a loaded parent", async () => {
+    const directory = await mkdtemp(join(storageRoot, "batty-remote-membership-"));
     const peer = await openInstance(directory, "peer");
     try {
       const { main, orchestration } = peer.runtime;
-      const { parent, child } = await main.commit(async (tx) => {
-        const parent = await tx.createConversation({ ownership: { kind: "ownerless" } });
+      const { child, unrelated, missing } = await main.commit(async (tx) => {
+        const unrelated = await tx.createConversation({ ownership: { kind: "ownerless" } });
         const child = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        Object.assign(await tx.doc(WorkerDoc, child.id), { isSubagent: true, parentId: parent.id });
-        (await tx.doc(OrchestrationDoc)).workers[String(child.id)] = {
+        const missing = (child.id + 100_000) as typeof child.id;
+        const archived = {
           id: child.id,
-          parentId: parent.id,
+          parentId: missing,
           workspaceId: "work",
-          prompt: "child",
+          prompt: "archived",
           reported: [],
         };
-        return { parent: parent.id, child: child.id };
+        await tx.doc(ArchivedWorker, String(child.id), archived);
+        (await tx.doc(OrchestrationDoc)).workers[String(missing)] = { ...archived, id: missing };
+        Object.assign(await tx.doc(WorkerDoc, unrelated.id), {
+          isSubagent: true,
+          parentId: main.id,
+        });
+        return { child: child.id, unrelated: unrelated.id, missing };
       }, context);
-      const visible = async () => {
-        const result = await orchestration.queryWorkers(
-          { action: "list", status: "all" },
-          {
-            ids: [String(child)],
-            scope: (id) => peer.runtime.catalogScope(id),
-            latestEntryId: (id) => peer.runtime.latestEntryId(id),
-          },
-        );
-        return JSON.parse(result.output[0]!.text).workers.length;
-      };
-      expect(await visible()).toBe(0);
-      await main.commit(async (tx) => {
-        (await tx.doc(WorkerDoc, parent)).isCron = true;
-      }, context);
-      expect(await visible()).toBe(1);
-      await main.commit(async (tx) => {
-        const metadata = await tx.doc(WorkerDoc, parent);
-        metadata.isCron = false;
-        metadata.isSubagent = true;
-        metadata.parentId = main.id;
-      }, context);
-      expect(await visible()).toBe(1);
-      await main.commit(async (tx) => {
-        delete (await tx.doc(WorkerDoc, parent)).parentId;
-      }, context);
-      expect(await visible()).toBe(0);
+      const result = await orchestration.queryWorkers(
+        { action: "list", status: "all" },
+        {
+          ids: [child, unrelated, missing, main.id].map(String),
+          latestEntryId: (id) => peer.runtime.latestEntryId(id),
+        },
+      );
+      expect(
+        JSON.parse(result.output[0]!.text).workers.map(
+          (worker: { sessionId: string }) => worker.sessionId,
+        ),
+      ).toEqual([String(child)]);
+      const origin = await openInstance(directory, "origin");
+      try {
+        await connect(origin, peer);
+        const remotes = origin.runtime.remotes;
+        await expect(
+          remotes.requestNode(remotes.connection(peer.id), "node.session.get", {
+            sessionId: String(unrelated),
+          }),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      } finally {
+        await origin.close();
+      }
+      for (const id of [unrelated, missing, main.id]) {
+        await expect(
+          orchestration.queryWorkers({ action: "inspect", sessionId: String(id) }),
+        ).rejects.toThrow("not found");
+      }
     } finally {
       await peer.close();
       await rm(directory, { recursive: true, force: true });
@@ -116,6 +125,8 @@ export function registerRemoteWorkerCatalogTests() {
       expect(historical[0]!.status).toBe("completed");
       const historicalId = historical[0]!.sessionId;
 
+      const historicalWorker = await remote.runtime.conversation(historicalId);
+      const expectedCursor = await remote.runtime.latestEntryId(historicalWorker.id);
       const reads = vi.spyOn(remote.runtime.storage, "scanEntries");
       const cursor = vi.spyOn(remote.runtime, "latestEntryId");
       await connect(local, remote);
@@ -123,8 +134,13 @@ export function registerRemoteWorkerCatalogTests() {
         async () =>
           local.runtime.remotes
             .list()
-            .some((worker) => worker.sessionId === `remote:${remote.id}:${historicalId}`),
-        "historical worker discovery",
+            .some(
+              (worker) =>
+                worker.sessionId === `remote:${remote.id}:${historicalId}` &&
+                worker.status === "completed" &&
+                worker.terminalCursor === String(expectedCursor),
+            ),
+        "completed historical worker and exact cursor",
       );
       expect(remote.sessionStreams).toHaveLength(0);
       expect(cursor).toHaveBeenCalledWith(Number(historicalId));
@@ -133,6 +149,24 @@ export function registerRemoteWorkerCatalogTests() {
       ).toBe(false);
       reads.mockRestore();
       cursor.mockRestore();
+
+      const origin = local.runtime.remotes;
+      const connection = origin.connection(remote.id);
+      const catalogs = vi.fn();
+      origin.changes.on("catalog", catalogs);
+      try {
+        for (const action of ["list", "inspect", "await"] as const) {
+          const result = await origin.requestNode(connection, "node.command", {
+            requestId: `read-${action}`,
+            command: { action, sessionId: historicalId },
+          });
+          expect(result.value.isError).not.toBe(true);
+        }
+        await origin.requestNode(connection, "node.identity", {});
+        expect(catalogs).not.toHaveBeenCalled();
+      } finally {
+        origin.changes.off("catalog", catalogs);
+      }
       const streamsFor = (id: string) =>
         remote.sessionStreams.filter((stream) => stream.url === `node.session.watch:${id}`);
       const owner = createSessionOperations(local.runtime, {

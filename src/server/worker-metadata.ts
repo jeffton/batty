@@ -1,19 +1,11 @@
 import { apply, type Op } from "@earendil-works/chord/delta";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
-import { WorkerDoc } from "./orchestration-state";
+import { WorkerDoc, type WorkerMetadata } from "./orchestration-state";
 
-export type CatalogScope = { isSubagent: boolean; isCron: boolean; parentId?: ConversationId };
-
-function changesScope(op: Op) {
-  if (op[0] === "r") return true;
-  const field = op[1][0];
-  return field === "isSubagent" || field === "isCron" || field === "parentId";
-}
-
-// Read the current base and its tail in one snapshot. Report patches can contain
-// packed file diffs; none of those leaves participate in the ownership chain.
-export async function readCatalogScope(db: SqliteDatabase, id: ConversationId) {
+// Session roles and join state live beside the latest report. Replay only their
+// branches: operations within packed file patches require the original bodies.
+export async function readWorkerMetadata(db: SqliteDatabase, id: ConversationId) {
   const rows = await db.all<{ version: number; packed: string }>(
     `WITH worker AS (
        SELECT id FROM documents
@@ -34,9 +26,14 @@ export async function readCatalogScope(db: SqliteDatabase, id: ConversationId) {
   if (!base) return undefined;
   if (rows.some((row) => row.version !== WorkerDoc.definition.version))
     throw new Error(`Unexpected worker document version for conversation ${id}`);
-  let scope = JSON.parse(base.packed) as CatalogScope;
-  for (const delta of tail)
-    scope = apply(scope, (JSON.parse(delta.packed) as Op[]).filter(changesScope));
-  const { isCron, isSubagent, parentId } = scope;
-  return { isCron, isSubagent, parentId };
+  let value = JSON.parse(base.packed) as WorkerMetadata & { latestReport?: unknown };
+  for (const delta of tail) {
+    const ops = JSON.parse(delta.packed) as Op[];
+    value = apply(
+      value,
+      ops.filter((op) => op[0] === "r" || op[1][0] !== "latestReport"),
+    );
+  }
+  delete value.latestReport;
+  return value;
 }

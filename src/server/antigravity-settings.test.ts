@@ -111,10 +111,19 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const call = (operation: string, input = {}) =>
         owner(operation, input, rpc).then((r) => r.value);
 
+      await main.configure(
+        { model: { provider: "antigravity", modelId: "legacy-brilliant" } },
+        context,
+      );
+      const discovery = await active.remotes.localDiscovery();
+      expect(discovery.defaultModel).toBe("antigravity/legacy-brilliant");
+      expect(discovery.defaultThinkingLevel).toBeUndefined();
       expect(await readFile(log, "utf8")).toBe("");
       expect(await call("models.list")).toMatchObject({
         models: expect.arrayContaining([expect.objectContaining({ id: model })]),
       });
+      expect(await active.remotes.localDiscovery()).toEqual(discovery);
+      await main.configure({ model: { provider: "antigravity", modelId: "test-model" } }, context);
       expect(await call("settings.antigravity", { enabled: false })).toEqual({
         antigravityEnabled: false,
       });

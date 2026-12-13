@@ -1,8 +1,14 @@
-import type { ModelCatalog, WorkspaceInfo } from "./types";
+import type { ModelOption, WorkspaceInfo } from "./types";
 
-export interface RemoteDiscovery extends ModelCatalog {
+export interface RemoteDiscovery {
   workspaces: WorkspaceInfo[];
   defaultModel?: string;
+  defaultThinkingLevel?: string;
+}
+
+export interface WorkerModelCatalog {
+  models: Pick<ModelOption, "id" | "thinkingLevels">[];
+  antigravityDiscoveryError?: string;
 }
 
 export interface RemoteGrant {

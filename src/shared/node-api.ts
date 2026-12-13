@@ -1,7 +1,7 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { WorkerCommand } from "../server/orchestration-workers";
 import type { WorkerFileMetadata } from "../server/worker-files";
-import type { RemoteDiscovery } from "./remotes";
+import type { RemoteDiscovery, WorkerModelCatalog } from "./remotes";
 import type {
   SentFileDescriptor,
   ServerEvent,
@@ -17,9 +17,9 @@ export type NodeCommandInput = {
   requestId: string;
   command: Omit<
     WorkerCommand,
-    "files" | "nodeId" | "sessionIds" | "action" | "artifactRefs" | "browserId"
+    "files" | "nodeId" | "sessionIds" | "action" | "artifactRefs" | "browserId" | "modelPrefix"
   > & {
-    action: Exclude<WorkerCommand["action"], "report" | "workspaces">;
+    action: Exclude<WorkerCommand["action"], "report" | "workspaces" | "models">;
   };
   files?: WorkerFileMetadata[];
   actor?: { kind: "agent" | "main"; sessionId: string };
@@ -61,6 +61,7 @@ export type NodeWorkerSummary = {
 export interface NodeInputs {
   "node.identity": Record<string, never>;
   "node.discovery": Record<string, never>;
+  "node.models.list": { modelPrefix?: string };
   "node.unpair": Record<string, never>;
   "node.command": NodeCommandInput;
   "node.assignment": { assignmentId: string };
@@ -75,6 +76,7 @@ export interface NodeInputs {
 export interface NodeOutputs {
   "node.identity": { instanceId: string; name: string; grantId: string; protocolVersion: number };
   "node.discovery": RemoteDiscovery;
+  "node.models.list": WorkerModelCatalog;
   "node.unpair": { ok: true };
   "node.command": {
     output?: JsonValue;

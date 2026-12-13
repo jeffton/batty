@@ -413,17 +413,30 @@ export class RemoteWorkers {
     node?: string,
     includePeers?: boolean,
   ): Promise<Array<LocalDiscovery | NodeDiscovery | NodeDiscoveryError>>;
-  async workspaces(node?: string, includePeers = true) {
-    const discover = async (connection: RemoteConnectionCredentials) => ({
-      nodeId: connection.id,
-      label: connection.label,
-      ...(await this.nodeRequest(connection, "node.discovery", {})),
-    });
+  async workspaces(
+    node?: string,
+    includePeers = true,
+  ): Promise<Array<LocalDiscovery | NodeDiscovery | NodeDiscoveryError>> {
+    const discover = async (connection: RemoteConnectionCredentials) => {
+      const { workspaces, defaultModel, defaultThinkingLevel } = await this.nodeRequest(
+        connection,
+        "node.discovery",
+        {},
+      );
+      return {
+        nodeId: connection.id,
+        label: connection.label,
+        workspaces,
+        defaultModel,
+        defaultThinkingLevel,
+      };
+    };
     if (node) return [await discover(this.connection(node))];
-    if (!includePeers) return [await this.localDiscovery()];
+    const localDiscovery = async () => ({ label: "Local", ...(await this.localDiscovery()) });
+    if (!includePeers) return [await localDiscovery()];
     const connections = this.access.listConnections().map((item) => this.connection(item.id));
     const [local, results] = await Promise.all([
-      this.localDiscovery(),
+      localDiscovery(),
       Promise.allSettled(connections.map(discover)),
     ]);
     return [
@@ -440,23 +453,28 @@ export class RemoteWorkers {
     ];
   }
   async localDiscovery() {
-    const [agent, workspaces, catalog] = await Promise.all([
+    const [agent, workspaces] = await Promise.all([
       this.runtime.main.agent(context),
       listWorkspaces(this.runtime.config),
-      this.runtime.listModels(),
     ]);
-    const selection = agent.model
-      ? this.runtime.describeModel(
-          `${agent.model.provider}/${agent.model.modelId}`,
-          presentedThinkingLevel(agent.model.provider, agent.thinkingLevel),
-        )
-      : undefined;
     return {
-      label: "Local",
       workspaces,
-      ...catalog,
-      defaultModel: selection?.model,
-      defaultThinkingLevel: selection?.thinkingLevel,
+      defaultModel: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined,
+      defaultThinkingLevel: presentedThinkingLevel(agent.model?.provider, agent.thinkingLevel),
+    };
+  }
+  models(node?: string, modelPrefix?: string) {
+    return node
+      ? this.nodeRequest(this.connection(node), "node.models.list", { modelPrefix })
+      : this.localModels(modelPrefix);
+  }
+  async localModels(modelPrefix = "") {
+    const { models, antigravityDiscoveryError } = await this.runtime.listModels();
+    return {
+      models: models
+        .filter(({ id }) => id.startsWith(modelPrefix))
+        .map(({ id, thinkingLevels }) => ({ id, thinkingLevels })),
+      antigravityDiscoveryError,
     };
   }
   private peerStatus(node: string) {
@@ -563,7 +581,7 @@ export class RemoteWorkers {
     } = args;
     if (parsed) command.sessionId = parsed.session;
     const { action, ...workerInput } = command;
-    if (action === "report" || action === "workspaces" || action === "await")
+    if (action === "report" || action === "workspaces" || action === "models" || action === "await")
       throw new RpcError("BAD_INPUT", "Invalid node worker action or requestId");
     if (["run", "queue", "resume"].includes(action)) {
       await this.persist(async () => {

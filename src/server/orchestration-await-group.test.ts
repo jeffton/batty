@@ -38,6 +38,7 @@ for (const parent of ["main", "worker"] as const) {
       orchestration.setRemoteWorkers({
         list: () => [],
         workspaces: async () => [],
+        models: async () => ({ models: [] }),
         command: async () => {
           throw new Error("unrelated command");
         },
@@ -320,6 +321,7 @@ test.each(["local", "remote"])(
       orchestration.setRemoteWorkers({
         list: () => [],
         workspaces: async () => [],
+        models: async () => ({ models: [] }),
         command: async () => {
           throw new Error("unrelated command");
         },

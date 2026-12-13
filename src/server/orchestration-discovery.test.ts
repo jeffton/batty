@@ -691,6 +691,7 @@ test("coordinator discovery filters and paginates remote mirrors after local his
       throw new Error("Unexpected remote assignment wait");
     },
     workspaces: async () => [],
+    models: async () => ({ models: [] }),
   });
   await main.commit(async (tx) => {
     await tx.createConversation({ ownership: { kind: "ownerless" } });

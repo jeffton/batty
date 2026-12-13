@@ -120,8 +120,11 @@ export function createNodeRpcHandler(
   }));
   registry.add("node.discovery", async () => {
     authorizeNode(remotes, connection);
-    const { label: _label, ...discovery } = await remotes.localDiscovery();
-    return discovery;
+    return remotes.localDiscovery();
+  });
+  registry.add("node.models.list", async ({ modelPrefix }) => {
+    authorizeNode(remotes, connection);
+    return remotes.localModels(modelPrefix);
   });
   registry.add("node.unpair", async () => {
     // Once an authenticated removal is received it cannot be cancelled by

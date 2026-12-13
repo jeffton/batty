@@ -1,7 +1,12 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
 import { context } from "./runtime";
 import { RpcError } from "../shared/rpc/channel";
 import {
@@ -20,6 +25,88 @@ import {
 } from "./remote-workers.integration-fixtures";
 
 export function registerRemoteWorkerPairingTests() {
+  test("workspace discovery stays compact across peers with large model catalogs", async () => {
+    const directory = await mkdtemp(join(storageRoot, "batty-workspace-discovery-"));
+    const instances: Awaited<ReturnType<typeof openInstance>>[] = [];
+    const open = async (name: string) => {
+      const instance = await openInstance(directory, name);
+      instances.push(instance);
+      instance.runtime.config.antigravityEnabled = false;
+      instance.runtime.models.registerNativeProvider(
+        fauxProvider({
+          provider: "fixture-catalog",
+          models: Array.from({ length: 300 }, (_, i) => ({
+            id: `available-${name}-${i}`,
+            reasoning: true,
+          })),
+        }).provider,
+      );
+      return instance;
+    };
+    try {
+      const [origin, mac, windows] = await Promise.all([
+        open("origin"),
+        open("mac"),
+        open("windows"),
+      ]);
+      await Promise.all([connectReverse(origin, mac), connect(origin, windows)]);
+      const lookups = instances.map((instance) => vi.spyOn(instance.runtime, "listModels"));
+      const query = async (tool: string, args: Record<string, string>) => {
+        origin.faux.setResponses([
+          fauxAssistantMessage([fauxToolCall(tool, args)], { stopReason: "toolUse" }),
+          fauxAssistantMessage([fauxText("discovery complete")]),
+        ]);
+        const main = origin.runtime.main;
+        await (
+          await main.submit({ type: "input", content: "Discover worker options" }, context)
+        ).wait(context);
+        const result = (await main.context(context)).messages.findLast(
+          (message) => message.role === "toolResult" && message.toolName === tool,
+        )!;
+        expect(result).not.toHaveProperty("isError", true);
+        return (result.content[0] as { text: string }).text;
+      };
+      const workspaces = await query("subagent", { action: "workspaces" });
+      const nodes = JSON.parse(workspaces);
+      expect(nodes).toHaveLength(3);
+      expect(nodes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ label: "Local", defaultModel: "faux/model-origin" }),
+          expect.objectContaining({
+            nodeId: mac.id,
+            defaultModel: "faux/model-mac",
+            defaultThinkingLevel: "off",
+            workspaces: [expect.objectContaining({ id: "work", path: mac.work })],
+          }),
+          expect.objectContaining({ nodeId: windows.id, defaultModel: "faux/model-windows" }),
+        ]),
+      );
+      for (const node of nodes) expect(node).not.toHaveProperty("models");
+      for (const lookup of lookups) expect(lookup).not.toHaveBeenCalled();
+      const code = `return JSON.parse(await tools.subagent({action: "workspaces"}));`;
+      expect(JSON.parse(await query("codemode", { code }))).toEqual(nodes);
+
+      const modelQuery = { action: "models", modelPrefix: "fixture-catalog/" };
+      const local = JSON.parse(await query("subagent", modelQuery));
+      expect(local.models).toContainEqual({
+        id: "fixture-catalog/available-origin-299",
+        thinkingLevels: expect.arrayContaining(["medium"]),
+      });
+      const remote = JSON.parse(await query("subagent", { ...modelQuery, nodeId: mac.id }));
+      expect(remote.models).toHaveLength(300);
+      expect(remote.models).toContainEqual({
+        id: "fixture-catalog/available-mac-299",
+        thinkingLevels: expect.arrayContaining(["medium"]),
+      });
+      expect(remote.models).not.toContainEqual(
+        expect.objectContaining({ id: "fixture-catalog/available-windows-299" }),
+      );
+      expect(lookups[instances.indexOf(windows)]).not.toHaveBeenCalled();
+    } finally {
+      await Promise.all(instances.map((instance) => instance.close()));
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
   test.each(["/", "/batty/"])(
     "%s owner pairing works bidirectionally, never becomes a node bearer, and rejects replay or cross-binding",
     async (baseUrl) => {
@@ -728,10 +815,8 @@ export function registerRemoteWorkerPairingTests() {
         defaultModel: "faux/selected-b",
         workspaces: [expect.objectContaining({ id: "work", isAssistant: true })],
       });
-      expect(nodes[0]!.models).toEqual((await b.runtime.listModels()).models);
-      expect(nodes[0]!.models).toContainEqual(
-        expect.objectContaining({ id: "faux/model-b", thinkingLevels: expect.any(Array) }),
-      );
+      const { models } = await a.runtime.remotes.models(remote.id);
+      expect(models).toContainEqual({ id: "faux/model-b", thinkingLevels: expect.any(Array) });
       await b.runtime.main.configure({ model: { provider: "faux", modelId: "model-b" } }, context);
       expect((await b.app.inject({ url: "/api/remotes", headers: auth })).statusCode).toBe(401);
       expect(await rejectedSocket(b.url, "", a.id)).toBe(401);

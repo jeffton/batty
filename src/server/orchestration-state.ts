@@ -220,6 +220,10 @@ export interface RemoteWorkerService {
   ): Promise<import("@earendil-works/pi-durable").ToolExecutionResult>;
   list(): unknown[];
   workspaces(node?: string, includePeers?: boolean): Promise<unknown>;
+  models(
+    node?: string,
+    modelPrefix?: string,
+  ): Promise<import("../shared/remotes").WorkerModelCatalog>;
 }
 
 export interface OrchestrationServices {

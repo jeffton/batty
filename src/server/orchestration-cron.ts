@@ -420,7 +420,7 @@ export function createCronScheduler(
       prompt: Type.Optional(Type.String()),
       model: Type.Optional(
         Type.String({
-          description: "Exact model ID from subagent workspaces discovery, including provider.",
+          description: "Exact provider-qualified ID from the local subagent models action.",
         }),
       ),
       thinkingLevel: Type.Optional(

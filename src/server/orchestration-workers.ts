@@ -66,7 +66,8 @@ export type WorkerCommand = AttachmentSelection & {
     | "report"
     | "list"
     | "inspect"
-    | "workspaces";
+    | "workspaces"
+    | "models";
   nodeId?: string;
   sessionId?: string;
   sessionIds?: string[];
@@ -75,6 +76,7 @@ export type WorkerCommand = AttachmentSelection & {
   status?: "running" | "all";
   prompt?: string;
   model?: string;
+  modelPrefix?: string;
   effort?: string;
   workspaceId?: string;
   files?: WorkerFileSource[];
@@ -382,7 +384,7 @@ export function createWorkers(
     name: "subagent",
     description: [
       "Run, await, queue, resume, steer, or stop workers. Start independent workers before awaiting them. Await one with sessionId or all with sessionIds in one call; workers can await only direct children.",
-      "workspaces discovers local and remote workspaces, models, and defaults. Use nodeId to start remotely. inspect reads the latest report or result without joining.",
+      "workspaces lists local and paired nodes, workspaces, and defaults. models lists available model IDs and thinking levels for one installation (omit nodeId for local). Use nodeId to start remotely. inspect reads the latest report or result without joining.",
       "Send input files on run, queue, resume, or steer as files: [{path: '…'}] or [{ref: 'file:…'}]. Limit: 32 files, 100 MiB total.",
       "Workers use report with prompt to update their parent without ending the assignment. Set artifactRefs to explicitly attach file: or site: artifacts to that report. Ordinary commentary stays local. Only files cross installations.",
     ].join(" "),
@@ -401,13 +403,14 @@ export function createWorkers(
             "list",
             "inspect",
             "workspaces",
+            "models",
           ] as const
         ).map((value) => Type.Literal(value)),
       ),
       nodeId: Type.Optional(
         Type.String({
           description:
-            "Remote installation ID. Use workspaces to discover configured nodes, workspaces and models. Omit for local execution; remote session IDs already identify the node.",
+            "Remote installation ID from workspaces. Omit for local execution and model discovery; remote session IDs already identify the node.",
         }),
       ),
       sessionId: Type.Optional(Type.String()),
@@ -448,7 +451,13 @@ export function createWorkers(
       prompt: Type.Optional(Type.String()),
       model: Type.Optional(
         Type.String({
-          description: "Exact model ID from workspaces discovery, including provider.",
+          description: "Exact provider-qualified ID from the models action.",
+        }),
+      ),
+      modelPrefix: Type.Optional(
+        Type.String({
+          description:
+            "Models only: narrow results by provider-qualified ID prefix, e.g. openai-codex/.",
         }),
       ),
       effort: Type.Optional(
@@ -467,6 +476,8 @@ export function createWorkers(
         throw new Error("artifactRefs and browserId are supported only on report");
       if (args.files !== undefined && !["run", "queue", "resume", "steer"].includes(args.action))
         throw new Error("files are supported only on run, queue, resume and steer");
+      if (args.modelPrefix !== undefined && args.action !== "models")
+        throw new Error("modelPrefix is supported only on models");
       const registry = (await api.snapshot(OrchestrationDoc, ctx))!;
       if (api.conversationId !== registry.mainId) {
         const callerId = String(api.conversationId);
@@ -485,14 +496,18 @@ export function createWorkers(
           throw new Error("sessionIds is supported only on await, without sessionId or nodeId");
         return awaitGroup(args.sessionIds, api, ctx);
       }
-      if (args.action === "workspaces") {
-        if (!services.remoteWorkers) return reply("[]");
+      if (args.action === "workspaces" || args.action === "models") {
         if (api.remoteAssignment && args.nodeId)
           throw new Error("Node commands cannot re-export remote workers");
+        if (args.action === "workspaces")
+          return reply(
+            JSON.stringify(
+              (await services.remoteWorkers?.workspaces(args.nodeId, !api.remoteAssignment)) ?? [],
+            ),
+          );
+        if (!services.remoteWorkers) throw new Error("Model discovery is not configured");
         return reply(
-          JSON.stringify(
-            await services.remoteWorkers.workspaces(args.nodeId, !api.remoteAssignment),
-          ),
+          JSON.stringify(await services.remoteWorkers.models(args.nodeId, args.modelPrefix)),
         );
       }
       if (args.action === "await" && !api.remoteAssignment) {

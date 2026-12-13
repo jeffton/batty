@@ -376,6 +376,59 @@ test("worker reuses measured input across image tool rounds and steering, then c
   expect((await worker.context(context)).head?.kind).toBe("pi.compaction");
 });
 
+test("worker counts prompt changes in place and recalibrates on a model change without repinning", async () => {
+  const f = await fixture({ native: true });
+  const state = await f.open();
+  const worker = await workerFor(state, "luna");
+  f.faux.setResponses([() => fauxAssistantMessage("Checked")]);
+  await submit(worker);
+  const pinned = await state.harness.snapshot(WorkerMemory, worker.id, context);
+  const instructions = "New workspace rule. ".repeat(1_000);
+  await worker.configure({ instructions }, context);
+  f.faux.setResponses([
+    (request) => {
+      const estimate = estimateContextTokens(request);
+      expect(estimate.usageTokens).toBeGreaterThan(0);
+      expect(estimate.trailingTokens).toBeGreaterThan(5_000);
+      expect(request.messages.findLastIndex((m) => m.role === "system")).toBeGreaterThan(
+        estimate.lastUsageIndex!,
+      );
+      return fauxAssistantMessage("Applied");
+    },
+  ]);
+  await submit(worker, "Apply workspace rules");
+  await append(state.main, [{ role: "user", timestamp: Date.now(), content: "Later decision" }]);
+  await state.memory.prepare();
+  await worker.configure({ model: { provider: "faux", modelId: "small" } }, context);
+  f.faux.setResponses([
+    (request) => {
+      expect(estimateContextTokens(request).lastUsageIndex).toBeNull();
+      expect(background(request.messages).text).not.toContain("Later decision");
+      return fauxAssistantMessage("Resumed");
+    },
+    (request) => {
+      expect(estimateContextTokens(request).usageTokens).toBeGreaterThan(0);
+      return fauxAssistantMessage("Finished");
+    },
+  ]);
+  await submit(worker, "Resume");
+  await submit(worker, "Finish");
+  expect((await state.harness.snapshot(WorkerMemory, worker.id, context))?.view).toEqual(
+    pinned?.view,
+  );
+});
+
+test("inherited history alone cannot trigger a worker generation", async () => {
+  const f = await fixture({ native: true });
+  const state = await f.open();
+  const worker = await workerFor(state);
+  const submission = await worker.submit({ type: "continue" }, context);
+  expect(await submission.wait(context)).toMatchObject({
+    status: "unanswered",
+    reason: "nothing_to_answer",
+  });
+});
+
 test("workers on either selected model use prepared history and pending locators, not raw originals", async () => {
   const f = await fixture();
   const state = await f.open();

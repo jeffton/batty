@@ -37,7 +37,7 @@ export const SessionMemory = defineDoc<{
 export type WorkerMemoryPacket = {
   view: string | null;
   snapshot?: MemorySnapshot;
-  prefix?: { head: number; timestamp: number };
+  prefix?: { head: number; model: string; timestamp: number };
 };
 
 export const WorkerMemory = defineDoc<WorkerMemoryPacket>({

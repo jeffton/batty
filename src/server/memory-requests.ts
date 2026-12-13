@@ -7,6 +7,7 @@ import { getCurrentSystemMessage, normalizeContext } from "@earendil-works/pi-ai
 import { ANTIGRAVITY } from "./external-models";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import {
+  AgentDoc,
   defineExtension,
   defineTool,
   GenerationTask,
@@ -90,8 +91,8 @@ export function fitMemoryRecall(text: string, fits: (text: string) => boolean): 
   return text;
 }
 
-function workerBackground(packet: WorkerMemoryPacket): Message {
-  return {
+function workerMessages(messages: readonly Message[], packet: WorkerMemoryPacket): Message[] {
+  const background: Message = {
     role: "user",
     content: [
       {
@@ -102,6 +103,10 @@ function workerBackground(packet: WorkerMemoryPacket): Message {
     ],
     timestamp: packet.prefix!.timestamp,
   };
+  // Leave native system/tool changes after the measurement they extend.
+  const projected = messages.filter((message) => !isMainMemoryView(message));
+  projected.splice(projected[0]?.role === "system" ? 1 : 0, 0, background);
+  return projected;
 }
 
 export function createMemoryRequests({
@@ -225,12 +230,18 @@ export function createMemoryRequests({
     ];
   }
   async function workerEstimate(view: ContextView, api: HookApi, context: Context) {
+    const last = view.messages.findLast((message) => message.role !== "system");
+    if (last?.role !== "user" && last?.role !== "toolResult") return view;
     const head = view.head?.id ?? 0;
+    const { provider, modelId } = (await api.snapshot(AgentDoc, api.conversationId, context))!
+      .model!;
+    const model = `${provider}/${modelId}`;
     let packet = await api.snapshot(WorkerMemory, api.conversationId, context);
-    if (packet?.prefix?.head !== head) {
+    if (packet?.prefix?.head !== head || packet.prefix.model !== model) {
       // A background compaction can fail or be superseded. Only a visible head
       // changes the prefix against which a provider measured this conversation.
-      const refresh = view.head?.kind === "pi.compaction" && packet?.prefix;
+      const refresh =
+        view.head?.kind === "pi.compaction" && packet?.prefix && packet.prefix.head !== head;
       const next =
         packet?.view == null || refresh ? await workerView(context, packet?.snapshot) : packet;
       const timestamp = view.messages.reduce(
@@ -238,17 +249,17 @@ export function createMemoryRequests({
           message.role === "assistant" ? Math.max(time, message.timestamp + 1) : time,
         api.now(),
       );
-      packet = { ...next, prefix: { head, timestamp } };
+      packet = { ...next, prefix: { head, model, timestamp } };
       await harness().commit(async (tx) => {
         Object.assign(await tx.doc(WorkerMemory, api.conversationId), packet);
       }, context);
     }
-    const background = workerBackground(packet);
+    const { timestamp } = packet.prefix!;
     // Durable selects measurements by entry id, pi-ai by prefix timestamp.
     // Exclude pre-pin samples from the estimate only, never from history.
     const contributions = view.contributions.map((messages) =>
       messages.map((message) =>
-        message.role === "assistant" && message.timestamp < background.timestamp
+        message.role === "assistant" && message.timestamp < timestamp
           ? {
               ...message,
               usage: {
@@ -263,7 +274,7 @@ export function createMemoryRequests({
           : message,
       ),
     );
-    return { ...view, messages: [background, ...view.messages], contributions };
+    return { ...view, messages: workerMessages(view.messages, packet), contributions };
   }
   const extension = defineExtension({
     name: "batty-optchat",
@@ -326,17 +337,7 @@ export function createMemoryRequests({
         beforeRequest: async ({ messages }, api, context) => {
           if (api.conversationId !== main().id) {
             const packet = (await api.snapshot(WorkerMemory, api.conversationId, context))!;
-            const system = getCurrentSystemMessage(messages);
-            const native = messages.filter(
-              (message) => message.role !== "system" && !isMainMemoryView(message),
-            );
-            return {
-              messages: [
-                ...(system ? [{ ...system, timestamp: 0 }] : []),
-                workerBackground(packet),
-                ...native,
-              ],
-            };
+            return { messages: workerMessages(messages, packet) };
           }
           try {
             const live = (await api.snapshot(LiveDoc, main().id, context))!;

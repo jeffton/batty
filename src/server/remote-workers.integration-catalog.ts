@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test as serialTest, vi } from "vite-plus/test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { context } from "./runtime";
+import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
 import { createSessionOperations } from "./session-api";
 import type { TranscriptImages } from "./transcript-images";
 import type { OwnerSessionEvent } from "../shared/owner-api";
@@ -17,6 +18,57 @@ import {
 } from "./remote-workers.integration-fixtures";
 
 export function registerRemoteWorkerCatalogTests() {
+  test("peer catalog checks the current parent chain, including cron roots", async () => {
+    const directory = await mkdtemp(join(storageRoot, "batty-remote-scope-"));
+    const peer = await openInstance(directory, "peer");
+    try {
+      const { main, orchestration } = peer.runtime;
+      const { parent, child } = await main.commit(async (tx) => {
+        const parent = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        const child = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        Object.assign(await tx.doc(WorkerDoc, child.id), { isSubagent: true, parentId: parent.id });
+        (await tx.doc(OrchestrationDoc)).workers[String(child.id)] = {
+          id: child.id,
+          parentId: parent.id,
+          workspaceId: "work",
+          prompt: "child",
+          reported: [],
+        };
+        return { parent: parent.id, child: child.id };
+      }, context);
+      const visible = async () => {
+        const result = await orchestration.queryWorkers(
+          { action: "list", status: "all" },
+          {
+            ids: [String(child)],
+            scope: (id) => peer.runtime.catalogScope(id),
+            latestEntryId: (id) => peer.runtime.latestEntryId(id),
+          },
+        );
+        return JSON.parse(result.output[0]!.text).workers.length;
+      };
+      expect(await visible()).toBe(0);
+      await main.commit(async (tx) => {
+        (await tx.doc(WorkerDoc, parent)).isCron = true;
+      }, context);
+      expect(await visible()).toBe(1);
+      await main.commit(async (tx) => {
+        const metadata = await tx.doc(WorkerDoc, parent);
+        metadata.isCron = false;
+        metadata.isSubagent = true;
+        metadata.parentId = main.id;
+      }, context);
+      expect(await visible()).toBe(1);
+      await main.commit(async (tx) => {
+        delete (await tx.doc(WorkerDoc, parent)).parentId;
+      }, context);
+      expect(await visible()).toBe(0);
+    } finally {
+      await peer.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   test("catalog skips historical worker streams and retires active streams until the worker resumes", async ({
     expect,
   }) => {

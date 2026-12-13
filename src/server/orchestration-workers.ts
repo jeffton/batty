@@ -25,6 +25,7 @@ import {
 } from "@earendil-works/pi-durable";
 
 import type { WorkspaceInfo } from "../shared/types.js";
+import type { CatalogScope } from "./catalog-scope";
 
 import {
   buildSubagentRuntimeNotice,
@@ -101,6 +102,7 @@ export type WorkerCommandContext = Pick<
 
 export interface WorkerCatalogQuery {
   ids?: string[];
+  scope: (id: ConversationId) => Promise<CatalogScope | undefined>;
   latestEntryId: (id: ConversationId) => Promise<number | undefined>;
 }
 
@@ -121,10 +123,16 @@ export function createWorkers(
 ) {
   const { AwaitChild, AwaitGroup, awaitGroup } = createAwaitGroup(services);
   // Tool-level coordination only: these rules are not an OS security boundary.
-  async function workerScope(tx: Tx, id: ConversationId, mainId: ConversationId) {
+  async function workerScope(
+    tx: Tx,
+    id: ConversationId,
+    mainId: ConversationId,
+    catalog?: WorkerCatalogQuery,
+  ) {
     while (id !== mainId) {
       if (!(await tx.conversation(id))) return false;
-      const metadata = await tx.doc(WorkerDoc, id);
+      const metadata = catalog ? await catalog.scope(id) : await tx.doc(WorkerDoc, id);
+      if (!metadata) return false;
       if (metadata.isCron) return true;
       if (!metadata.isSubagent || metadata.parentId === undefined) return false;
       id = metadata.parentId;
@@ -132,12 +140,13 @@ export function createWorkers(
     return true;
   }
 
-  async function coordinationScope(tx: Tx, callerId: ConversationId) {
+  async function coordinationScope(tx: Tx, callerId: ConversationId, catalog?: WorkerCatalogQuery) {
     const state = await tx.doc(OrchestrationDoc);
-    const scope = await workerScope(tx, callerId, state.mainId!);
+    const scope = await workerScope(tx, callerId, state.mainId!, catalog);
     if (!scope) throw new Error("Subagent tools require main or an assigned worker");
     return {
-      visible: (candidate: { id: ConversationId }) => workerScope(tx, candidate.id, state.mainId!),
+      visible: (candidate: { id: ConversationId }) =>
+        workerScope(tx, candidate.id, state.mainId!, catalog),
     };
   }
 
@@ -275,7 +284,7 @@ export function createWorkers(
         const seed = seeds.get(id);
         return state.workers[id] ?? (seed ? await tx.doc(ArchivedWorker, id, seed) : undefined);
       };
-      const { visible } = await coordinationScope(tx, api.conversationId);
+      const { visible } = await coordinationScope(tx, api.conversationId, catalog);
       const summary = async (candidate: NonNullable<typeof state>["workers"][string]) => {
         const task = candidate.active === undefined ? undefined : await tx.task(candidate.active);
         return {

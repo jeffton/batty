@@ -83,6 +83,7 @@ async function catalog(remotes: RemoteWorkers, signal: AbortSignal, ids?: string
       { action: "list", status: "all", limit, cursor },
       {
         ids: ids?.slice(offset, offset + limit),
+        scope: (id) => remotes.runtime.catalogScope(id),
         latestEntryId: (id) => remotes.runtime.latestEntryId(id),
       },
     );

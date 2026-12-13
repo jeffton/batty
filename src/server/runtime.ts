@@ -332,6 +332,10 @@ export class Runtime {
     return runtime;
   }
 
+  catalogScope(id: ConversationId) {
+    return this.historyIndex.catalogScope(id);
+  }
+
   latestEntryId(id: ConversationId) {
     return this.historyIndex.latestEntry(id);
   }

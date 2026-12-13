@@ -8,6 +8,7 @@ import {
   type NodeInputs,
   type NodeOutputs,
   type NodeEvents,
+  type NodeCatalogWorker,
   type NodePresentation,
 } from "../shared/node-api";
 import {
@@ -18,7 +19,7 @@ import {
 } from "./remote-presentation";
 export type { NodeCommandInput } from "../shared/node-api";
 import type { RemoteConnectionCredentials } from "./remote-access";
-import type { RemoteWorkers, RemoteWorkerSummary } from "./remote-workers";
+import type { RemoteWorkers } from "./remote-workers";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { DeliveryRecord } from "./orchestration-history";
 import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
@@ -71,8 +72,13 @@ async function* fileParts(
     yield { fieldname: `file-${index++}`, stream };
 }
 
-async function catalog(remotes: RemoteWorkers, signal: AbortSignal, ids?: string[]) {
-  const workers: RemoteWorkerSummary[] = [];
+async function catalog(
+  remotes: RemoteWorkers,
+  signal: AbortSignal,
+  grantId: string,
+  ids?: string[],
+) {
+  const workers: NodeCatalogWorker[] = [];
   let cursor: string | undefined;
   let offset = 0;
   if (ids?.length === 0) return workers;
@@ -83,11 +89,12 @@ async function catalog(remotes: RemoteWorkers, signal: AbortSignal, ids?: string
       { action: "list", status: "all", limit, cursor },
       {
         ids: ids?.slice(offset, offset + limit),
+        grantId,
         latestEntryId: (id) => remotes.runtime.latestEntryId(id),
       },
     );
     const page = JSON.parse(result.output[0]!.text) as {
-      workers: RemoteWorkerSummary[];
+      workers: NodeCatalogWorker[];
       nextCursor?: string;
     };
     workers.push(...page.workers);
@@ -262,7 +269,7 @@ export function createNodeRpcHandler(
         let forced = true;
         let changed = new Set<string>();
         let registry: Map<string, string> | undefined;
-        const summaries = new Map<string, RemoteWorkerSummary>();
+        const summaries = new Map<string, NodeCatalogWorker>();
         let flushing = false;
         const flush = async () => {
           if (flushing || signal.aborted) return;
@@ -286,7 +293,12 @@ export function createNodeRpcHandler(
                 for (const id of registry.keys()) if (!next.has(id)) ids.add(id);
                 if (!ids.size && !force) continue;
               }
-              const workers = await catalog(remotes, signal, registry ? [...ids] : undefined);
+              const workers = await catalog(
+                remotes,
+                signal,
+                grantId,
+                registry ? [...ids] : undefined,
+              );
               for (const worker of workers) {
                 summaries.set(worker.sessionId, worker);
                 ids.delete(worker.sessionId);

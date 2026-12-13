@@ -4,6 +4,7 @@ import { registerRemoteWorkerExecutionTests } from "./remote-workers.integration
 import { registerRemoteWorkerCatalogTests } from "./remote-workers.integration-catalog";
 import { registerRemoteWorkerFilesTests } from "./remote-workers.integration-files";
 import { registerRemoteWorkerRecoveryTests } from "./remote-workers.integration-recovery";
+import { registerRemoteTaskTests } from "./remote-workers.integration-tasks";
 
 beforeAll(() => vi.stubEnv("PI_OFFLINE", "1"));
 afterAll(() => vi.unstubAllEnvs());
@@ -11,5 +12,6 @@ afterAll(() => vi.unstubAllEnvs());
 registerRemoteWorkerPairingTests();
 registerRemoteWorkerExecutionTests();
 registerRemoteWorkerRecoveryTests();
+registerRemoteTaskTests();
 registerRemoteWorkerCatalogTests();
 registerRemoteWorkerFilesTests();

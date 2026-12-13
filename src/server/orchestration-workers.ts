@@ -101,6 +101,7 @@ export type WorkerCommandContext = Pick<
 
 export interface WorkerCatalogQuery {
   ids?: string[];
+  grantId?: string;
   latestEntryId: (id: ConversationId) => Promise<number | undefined>;
 }
 
@@ -256,11 +257,18 @@ export function createWorkers(
       };
       const summary = async (candidate: NonNullable<typeof state>["workers"][string]) => {
         const task = candidate.active === undefined ? undefined : await tx.task(candidate.active);
+        const origin =
+          catalog?.grantId && task && task.state.status !== "terminal"
+            ? (task.input as Pick<DeliveryInput, "remoteAssignment">).remoteAssignment
+            : undefined;
         return {
           sessionId: String(candidate.id),
           workspaceId: candidate.workspaceId,
           parentId: String(candidate.parentId),
           ...(candidate.active === undefined ? {} : { assignmentId: String(candidate.active) }),
+          ...(origin && origin.grantId === catalog?.grantId
+            ? { originRequestId: origin.requestId }
+            : {}),
           status:
             task?.state.status === "terminal"
               ? task.state.outcome.status

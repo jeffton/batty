@@ -1,7 +1,7 @@
 import { expectTypeOf, test } from "vite-plus/test";
 import type { RemoteWorkers } from "../server/remote-workers";
 import type { RemoteConnectionCredentials } from "../server/remote-access";
-import type { NodeOutputs, NodeSessionEvent, NodeWorkerSummary } from "./node-api";
+import type { NodeCatalogWorker, NodeOutputs, NodeSessionEvent } from "./node-api";
 
 // Checked by tsc, never sent to a live connection.
 async function nodeContract(
@@ -13,7 +13,7 @@ async function nodeContract(
   expectTypeOf(identity.events).toEqualTypeOf<ReadableStream<never> | undefined>();
   const catalog = await request(connection, "node.catalog.watch", {});
   expectTypeOf(catalog.events).toEqualTypeOf<
-    ReadableStream<{ workers: NodeWorkerSummary[] }> | undefined
+    ReadableStream<{ workers: NodeCatalogWorker[] }> | undefined
   >();
   const session = await request(connection, "node.session.watch", { sessionId: "1" });
   expectTypeOf(session.events).toEqualTypeOf<ReadableStream<NodeSessionEvent> | undefined>();

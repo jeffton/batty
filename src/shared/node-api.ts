@@ -92,8 +92,10 @@ export interface NodeOutputs {
   "node.session.watch": null;
 }
 
+export type NodeCatalogWorker = NodeWorkerSummary & { originRequestId?: string };
+
 export interface NodeEvents {
-  "node.catalog.watch": { workers: NodeWorkerSummary[] };
+  "node.catalog.watch": { workers: NodeCatalogWorker[] };
   "node.session.watch": NodeSessionEvent;
 }
 

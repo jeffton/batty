@@ -215,11 +215,13 @@ test.each(
       details: { assignmentId: "34", originRequestId: "owned" },
     });
     const assignment = vi.fn().mockResolvedValue({ status: "completed", text: "child finished" });
-    const assignments: { node: string; session: string; parentId: number; requestId: string }[] =
-      [];
+    const assignments = new Map<
+      string,
+      { node: string; session: string; parentId: number; requestId: string }
+    >();
     orchestration.setRemoteWorkers({
       changes: new EventEmitter(),
-      index: { assignments },
+      assignments,
       connection: () => ({ id: "mac" }),
       nodeRequest,
       assignment,
@@ -239,15 +241,21 @@ test.each(
           return call({ action: "run", prompt });
         if (last.role === "user" && text.includes(prompt)) {
           parentId = (await orchestration.listRunning())[0]!.conversationId;
-          assignments.push(
+          for (const assignment of [
             { node: "mac", session: "12", parentId: main.id, requestId: "unrelated" },
             { node: "other-peer", session: "12", parentId, requestId: "other-peer" },
             { node: "mac", session: "13", parentId, requestId: "other-session" },
-          );
+          ])
+            assignments.set(JSON.stringify([assignment.node, assignment.requestId]), assignment);
           return lookup();
         }
         if (last.role === "toolResult" && text.includes("Await requires a remote child")) {
-          assignments.push({ node: "mac", session: "12", parentId, requestId: "owned" });
+          assignments.set(JSON.stringify(["mac", "owned"]), {
+            node: "mac",
+            session: "12",
+            parentId,
+            requestId: "owned",
+          });
           return lookup();
         }
         return fauxAssistantMessage([fauxText("done")]);
@@ -300,12 +308,12 @@ test("group registration only dispatches remote lookups for an owned child with 
     .mockResolvedValueOnce(response("new-parent"))
     .mockResolvedValueOnce(response("original"));
   const receiver = {
-    index: {
-      assignments: [
+    assignments: new Map(
+      [
         { node: "mac", session: "12", parentId: 2, requestId: "original" },
         { node: "mac", session: "12", parentId: 3, requestId: "new-parent" },
-      ],
-    },
+      ].map((assignment) => [JSON.stringify([assignment.node, assignment.requestId]), assignment]),
+    ),
     connection: vi.fn().mockReturnValue({ id: "mac" }),
     nodeRequest: mutation,
   } as unknown as RemoteWorkers;

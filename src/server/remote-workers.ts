@@ -17,6 +17,7 @@ import type {
   NodeEvent,
   NodeOperation,
   NodeWorkerSummary,
+  NodeCatalogWorker,
   NodePresentation,
   NodeMessage,
 } from "../shared/node-api";
@@ -48,7 +49,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 export { parseRemoteSession, remoteSessionId } from "./remote-transcript-projection";
 export type RemoteWorkerSummary = NodeWorkerSummary;
 
-function qualifiedWorker(node: string, worker: RemoteWorkerSummary) {
+function qualifiedWorker(node: string, { originRequestId: _origin, ...worker }: NodeCatalogWorker) {
   return {
     ...worker,
     sessionId: remoteSessionId(node, worker.sessionId),
@@ -65,28 +66,16 @@ type Assignment = {
   grantId?: string;
 };
 type LocalIndex = { assignments: Assignment[]; origins: Record<string, string> };
+const assignmentKey = (node: string, requestId: string) => JSON.stringify([node, requestId]);
 type WorkerStatus = {
   node: string;
   session: string;
-  summary: NodeWorkerSummary;
+  summary: NodeCatalogWorker;
   after?: string;
   model?: string;
   thinkingLevel?: string;
 };
 
-function ownsAssignment(
-  assignments: Assignment[],
-  node: string,
-  parentId: ConversationId,
-  origin?: string,
-) {
-  return (
-    origin !== undefined &&
-    assignments.some(
-      (item) => item.node === node && item.parentId === parentId && item.requestId === origin,
-    )
-  );
-}
 type NodeDiscovery = NodeOutputs["node.discovery"] & { nodeId: string; label: string };
 type NodeDiscoveryError = { nodeId: string; label: string; error: string };
 type LocalDiscovery = NodeOutputs["node.discovery"] & { label: string };
@@ -149,7 +138,8 @@ export class RemoteWorkers {
     return (await this.requestNode(connection, operation, input, options)).value;
   }
   private readonly workers = new Map<string, WorkerStatus>();
-  private index: LocalIndex = { assignments: [], origins: {} };
+  private readonly assignments = new Map<string, Assignment>();
+  private origins: Record<string, string> = {};
   private writes: Promise<void> = Promise.resolve();
   private readonly running = new Map<string, AbortController>();
   private readonly files: RemoteTranscriptFiles;
@@ -180,9 +170,12 @@ export class RemoteWorkers {
       directory,
     );
     try {
-      remotes.index = JSON.parse(
+      const index = JSON.parse(
         await fs.readFile(path.join(directory, "assignments.json"), "utf8"),
       ) as LocalIndex;
+      for (const assignment of index.assignments)
+        remotes.assignments.set(assignmentKey(assignment.node, assignment.requestId), assignment);
+      remotes.origins = index.origins;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -250,7 +243,7 @@ export class RemoteWorkers {
   }
   private async recoverSessions(node: string, signal: AbortSignal) {
     const connection = this.connection(node);
-    const pending = this.index.assignments.filter(
+    const pending = [...this.assignments.values()].filter(
       (item) =>
         item.node === node && item.grantId === connection.grantId && item.session === undefined,
     );
@@ -269,16 +262,16 @@ export class RemoteWorkers {
         const session = receipts[assignment.requestId];
         if (assignment.session !== undefined || session === undefined) continue;
         if (session === null)
-          this.index.assignments = this.index.assignments.filter((item) => item !== assignment);
+          this.assignments.delete(assignmentKey(assignment.node, assignment.requestId));
         else assignment.session = session;
       }
-      await this.write("assignments.json", this.index);
+      await this.saveAssignments();
     });
   }
   private hasAssignment(worker: WorkerStatus) {
-    return this.index.assignments.some(
-      (item) => item.node === worker.node && item.session === worker.session,
-    );
+    return this.assignments
+      .values()
+      .some((item) => item.node === worker.node && item.session === worker.session);
   }
   private terminalDelivered(worker: WorkerStatus) {
     return (
@@ -394,11 +387,11 @@ export class RemoteWorkers {
   }
   async bindOrigin(node: string, instanceId: string) {
     await this.persist(async () => {
-      const previous = this.index.origins[node];
+      const previous = this.origins[node];
       if (previous && previous !== instanceId)
         throw new Error("A remote ID with saved history cannot be reused for another installation");
-      this.index.origins[node] = instanceId;
-      await this.write("assignments.json", this.index);
+      this.origins[node] = instanceId;
+      await this.saveAssignments();
     });
   }
   connection(node: string) {
@@ -482,14 +475,17 @@ export class RemoteWorkers {
   }
   tasks(parentId: number): RunningSubagent[] {
     return [...this.workers.values()].flatMap((worker) => {
-      if (worker.summary.status !== "running" || !this.access.getConnection(worker.node)) return [];
-      const assignment = this.index.assignments.findLast(
-        (item) =>
-          item.node === worker.node &&
-          item.session === worker.session &&
-          item.parentId === parentId,
-      );
-      if (!assignment) return [];
+      const { status, originRequestId } = worker.summary;
+      if (status !== "running" || !originRequestId) return [];
+      const grantId = this.access.getConnection(worker.node)?.grantId;
+      if (!grantId) return [];
+      const assignment = this.assignments.get(assignmentKey(worker.node, originRequestId));
+      if (
+        assignment?.session !== worker.session ||
+        assignment.grantId !== grantId ||
+        assignment.parentId !== parentId
+      )
+        return [];
       const id = remoteSessionId(worker.node, worker.session);
       return [
         {
@@ -571,17 +567,16 @@ export class RemoteWorkers {
       throw new RpcError("BAD_INPUT", "Invalid node worker action or requestId");
     if (["run", "queue", "resume"].includes(action)) {
       await this.persist(async () => {
-        if (
-          !this.index.assignments.some((item) => item.node === node && item.requestId === requestId)
-        )
-          this.index.assignments.push({
+        const key = assignmentKey(node, requestId);
+        if (!this.assignments.has(key))
+          this.assignments.set(key, {
             node,
             requestId,
             parentId: api.conversationId,
             prompt: args.prompt,
             grantId: this.connection(node).grantId,
           });
-        await this.write("assignments.json", this.index);
+        await this.saveAssignments();
       });
     }
     const result = await this.nodeRequest(
@@ -613,12 +608,10 @@ export class RemoteWorkers {
     if (result.isError) throw new Error(text);
     const session = /Session ID: (\d+)/.exec(text)?.[1];
     if (session) {
-      const assignment = this.index.assignments.find(
-        (item) => item.node === node && item.requestId === requestId,
-      );
+      const assignment = this.assignments.get(assignmentKey(node, requestId));
       if (assignment) {
         assignment.session = session;
-        await this.persist(() => this.write("assignments.json", this.index));
+        await this.persist(() => this.saveAssignments());
       }
       const id = remoteSessionId(node, session);
       if (assignment) {
@@ -672,10 +665,12 @@ export class RemoteWorkers {
     const { node, session } = parsed;
     if (
       !isMain &&
-      !this.index.assignments.some(
-        (item) =>
-          item.node === node && item.session === session && item.parentId === api.conversationId,
-      )
+      !this.assignments
+        .values()
+        .some(
+          (item) =>
+            item.node === node && item.session === session && item.parentId === api.conversationId,
+        )
     )
       throw new Error(`Await requires a remote child of this session: ${sessionId}`);
     const result = await this.nodeRequest(
@@ -689,12 +684,10 @@ export class RemoteWorkers {
     );
     const text = (result.output as Array<{ text: string }>).map((part) => part.text).join("\n");
     if (result.isError) throw new Error(text);
-    const owned = ownsAssignment(
-      this.index.assignments,
-      node,
-      api.conversationId,
-      result.details?.originRequestId,
-    );
+    const origin = result.details?.originRequestId;
+    const owned =
+      origin !== undefined &&
+      this.assignments.get(assignmentKey(node, origin))?.parentId === api.conversationId;
     if (!isMain && !owned)
       throw new Error(`Await requires a remote child of this session: ${sessionId}`);
     const target: RemoteAwaitTarget = {
@@ -772,13 +765,8 @@ export class RemoteWorkers {
       failed?: boolean;
       presentation?: NodePresentation;
     };
-    const assignment = this.index.assignments.find(
-      (item) =>
-        item.node === worker.node &&
-        item.requestId === origin.requestId &&
-        item.grantId === origin.grantId,
-    );
-    if (!assignment) return;
+    const assignment = this.assignments.get(assignmentKey(worker.node, origin.requestId));
+    if (!assignment || assignment.grantId !== origin.grantId) return;
     const imported = await this.files.importPresentation(worker.node, presentation);
     const parent = await this.runtime.harness.conversation(
       assignment.parentId as ConversationId,
@@ -833,6 +821,13 @@ export class RemoteWorkers {
     const pending = this.writes.then(change);
     this.writes = pending.catch(() => {});
     return pending;
+  }
+  private saveAssignments() {
+    const index: LocalIndex = {
+      assignments: [...this.assignments.values()],
+      origins: this.origins,
+    };
+    return this.write("assignments.json", index);
   }
   private async write(name: string, value: unknown, directory = this.directory) {
     const target = path.join(directory, name);

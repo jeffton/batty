@@ -32,24 +32,41 @@ test("Tasks require a durable local assignment, not peer discovery or matching s
     ];
     await writeFile(
       join(directory, "assignments.json"),
-      JSON.stringify({ assignments, origins: {} }),
+      JSON.stringify({
+        assignments: [
+          ...assignments.map((assignment) => ({
+            ...assignment,
+            grantId: `${assignment.node}-grant`,
+          })),
+          {
+            node: "windows",
+            requestId: "revoked",
+            parentId: 1,
+            session: "26",
+            grantId: "former-grant",
+          },
+        ],
+        origins: {},
+      }),
     );
-    for (const [node, session, status] of [
-      ["windows", "1", "running"], // Peer-local ID collides with our main conversation.
-      ["windows", "20", "running"],
-      ["windows", "21", "running"],
-      ["windows", "22", "running"],
-      ["windows", "23", "running"], // Same session ID, wrong node.
-      ["windows", "24", "completed"],
-      ["windows", "25", "running"], // Discovery while a command is still in flight.
-      ["mac", "23", "running"],
+    for (const [node, session, status, originRequestId] of [
+      ["windows", "1", "running", undefined], // Peer-local ID collides with our main conversation.
+      ["windows", "20", "running", "main-run"],
+      ["windows", "21", "running", "nested-run"],
+      ["windows", "22", "running", "cron-run"],
+      ["windows", "23", "running", "other-peer"], // Same session ID and receipt ID, wrong node.
+      ["windows", "24", "completed", "done"],
+      ["windows", "25", "running", "in-flight"], // No session on the receipt yet.
+      ["windows", "26", "running", "revoked"], // A new pairing must not revive old tasks.
+      ["windows", "27", "running", "main-run"], // Valid receipt, wrong session.
+      ["mac", "23", "running", "other-peer"],
     ]) {
       await writeFile(
         join(deliveries, `${node}-${session}.json`),
         JSON.stringify({
           node,
           session,
-          summary: { sessionId: session, workspaceId: "work", status },
+          summary: { sessionId: session, workspaceId: "work", status, originRequestId },
         }),
       );
     }
@@ -60,10 +77,12 @@ test("Tasks require a durable local assignment, not peer discovery or matching s
         label: node,
         url: `https://${node}.example/`,
         token: "fixture",
+        grantId: `${node}-grant`,
       });
     }
     for (let restart = 0; restart < 2; restart++) {
-      expect(remotes.list()).toHaveLength(8); // Discovery remains deliberately broader than Tasks.
+      expect(remotes.list()).toHaveLength(10);
+      expect(remotes.list().some((worker) => "originRequestId" in worker)).toBe(false);
       expect(
         remotes
           .tasks(1)
@@ -73,6 +92,18 @@ test("Tasks require a durable local assignment, not peer discovery or matching s
       expect(remotes.tasks(2).map((task) => task.sessionId)).toEqual(["remote:windows:21"]);
       expect(remotes.tasks(3).map((task) => task.sessionId)).toEqual(["remote:windows:22"]);
       expect(remotes.tasks(4)).toEqual([]);
+      expect(remotes.tasks(1)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            prompt: "main child",
+            remote: expect.objectContaining({ connectionState: "offline" }),
+          }),
+          expect.objectContaining({
+            prompt: "other peer",
+            remote: expect.objectContaining({ connectionState: "offline" }),
+          }),
+        ]),
+      );
       await remotes.close();
       remotes = await RemoteWorkers.open(runtime);
     }

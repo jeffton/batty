@@ -216,13 +216,9 @@ export function createDeliveryTask(services: OrchestrationServices) {
           if (!existing && task.input.change) {
             await configure(tx, task.input.childId, task.input.change);
             if (task.input.workspaceId) {
-              if (metadata.workspaceId !== task.input.workspaceId) {
-                delete metadata.latestReport;
-                delete metadata.latestResultAssignment;
-              }
               (await tx.doc(OrchestrationDoc)).workers[task.input.workerId]!.workspaceId =
                 task.input.workspaceId;
-              (await tx.doc(WorkerDoc, task.input.childId)).workspaceId = task.input.workspaceId;
+              metadata.workspaceId = task.input.workspaceId;
             }
           }
         }, ctx);

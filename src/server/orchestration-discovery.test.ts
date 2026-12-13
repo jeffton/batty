@@ -208,6 +208,7 @@ test("discovery paginates and exposes selected refs without attaching inspected 
     expect(resumedBody.status).toBe("running");
     expect(resumedBody.latest.kind).toBe("result");
     expect(resumedBody.latest.assignmentId).toBe(inspectionBody.latest.assignmentId);
+    expect(resumedBody.latest.assignmentId).not.toBe(resumedBody.assignmentId);
     release();
     await until(async () => (await orchestration.listRunning()).length === 0);
     await main.waitForIdle(context);
@@ -220,6 +221,7 @@ test("discovery paginates and exposes selected refs without attaching inspected 
     const newer = await probe({ action: "inspect", sessionId: String(worker.id) });
     const newerBody = JSON.parse((newer.content[0] as { text: string }).text);
     expect(newerBody.latest.kind).toBe("report");
+    expect(newerBody.latest.assignmentId).toBe(newerBody.assignmentId);
     expect(newerBody.latest.text).toContain("new explicit progress");
     expect(Number(newerBody.latest.assignmentId)).toBeGreaterThan(Number(body.latest.assignmentId));
     release();
@@ -239,11 +241,19 @@ test("discovery paginates and exposes selected refs without attaching inspected 
     const moved = await probe({ action: "inspect", sessionId: String(worker.id) });
     const movedBody = JSON.parse((moved.content[0] as { text: string }).text);
     expect(movedBody.workspaceId).toBe("other");
-    expect(movedBody.latest).toBeUndefined();
-    expect(moved.details).toEqual({});
+    expect(movedBody.status).toBe("running");
+    expect(movedBody.latest.kind).toBe("result");
+    expect(movedBody.latest.assignmentId).toBe(newerBody.assignmentId);
+    expect(movedBody.latest.assignmentId).not.toBe(movedBody.assignmentId);
+    expect(moved.details).toEqual({ presentation: {} });
     release();
     await until(async () => (await orchestration.listRunning()).length === 0);
     await main.waitForIdle(context);
+    const finished = await probe({ action: "inspect", sessionId: String(worker.id) });
+    const finishedBody = JSON.parse((finished.content[0] as { text: string }).text);
+    expect(finishedBody.status).toBe("completed");
+    expect(finishedBody.latest.kind).toBe("result");
+    expect(finishedBody.latest.assignmentId).toBe(movedBody.assignmentId);
     const visibleSites = async () =>
       entryMessages((await main.context(context)).entries).flatMap((message) =>
         message.role === "assistant" ? (message.sites ?? []) : [],

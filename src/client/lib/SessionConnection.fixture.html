@@ -7,6 +7,7 @@
   <body>
     <textarea aria-label="Draft">unsent draft</textarea>
     <output>connecting</output>
+    <button type="button">Open worker</button>
     <script type="module">
       import { createSessionConnection } from "./session-connection";
       let cursor = "1";
@@ -21,6 +22,16 @@
         },
       });
       window.connection.open();
+      document.querySelector("button").onclick = () => {
+        const worker = createSessionConnection({
+          operation: "session.watch",
+          input: () => ({ sessionId: "worker" }),
+          onConnecting: () => {},
+          onError: () => {},
+          onEvent: () => (document.title = "worker online"),
+        });
+        worker.open();
+      };
     </script>
   </body>
 </html>

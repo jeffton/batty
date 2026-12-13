@@ -12,13 +12,14 @@ if [[ $(id -u) != 0 ]]; then
   admin=(sudo -n)
 fi
 minimum_free_kb=${BATTY2_DEPLOY_MIN_FREE_KB:-4194304}
+staging_root=${TMPDIR:-/tmp}
 preflight_disk /opt/batty2 "$minimum_free_kb"
-preflight_disk /tmp "$minimum_free_kb"
+preflight_disk "$staging_root" "$minimum_free_kb"
 preflight_browser_video
 "${admin[@]}" bash scripts/setup-chrome.sh
 
 revision=$(git rev-parse --short HEAD)
-build=$(mktemp -d /tmp/batty2-build.XXXXXX)
+build=$(mktemp -d "$staging_root/batty2-build.XXXXXX")
 trap 'rm -rf -- "$build"' EXIT
 git archive HEAD | tar -x -C "$build"
 (

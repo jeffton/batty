@@ -18,6 +18,7 @@ ExecStart=/usr/bin/node /opt/batty2/current/dist/server/main.mjs /var/lib/batty2
 Restart=on-failure
 RestartSec=2
 KillMode=process
+OOMPolicy=continue
 TimeoutStopSec=30
 UMask=0077
 

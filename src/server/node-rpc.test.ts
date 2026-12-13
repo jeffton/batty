@@ -84,12 +84,12 @@ test("catalog bookkeeping does not rescan history; lifecycle and report wakeups 
 
     worker.active = "task-2";
     orchestration();
-    await reader.read();
+    expect((await reader.read()).value).toEqual({ workers: [summaries[0]] });
     expect(queryWorkers).toHaveBeenCalledTimes(52);
 
     // Explicit reports can have an unchanged summary but wake a pending join.
     changed([{ type: "document", conversationId: 2, record: { kind: "batty.worker" } }]);
-    await reader.read();
+    expect((await reader.read()).value).toEqual({ workers: [summaries[0]] });
     expect(queryWorkers).toHaveBeenCalledTimes(53);
 
     summaries[0]!.status = "completed";
@@ -99,8 +99,13 @@ test("catalog bookkeeping does not rescan history; lifecycle and report wakeups 
         value: { kind: "batty.delivery", input: { workerId: "2" }, state: { status: "terminal" } },
       },
     ]);
-    expect((await reader.read()).value).toEqual({ workers: summaries });
+    expect((await reader.read()).value).toEqual({ workers: [summaries[0]] });
     expect(queryWorkers).toHaveBeenCalledTimes(54);
+
+    changed([
+      { type: "task", value: { kind: "batty.node-command", state: { status: "terminal" } } },
+    ]);
+    expect((await reader.read()).value).toEqual({ workers: summaries });
 
     const blocked = Promise.withResolvers<void>();
     const entered = Promise.withResolvers<void>();

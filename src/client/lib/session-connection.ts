@@ -117,8 +117,8 @@ export function createSessionConnection(options: ConnectionOptions) {
     const age = Date.now() - startedAt;
     // Session events can be idle indefinitely; RpcChannel owns socket liveness.
     if (source && !suspended && (!source.connecting || (age >= 0 && age < 5000))) return;
-    // A new subscription alone cannot recover a half-open socket after standby.
-    if (source) closeRpcTransport();
+    // Standby can leave a half-open socket. A slow watch only owns its own call.
+    if (source && suspended) closeRpcTransport();
     connect();
   }
   function offline() {

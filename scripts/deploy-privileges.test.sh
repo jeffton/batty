@@ -64,6 +64,7 @@ cat > "$fixture/repo/scripts/deploy-admin.sh" <<'SCRIPT'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $(id -u) == 0 && $2 == test123 ]]
+[[ $1 == "$FIXTURE"/batty2-build.*/release ]]
 [[ $(<"$FIXTURE/check-result") == checked ]]
 [[ -f $1/dist/client/assets/client.js && -f $1/node_modules/fixture ]]
 [[ $(<"$1/patches/dependency.patch") == 'dependency patch' ]]
@@ -77,7 +78,7 @@ mkdir -p "$fixture/archive/patches"
 printf 'dependency patch' > "$fixture/archive/patches/dependency.patch"
 chmod +x "$fixture/bin/"*
 (
-  export FIXTURE="$fixture" PATH="$fixture/bin:$PATH" BATTY2_DEPLOY_MIN_FREE_KB=1
+  export FIXTURE="$fixture" TMPDIR="$fixture" PATH="$fixture/bin:$PATH" BATTY2_DEPLOY_MIN_FREE_KB=1
   if BLOCK_LEGACY_CODEMODE=1 bash "$fixture/repo/scripts/deploy.sh"; then
     echo 'Expected legacy Codemode upgrade rejection.' >&2
     exit 1

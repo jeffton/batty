@@ -109,6 +109,34 @@ test("Chromium allows a WebSocket upgrade to finish after the session watchdog t
   }
 });
 
+test("a stalled worker retries without disconnecting the main session on the same socket", async () => {
+  requests.length = 0;
+  upgrades = 0;
+  const page = await chrome.newPage();
+  try {
+    await page.clock.install();
+    await page.goto(url);
+    await expect.poll(() => page.locator("output").textContent()).toBe("online");
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+    stall = true;
+    await page.getByRole("button", { name: "Open worker" }).click();
+    await expect.poll(() => requests.length).toBe(2);
+    await page.clock.fastForward(5000);
+    await page.clock.resume();
+    await expect.poll(() => page.title()).toBe("worker online");
+    expect(upgrades).toBe(1);
+    expect(requests.map(({ input }) => input)).toEqual([
+      { sessionId: "wake-events", after: "1" },
+      { sessionId: "worker" },
+      { sessionId: "worker" },
+    ]);
+    expect(await page.locator("output").textContent()).toBe("online");
+    expect(await page.locator("textarea").inputValue()).toBe("unsent draft");
+  } finally {
+    await page.close();
+  }
+});
+
 test("Chromium retries stalled socket stream handshakes without losing a draft", async () => {
   requests.length = 0;
   stall = true;

@@ -295,7 +295,9 @@ export function createNodeRpcHandler(
               registry = next;
               if (signal.aborted) return;
               authorizeNode(remotes, connection);
-              await emit({ workers: [...summaries.values()] });
+              // The peer upserts summaries. Resync the full snapshot for assignment
+              // recovery after a node command, or if a summary disappeared.
+              await emit({ workers: force || ids.size ? [...summaries.values()] : workers });
             }
           } catch (error) {
             if (!signal.aborted) fail(error);

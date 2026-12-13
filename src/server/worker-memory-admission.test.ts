@@ -5,7 +5,12 @@ import { expect, test } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
+import {
+  buildBaseOptions,
+  clampMaxTokensToContext,
+} from "@earendil-works/pi-ai/api/simple-options";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -54,6 +59,7 @@ async function fixture(options: { native?: boolean; largeOverview?: boolean } = 
     models: [
       { id: "main", contextWindow: 2_000_000, maxTokens: 1024 },
       { id: "luna", contextWindow: 272_000, maxTokens: 1024 },
+      { id: "astra", contextWindow: 272_000, maxTokens: 128_000 },
       { id: "small", contextWindow: 128_000, maxTokens: 1024 },
       { id: "tiny", contextWindow: 16_000, maxTokens: 1024 },
     ],
@@ -95,6 +101,7 @@ async function fixture(options: { native?: boolean; largeOverview?: boolean } = 
             reserveTokens: 1024,
             keepRecentTokens: 128,
             backgroundTokens: 0,
+            modelOverrides: { "faux/astra": { reserveTokens: 16_384, keepRecentTokens: 20_000 } },
           },
         },
       },
@@ -240,13 +247,10 @@ test.each([false, true])(
         expect(packet.text).not.toContain("needle-pending-original");
         expect(packet.text).not.toContain("artifact:file:0123456789abcdef");
         expect(packet.blocks.some((part) => part.type === "image")).toBe(false);
-        expect(packet.message.timestamp).toBeGreaterThan(
-          Math.max(
-            ...request.messages
-              .filter((message) => message !== packet.message)
-              .map((message) => message.timestamp),
-          ),
-        );
+        expect(packet.message.timestamp).toBeGreaterThan(previous.timestamp);
+        const estimate = estimateContextTokens(request);
+        if (!round) expect(estimate.lastUsageIndex).toBeNull();
+        else expect(estimate.usageTokens).toBeGreaterThan(0);
         expect(
           request.messages.some((message) => message.role === "user" && message.content === task),
         ).toBe(true);
@@ -292,6 +296,85 @@ test.each([false, true])(
     f.release();
   },
 );
+
+test("worker reuses measured input across image tool rounds and steering, then compacts real growth", async () => {
+  const f = await fixture({ native: true });
+  const state = await f.open();
+  const worker = await workerFor(state, "astra");
+  const model = f.models.getModel("faux", "astra")!;
+  await append(state.main, [
+    { role: "user", content: Array.from({ length: 4 }, () => image), timestamp: 1 },
+  ]);
+  await state.memory.prepare();
+
+  f.faux.setResponses([() => fauxAssistantMessage("Checked the original evidence")]);
+  await submit(worker, "task ".repeat(163_000));
+  const budgets: number[] = [];
+  const rawBudgets: number[] = [];
+  const measurements: number[] = [];
+  const steer = "Send the comparison";
+  f.faux.setResponses(
+    Array.from({ length: 3 }, (_, round) => async (request) => {
+      const packet = background(request.messages);
+      measurements.push(estimateContextTokens(request).usageTokens);
+      budgets.push(buildBaseOptions(model, request).maxTokens!);
+      // Reproduce the stale-prefix estimate by invalidating all measurements.
+      const raw = request.messages.map((message) =>
+        message === packet.message ? { ...message, timestamp: Number.MAX_SAFE_INTEGER } : message,
+      );
+      rawBudgets.push(buildBaseOptions(model, normalizeContext({ messages: raw })).maxTokens!);
+      if (!round)
+        await worker.submit({ type: "input", content: steer, whenBusy: "steer" }, context);
+      if (round === 2) {
+        expect(request.messages.some((m) => m.role === "user" && m.content === steer)).toBe(true);
+        const results = request.messages.filter((m) => m.role === "toolResult");
+        expect(results.map((m) => m.content.filter((p) => p.type === "image").length)).toEqual([
+          4, 4,
+        ]);
+        return fauxAssistantMessage("Comparison ready");
+      }
+      return fauxAssistantMessage([fauxToolCall("memory_zoom", { id: 0, n: 1 })], {
+        stopReason: "toolUse",
+      });
+    }),
+  );
+  const submission = await worker.submit(
+    {
+      type: "input",
+      content: [
+        { type: "text", text: "Compare these frames" },
+        ...Array.from({ length: 24 }, () => image),
+      ],
+    },
+    context,
+  );
+  const settled = await submission.wait(context);
+  expect(settled).toMatchObject({ status: "done" });
+  expect(measurements).toHaveLength(3);
+  expect(Math.min(...measurements)).toBeGreaterThan(200_000);
+  expect(Math.max(...measurements)).toBeLessThan(210_000);
+  expect(rawBudgets.at(-1)).toBe(1);
+  expect(Math.min(...budgets)).toBeGreaterThanOrEqual(16_384);
+  expect((await worker.context(context)).head).toBeUndefined();
+
+  await append(worker, [
+    { role: "user", timestamp: Date.now(), content: "follow-up ".repeat(20_000) },
+  ]);
+  f.faux.setResponses([
+    (request) => {
+      expect(request.messages.some(isMainMemoryView)).toBe(false);
+      return fauxAssistantMessage("Checked original inputs and compared frames");
+    },
+    (request) => {
+      expect(background(request.messages).text).toContain("<chat>");
+      expect(estimateContextTokens(request).lastUsageIndex).toBeNull();
+      expect(buildBaseOptions(model, request).maxTokens).toBeGreaterThanOrEqual(16_384);
+      return fauxAssistantMessage("Done");
+    },
+  ]);
+  await submit(worker, "Finish");
+  expect((await worker.context(context)).head?.kind).toBe("pi.compaction");
+});
 
 test("workers on either selected model use prepared history and pending locators, not raw originals", async () => {
   const f = await fixture();
@@ -406,6 +489,15 @@ test.each(["explicit", "native"])(
           timestamp: Date.now() + index,
         },
       ]);
+    if (mode === "explicit") {
+      f.faux.setResponses([fauxAssistantMessage("Cut short", { stopReason: "length" })]);
+      const failed = await state.harness.waitForTask(
+        await worker.compact(undefined, context),
+        context,
+      );
+      expect(failed.state.outcome.status).toBe("failed");
+      expect(await state.harness.snapshot(WorkerMemory, worker.id, context)).toEqual(pinned);
+    }
     const summaries: string[] = [];
     let generations = 0;
     f.faux.setResponses(
@@ -454,6 +546,7 @@ test.each(["explicit", "native"])(
     f.faux.setResponses([
       (request) => {
         expect(background(request.messages).text).toContain("retained archive decision");
+        expect(estimateContextTokens(request).usageTokens).toBeGreaterThan(0);
         expect(JSON.stringify(request.messages)).not.toContain("FUTURE MAIN DECISION");
         return fauxAssistantMessage("resumed without repeating source collection");
       },

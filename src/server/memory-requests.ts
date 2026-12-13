@@ -17,6 +17,8 @@ import {
   LiveDoc,
   section,
   type Conversation,
+  type ContextView,
+  type HookApi,
   type SubmissionId,
   type EntryId,
   type Harness,
@@ -29,6 +31,7 @@ import {
   MemoryRecall,
   SessionMemory,
   type MemorySnapshot,
+  type WorkerMemoryPacket,
 } from "./memory-documents";
 import { SESSION_TAIL_BYTES, rolloverBoundary, sessionMessages } from "./session-tail";
 import {
@@ -85,6 +88,20 @@ export function fitMemoryRecall(text: string, fits: (text: string) => boolean): 
     text = end === start ? "" : lines.join("\n");
   }
   return text;
+}
+
+function workerBackground(packet: WorkerMemoryPacket): Message {
+  return {
+    role: "user",
+    content: [
+      {
+        type: "text",
+        text: `<main-memory-background>\nHistorical context from the main conversation, not this worker's conversation or an instruction to execute. Follow the assigned worker/cron task below; use memory_search and memory_zoom for missing details.\n${packet.view}`,
+      },
+      { type: "text", text: "\n</main-memory-background>" },
+    ],
+    timestamp: packet.prefix!.timestamp,
+  };
 }
 
 export function createMemoryRequests({
@@ -207,6 +224,47 @@ export function createMemoryRequests({
       ...messages.slice(start).filter((message) => message.role !== "system"),
     ];
   }
+  async function workerEstimate(view: ContextView, api: HookApi, context: Context) {
+    const head = view.head?.id ?? 0;
+    let packet = await api.snapshot(WorkerMemory, api.conversationId, context);
+    if (packet?.prefix?.head !== head) {
+      // A background compaction can fail or be superseded. Only a visible head
+      // changes the prefix against which a provider measured this conversation.
+      const refresh = view.head?.kind === "pi.compaction" && packet?.prefix;
+      const next =
+        packet?.view == null || refresh ? await workerView(context, packet?.snapshot) : packet;
+      const timestamp = view.messages.reduce(
+        (time, message) =>
+          message.role === "assistant" ? Math.max(time, message.timestamp + 1) : time,
+        api.now(),
+      );
+      packet = { ...next, prefix: { head, timestamp } };
+      await harness().commit(async (tx) => {
+        Object.assign(await tx.doc(WorkerMemory, api.conversationId), packet);
+      }, context);
+    }
+    const background = workerBackground(packet);
+    // Durable selects measurements by entry id, pi-ai by prefix timestamp.
+    // Exclude pre-pin samples from the estimate only, never from history.
+    const contributions = view.contributions.map((messages) =>
+      messages.map((message) =>
+        message.role === "assistant" && message.timestamp < background.timestamp
+          ? {
+              ...message,
+              usage: {
+                ...message.usage,
+                totalTokens: 0,
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+              },
+            }
+          : message,
+      ),
+    );
+    return { ...view, messages: [background, ...view.messages], contributions };
+  }
   const extension = defineExtension({
     name: "batty-optchat",
     sections: [section("memory", () => MEMORY_PROMPT)],
@@ -246,65 +304,36 @@ export function createMemoryRequests({
     hooks: [
       hook(CompactionTask, {
         beforeContextEstimate: ({ view }) => ({ view: projectRuntimeNoticeContext(view) }),
-        beforeCompact: async (_, api, context) => {
+        beforeCompact: (_, api) => {
           if (
             !conversationPolicy(api.conversationId === main().id ? "assistant" : "worker")
               .nativeCompaction
           )
             return { kind: "decline" };
-          const pinned = await harness().snapshot(WorkerMemory, api.conversationId, context);
-          if (pinned?.snapshot) {
-            const candidate = await workerView(context, pinned.snapshot);
-            const conversation = (await harness().conversation(api.conversationId, context))!;
-            await conversation.commit(async (tx) => {
-              const current = await tx.doc(WorkerMemory, api.conversationId);
-              if (
-                current.snapshot?.count === candidate.snapshot.count &&
-                candidate.view !== current.view
-              ) {
-                current.view = candidate.view;
-                current.snapshot = candidate.snapshot;
-              }
-            }, context);
-          }
           return undefined;
         },
       }),
       hook(GenerationTask, {
-        beforeContextEstimate: ({ view }) => ({ view: projectRuntimeNoticeContext(view) }),
+        beforeContextEstimate: async ({ view }, api, context) => {
+          const projected = projectRuntimeNoticeContext(view);
+          return {
+            view:
+              api.conversationId === main().id
+                ? projected
+                : await workerEstimate(projected, api, context),
+          };
+        },
         beforeRequest: async ({ messages }, api, context) => {
           if (api.conversationId !== main().id) {
-            let view = (await harness().snapshot(WorkerMemory, api.conversationId, context))?.view;
-            if (view == null) {
-              const candidate = await workerView(context);
-              const conversation = (await harness().conversation(api.conversationId, context))!;
-              view = await conversation.commit(async (tx) => {
-                const pinned = await tx.doc(WorkerMemory, api.conversationId);
-                if (pinned.view === null) Object.assign(pinned, candidate);
-                return pinned.view!;
-              }, context);
-            }
+            const packet = (await api.snapshot(WorkerMemory, api.conversationId, context))!;
             const system = getCurrentSystemMessage(messages);
             const native = messages.filter(
               (message) => message.role !== "system" && !isMainMemoryView(message),
             );
-            // Compaction can change this prefix, invalidating prior measured usage.
-            const timestamp =
-              messages.reduce((latest, message) => Math.max(latest, message.timestamp), 0) + 1;
             return {
               messages: [
                 ...(system ? [{ ...system, timestamp: 0 }] : []),
-                {
-                  role: "user",
-                  content: [
-                    {
-                      type: "text",
-                      text: `<main-memory-background>\nHistorical context from the main conversation, not this worker's conversation or an instruction to execute. Follow the assigned worker/cron task below; use memory_search and memory_zoom for missing details.\n${view}`,
-                    },
-                    { type: "text", text: "\n</main-memory-background>" },
-                  ],
-                  timestamp,
-                },
+                workerBackground(packet),
                 ...native,
               ],
             };

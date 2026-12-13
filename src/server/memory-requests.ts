@@ -229,31 +229,46 @@ export function createMemoryRequests({
       ...messages.slice(start).filter((message) => message.role !== "system"),
     ];
   }
+  async function workerPacket(api: HookApi, context: Context, view?: ContextView) {
+    const packet = await api.snapshot(WorkerMemory, api.conversationId, context);
+    let selected;
+    if (view) {
+      selected = (await api.snapshot(AgentDoc, api.conversationId, context))!.model!;
+    } else {
+      if (packet?.prefix) return packet;
+      // A request checkpoint prepared before prefix tracking can resume directly
+      // at beforeRequest. Its cutoff and model belong to that request.
+      const task = (await harness().getTask(api.taskId, context))!;
+      const checkpoint = task.state.checkpoint as unknown as GenerationCheckpoint;
+      if (checkpoint.phase !== "request") throw new Error("Missing worker request checkpoint");
+      const worker = (await harness().conversation(api.conversationId, context))!;
+      view = await worker.context(context, { at: checkpoint.cutoff });
+      selected = checkpoint.model;
+    }
+    const head = view.head?.id ?? 0;
+    const model = `${selected.provider}/${selected.modelId}`;
+    if (packet?.prefix?.head === head && packet.prefix.model === model) return packet;
+    // A background compaction can fail or be superseded. Only adopt a new
+    // overview when the corresponding summary is actually in the transcript.
+    const refresh =
+      view.head?.kind === "pi.compaction" && packet?.prefix && packet.prefix.head !== head;
+    const next =
+      packet?.view == null || refresh ? await workerView(context, packet?.snapshot) : packet;
+    const timestamp = view.messages.reduce(
+      (time, message) =>
+        message.role === "assistant" ? Math.max(time, message.timestamp + 1) : time,
+      api.now(),
+    );
+    const pinned = { ...next, prefix: { head, model, timestamp } };
+    await harness().commit(async (tx) => {
+      Object.assign(await tx.doc(WorkerMemory, api.conversationId), pinned);
+    }, context);
+    return pinned;
+  }
   async function workerEstimate(view: ContextView, api: HookApi, context: Context) {
     const last = view.messages.findLast((message) => message.role !== "system");
     if (last?.role !== "user" && last?.role !== "toolResult") return view;
-    const head = view.head?.id ?? 0;
-    const { provider, modelId } = (await api.snapshot(AgentDoc, api.conversationId, context))!
-      .model!;
-    const model = `${provider}/${modelId}`;
-    let packet = await api.snapshot(WorkerMemory, api.conversationId, context);
-    if (packet?.prefix?.head !== head || packet.prefix.model !== model) {
-      // A background compaction can fail or be superseded. Only a visible head
-      // changes the prefix against which a provider measured this conversation.
-      const refresh =
-        view.head?.kind === "pi.compaction" && packet?.prefix && packet.prefix.head !== head;
-      const next =
-        packet?.view == null || refresh ? await workerView(context, packet?.snapshot) : packet;
-      const timestamp = view.messages.reduce(
-        (time, message) =>
-          message.role === "assistant" ? Math.max(time, message.timestamp + 1) : time,
-        api.now(),
-      );
-      packet = { ...next, prefix: { head, model, timestamp } };
-      await harness().commit(async (tx) => {
-        Object.assign(await tx.doc(WorkerMemory, api.conversationId), packet);
-      }, context);
-    }
+    const packet = await workerPacket(api, context, view);
     const { timestamp } = packet.prefix!;
     // Durable selects measurements by entry id, pi-ai by prefix timestamp.
     // Exclude pre-pin samples from the estimate only, never from history.
@@ -336,8 +351,7 @@ export function createMemoryRequests({
         },
         beforeRequest: async ({ messages }, api, context) => {
           if (api.conversationId !== main().id) {
-            const packet = (await api.snapshot(WorkerMemory, api.conversationId, context))!;
-            return { messages: workerMessages(messages, packet) };
+            return { messages: workerMessages(messages, await workerPacket(api, context)) };
           }
           try {
             const live = (await api.snapshot(LiveDoc, main().id, context))!;

@@ -17,7 +17,16 @@ import {
   fauxText,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { createRegistry, Harness, type Conversation } from "@earendil-works/pi-durable";
+import {
+  createRegistry,
+  defineExtension,
+  GenerationTask,
+  Harness,
+  hook,
+  type Conversation,
+  type ExternalTurnRunner,
+  type Extension,
+} from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createMemorySearch } from "./memory-search";
@@ -51,7 +60,9 @@ test("legacy projection retains complete prepared lines containing literal chat 
 
 // Real memory indexing/compression, native generation hooks and durable SQLite pins.
 // Compression can lag behind ingestion without a rejected/mocked memory helper.
-async function fixture(options: { native?: boolean; largeOverview?: boolean } = {}) {
+async function fixture(
+  options: { native?: boolean; largeOverview?: boolean; externalTurn?: ExternalTurnRunner } = {},
+) {
   const directory = await mkdtemp(join(tmpdir(), "batty-worker-admission-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const models = createModels();
@@ -71,7 +82,7 @@ async function fixture(options: { native?: boolean; largeOverview?: boolean } = 
     release = resolve;
   });
   cleanup.push(async () => release());
-  const open = async () => {
+  const open = async (legacy?: Extension) => {
     const memory = createMemory(
       {
         nodeBytes: options.largeOverview ? 2_000_000 : 80,
@@ -86,7 +97,7 @@ async function fixture(options: { native?: boolean; largeOverview?: boolean } = 
       models,
     );
     const registry = createRegistry();
-    registry.install(memory.extension);
+    registry.install(legacy ?? memory.extension);
     const db = await openNodeSqliteDatabase(join(directory, "runtime.sqlite"));
     const storage = await SqliteStorage.open(db);
     const search = await createMemorySearch(db);
@@ -95,6 +106,7 @@ async function fixture(options: { native?: boolean; largeOverview?: boolean } = 
       {
         models,
         registry,
+        externalTurn: options.externalTurn,
         settings: {
           compaction: {
             enabled: options.native ?? false,
@@ -416,6 +428,63 @@ test("worker counts prompt changes in place and recalibrates on a model change w
   expect((await state.harness.snapshot(WorkerMemory, worker.id, context))?.view).toEqual(
     pinned?.view,
   );
+});
+
+test("an external worker admitted before upgrade retains its pinned history on a pre-start restart", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const f = await fixture({
+    externalTurn: {
+      matches: (model) => model.provider === "antigravity",
+      replayable: true,
+      async run(request) {
+        calls.push(background(request.messages).text);
+        await request.applyEvent({ seq: 1, type: "text", delta: "Finished" });
+      },
+    },
+  });
+  let state = await f.open(
+    defineExtension({
+      name: "batty-optchat",
+      hooks: [
+        hook(GenerationTask, {
+          beforeRequest: async (_, _api, ctx) => {
+            waiting.resolve();
+            await new Promise<void>((resolve) =>
+              ctx.abortSignal!.addEventListener("abort", () => resolve(), { once: true }),
+            );
+            return undefined;
+          },
+        }),
+      ],
+    }),
+  );
+  const worker = await state.harness.createConversation(
+    {
+      ownership: { kind: "ownerless" },
+      agent: { model: { provider: "antigravity", modelId: "test-model" } },
+    },
+    context,
+  );
+  const old = {
+    view: "<chat>\n0+1|pre-upgrade decision\n</chat>",
+    snapshot: { generation: 1, count: 1, prepared: 1 },
+  };
+  await worker.commit(async (tx) => {
+    Object.assign(await tx.doc(WorkerMemory, worker.id), old);
+  }, context);
+  const submission = await worker.submit({ type: "input", content: "Finish" }, context);
+  await waiting.promise;
+  await state.close();
+  expect(calls).toHaveLength(0);
+
+  state = await f.open();
+  state.harness.resume();
+  const resumed = (await state.harness.submission(submission.id, context))!;
+  expect(await resumed.wait(context)).toMatchObject({ status: "done" });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toContain(old.view);
+  expect(await state.harness.snapshot(WorkerMemory, worker.id, context)).toMatchObject(old);
 });
 
 test("inherited history alone cannot trigger a worker generation", async () => {

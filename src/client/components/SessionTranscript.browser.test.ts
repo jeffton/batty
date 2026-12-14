@@ -605,7 +605,9 @@ test.each(iphoneSafeAreaLayouts)(
     try {
       await page.goto(url);
       await state(page, "awaited-changes");
-      await page.waitForFunction(() => window.__cacheRestored);
+      await page.waitForFunction(() => window.__cacheRestored, undefined, {
+        isolatedContext: false,
+      });
       for (const reload of [false, true]) {
         if (reload) await page.goto(`${url}?attachments=reload`);
         const reply = page
@@ -653,7 +655,9 @@ test("split selection markers never flash and cards stay local to their messages
     const final = visible("Before the final marker");
     await final.getByText("Frame.svg", { exact: true }).waitFor();
     await expect
-      .poll(() => page.evaluate(() => window.__cacheRestored, undefined, undefined, false))
+      .poll(() =>
+        page.evaluate(() => window.__cacheRestored, undefined, { isolatedContext: false }),
+      )
       .toBe(true);
     await page.goto(`${url}?attachments=reload`);
     await final.getByText("Frame.svg", { exact: true }).waitFor();
@@ -696,6 +700,7 @@ for (const width of [390]) {
       await expect
         .poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState))
         .toBeGreaterThanOrEqual(1);
+      await video.click();
       await video.evaluate((element: HTMLVideoElement) => element.play());
       await expect
         .poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime))
@@ -714,7 +719,9 @@ for (const width of [390]) {
       await state(page, "attachments-final");
       await page.getByText("The unrelated task is complete.", { exact: true }).waitFor();
       await expect
-        .poll(() => page.evaluate(() => window.__cacheRestored, undefined, undefined, false))
+        .poll(() =>
+          page.evaluate(() => window.__cacheRestored, undefined, { isolatedContext: false }),
+        )
         .toBe(true);
       for (const replay of [false, true]) {
         if (replay) await page.goto(`${url}?attachments=reload`);
@@ -888,7 +895,9 @@ for (const width of [390]) {
       await state(page, "interrupted-cache");
       await page.getByText("Interrupted response", { exact: true }).waitFor();
       await expect
-        .poll(() => page.evaluate(() => window.__cacheRestored, undefined, undefined, false))
+        .poll(() =>
+          page.evaluate(() => window.__cacheRestored, undefined, { isolatedContext: false }),
+        )
         .toBe(true);
       await context.setOffline(false);
       await state(page, "reconnect");

@@ -17,7 +17,7 @@ interface UsageResult {
           id: string;
           name: string;
           window: string;
-          remaining_fraction: number;
+          remaining_fraction?: number;
           reset_time?: string;
         }[];
       }[];
@@ -49,7 +49,9 @@ function parseAntigravityUsage(stdout: string): AntigravityUsage {
               id: bucket.id,
               label: bucket.name,
               windowSeconds: windowSeconds.get(bucket.window),
-              usedPercent: (1 - bucket.remaining_fraction) * 100,
+              ...(bucket.remaining_fraction === undefined
+                ? {}
+                : { usedPercent: (1 - bucket.remaining_fraction) * 100 }),
               resetsAt: resetsAt > 0 ? resetsAt : null,
             };
           }),

@@ -76,14 +76,18 @@ test("tool browsers reject WebAuthn before website scripts, in frames and after 
     // Attaching cloud later keeps the same policy and page.
     const attachment = await service.execute("policy", { action: "attach", cloud: true });
     const page = (await service.cloudTarget(attachment.details.sites![0]!.browserId)).page;
-    expect(await page.evaluate("window.probe", undefined, undefined, false)).toEqual(blocked);
+    expect(await page.evaluate("window.probe", undefined, { isolatedContext: false })).toEqual(
+      blocked,
+    );
     // Chromium's loopback-network permission is needed for cross-origin fixtures.
     await page.context().grantPermissions(["local-network-access"]);
     await page.goto(site.url);
     expect(page.frames()).toHaveLength(3);
     for (const frame of page.frames()) {
       await expect
-        .poll(() => frame.evaluate("window.probe", undefined, undefined, false), { timeout: 5000 })
+        .poll(() => frame.evaluate("window.probe", undefined, { isolatedContext: false }), {
+          timeout: 5000,
+        })
         .toEqual(blocked);
     }
     await page.locator('[name="username"]').fill("example");
@@ -91,16 +95,22 @@ test("tool browsers reject WebAuthn before website scripts, in frames and after 
     expect(await page.locator('[name="username"]').inputValue()).toBe("example");
     expect(await page.locator('[name="password"]').inputValue()).toBe("test-password");
     await page.goto(`${site.url}next`);
-    expect(await page.evaluate("window.probe", undefined, undefined, false)).toEqual(blocked);
-    await page.evaluate("window.retainedState = 42", undefined, undefined, false);
+    expect(await page.evaluate("window.probe", undefined, { isolatedContext: false })).toEqual(
+      blocked,
+    );
+    await page.evaluate("window.retainedState = 42", undefined, { isolatedContext: false });
     await service.dispose();
     service = new BrowserService(undefined, 4, root);
     await service.execute("policy", { action: "pages" });
     const restored = (await service.cloudTarget(attachment.details.sites![0]!.browserId)).page;
-    expect(await restored.evaluate("window.retainedState", undefined, undefined, false)).toBe(42);
+    expect(
+      await restored.evaluate("window.retainedState", undefined, { isolatedContext: false }),
+    ).toBe(42);
     // Test calls made after reconnect, not just the previous script's result.
     await restored.addScriptTag({ content: probe });
-    expect(await restored.evaluate("window.probe", undefined, undefined, false)).toEqual(blocked);
+    expect(await restored.evaluate("window.probe", undefined, { isolatedContext: false })).toEqual(
+      blocked,
+    );
   } finally {
     await service.closeSession("policy");
     await service.dispose();
@@ -134,13 +144,14 @@ test("existing Patchright documents receive the policy without reload; other cre
         }
       },
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     await installWebAuthnPolicy(context);
     await installWebAuthnPolicy(context); // Idempotent across reconnects.
     await page.addScriptTag({ content: probe });
-    expect(await page.evaluate("window.probe", undefined, undefined, false)).toEqual(blocked);
+    expect(await page.evaluate("window.probe", undefined, { isolatedContext: false })).toEqual(
+      blocked,
+    );
     const result = await page.evaluate(
       async () => {
         const get = await navigator.credentials.get({ mediation: "silent" });
@@ -153,13 +164,14 @@ test("existing Patchright documents receive the policy without reload; other cre
         };
       },
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     await page.goto(site.url, { waitUntil: "domcontentloaded" });
     for (const frame of page.frames()) {
       await expect
-        .poll(() => frame.evaluate("window.probe", undefined, undefined, false), { timeout: 3000 })
+        .poll(() => frame.evaluate("window.probe", undefined, { isolatedContext: false }), {
+          timeout: 3000,
+        })
         .toEqual(blocked);
     }
     // Race installation against a real frame detach. The main page survives;
@@ -177,7 +189,9 @@ test("existing Patchright documents receive the policy without reload; other cre
     expect(child.isDetached()).toBe(true);
     expect(page.isClosed()).toBe(false);
     await page.goto(`${site.url}next`);
-    expect(await page.evaluate("window.probe", undefined, undefined, false)).toEqual(blocked);
+    expect(await page.evaluate("window.probe", undefined, { isolatedContext: false })).toEqual(
+      blocked,
+    );
     expect(result).toEqual({
       get: null,
       create: null,

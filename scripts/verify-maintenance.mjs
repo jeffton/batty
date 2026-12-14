@@ -207,11 +207,15 @@ try {
   assert.deepEqual(failures, []);
 
   if (process.platform === "linux") {
-    faux.appendResponses([
-      bash(
-        "sleep 60 & printf '%s\\n' \"$!\" > fixture-child.tmp && mv fixture-child.tmp fixture-child.pid; wait",
-      ),
-    ]);
+    await fs.writeFile(
+      path.join(root, "fixture-child.cjs"),
+      `const { renameSync, writeFileSync } = require("node:fs");
+setTimeout(() => {}, 60_000);
+writeFileSync("fixture-child.tmp", String(process.pid));
+renameSync("fixture-child.tmp", "fixture-child.pid");
+`,
+    );
+    faux.appendResponses([bash("node fixture-child.cjs & wait")]);
     const childPid = (async () => {
       for await (const event of fs.watch(root, { signal: AbortSignal.timeout(10000) })) {
         if (event.filename === "fixture-child.pid")
@@ -220,8 +224,12 @@ try {
     })();
     await question.fill("Start a long-running fixture command.");
     await question.press("Enter");
-    const stat = `/proc/${await childPid}/stat`;
-    assert.match(await fs.readFile(stat, "utf8"), / \(sleep\) /);
+    const child = `/proc/${await childPid}`;
+    const stat = `${child}/stat`;
+    assert.equal(
+      (await fs.readFile(`${child}/cmdline`, "utf8")).split("\0")[1],
+      "fixture-child.cjs",
+    );
     await page.getByRole("button", { name: "Stop" }).click();
     await page.getByRole("alert").getByText("Stopped. Commands may already have run.").waitFor();
     assert.equal(await question.inputValue(), "");

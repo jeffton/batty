@@ -1,13 +1,5 @@
 # Dependency patches
 
-## patchright-core 1.64.3: context-less service workers
-
-Chrome can report an existing service worker without `browserContextId` during CDP reconnect. Patchright asserts on that optional field inside its event handler, killing the host process. This occurred with Amazon\u2019s service worker after a Batty restart.
-
-The patch detaches only context-less service-worker targets. Detaching resumes workers paused by auto-attach; ordinary pages and service workers retain their existing handling. No worker registration, cache, cookies or profile data is removed. `src/server/browser-cdp-worker.test.ts` exercises the installed library in a child process against the observed CDP target shape and checks resume/detach.
-
-Upstream: https://github.com/microsoft/playwright/issues/43638. Remove the patch when the dependency handles this target shape without crashing.
-
 ## pi-durable 1.10.0: external agent turns
 
 Antigravity sends ordered text, usage and tool events through one `applyEvent` protocol. `Harness.open` dispatches matching model references to a host-owned whole-turn runner inside `pi.generation`. The generation checkpoints the external event cursor with each live text update or native tool receipt. On restart the runner reconnects to its original helper; it does not resend the prompt. Pi owns inbox admission, tool replay policy, terminal answers, worker joins and hook delivery. If the helper is lost or an unsafe tool has an unknown outcome, the generation stops with a visible interruption. This is not a Pi AI provider or a replacement for the scheduler. Retire this patch when Pi Durable has an equivalent external-turn hook.

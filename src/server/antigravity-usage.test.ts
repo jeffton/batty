@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
+import { usageWindowDisplay } from "../client/lib/provider-usage";
 import { readAntigravityUsage } from "./antigravity-usage";
 
 test.skipIf(process.platform === "win32")(
@@ -56,6 +57,12 @@ process.stdin.on("end", () => {
                       remaining_fraction: 0.697,
                       reset_time: "2026-12-01T22:52:37+05:30",
                     },
+                    {
+                      id: "gemini-unknown",
+                      name: "Unknown Limit Remaining",
+                      window: "5h",
+                      reset_time: "2026-12-01T22:52:37+05:30",
+                    },
                   ],
                 },
                 {
@@ -92,7 +99,8 @@ process.stdin.on("end", () => {
           },
         }),
       );
-      expect(await readAntigravityUsage(executable)).toEqual({
+      const usage = await readAntigravityUsage(executable);
+      expect(usage).toEqual({
         status: "available",
         groups: [
           {
@@ -112,6 +120,12 @@ process.stdin.on("end", () => {
                 usedPercent: expect.closeTo(30.3, 8),
                 resetsAt: Date.parse("2026-12-01T17:22:37Z"),
               },
+              {
+                id: "gemini-unknown",
+                label: "Unknown Limit Remaining",
+                windowSeconds: 18_000,
+                resetsAt: Date.parse("2026-12-01T17:22:37Z"),
+              },
             ],
           },
           {
@@ -127,6 +141,18 @@ process.stdin.on("end", () => {
             ],
           },
         ],
+      });
+      if (usage.status !== "available") throw new Error("Expected available usage");
+      const unknown = usage.groups
+        .flatMap(({ windows }) => windows)
+        .find(({ id }) => id === "gemini-unknown");
+      if (!unknown) throw new Error("Expected the unknown quota window");
+      expect(usageWindowDisplay(unknown, Date.parse("2026-12-01T16:22:37Z"))).toMatchObject({
+        label: "5h: quota unavailable",
+        remaining: undefined,
+        pace: undefined,
+        paceLabel: undefined,
+        resetLabel: "Resets in 1h 00m",
       });
       await writeFile(account, "signed-out");
       expect(await readAntigravityUsage(executable)).toEqual({ status: "signed-out" });

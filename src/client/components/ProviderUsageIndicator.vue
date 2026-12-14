@@ -58,6 +58,7 @@ onUnmounted(() => clearInterval(clock));
       >
         <rect class="usage__track" width="22" height="4" rx="2" />
         <rect
+          v-if="row.remaining !== undefined"
           class="usage__fill"
           :width="(22 * row.remaining) / 100"
           height="4"

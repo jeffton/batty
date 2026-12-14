@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import fastify from "fastify";
+import fastify, { LogController } from "fastify";
 import cookie from "@fastify/cookie";
 import staticFiles from "@fastify/static";
 import { Type } from "typebox";
@@ -47,7 +47,7 @@ export async function createMaintenanceApp(
   const app = fastify({
     trustProxy: ["127.0.0.1", "::1"],
     forceCloseConnections: true,
-    disableRequestLogging: true,
+    logController: new LogController({ disableRequestLogging: true }),
     logger: { level: "warn" },
   });
   await app.register(cookie);

@@ -56,7 +56,8 @@ beforeAll(async () => {
   );
   backend.get<{ Params: { color: string } }>("/color/:color", (request, reply) =>
     reply.type("text/html").send(`<!doctype html><title>${request.params.color}</title>
-      <style>html,body{margin:0;height:100%;background:${request.params.color}}</style>`),
+      <style>html,body{margin:0;height:100%;background:${request.params.color}}</style>
+      <a href="/color/blue" target="_blank" rel="opener">Open blue popup</a>`),
   );
   backend.get("/coverage", (_request, reply) =>
     reply.type("text/html").send(`<!doctype html>
@@ -168,7 +169,7 @@ test("the remote viewport stays clear of the home indicator without a second ins
 test.each([390, 1100])(
   "native pixels, address and selected tab stay aligned at %ipx",
   async (width) => {
-    const owner = "native-alignment";
+    const owner = `native-alignment-${width}`;
     const context = await browser.newContext({
       viewport: { width, height: 844 },
       deviceScaleFactor: 1,
@@ -229,16 +230,16 @@ test.each([390, 1100])(
         "worker",
       );
       await aligned("red");
-      const worker = viewer.page
-        .context()
-        .pages()
-        .find((candidate) => candidate.url().endsWith("/color/blue"))!;
       const beforePopup = await service.cloudState(attachedBrowserId);
-      const popupEvent = viewer.page.context().waitForEvent("page");
-      await worker.evaluate(() => {
-        setTimeout(() => window.open("/color/blue"), 50);
-      });
-      const popup = await popupEvent;
+      const [popup] = await Promise.all([
+        viewer.page.context().waitForEvent("page"),
+        service.execute(
+          owner,
+          { action: "click", selector: "a", pageId: opened.details.pageId },
+          undefined,
+          "worker",
+        ),
+      ]);
       await popup.waitForLoadState("domcontentloaded");
       await expect
         .poll(async () => (await service.cloudState(attachedBrowserId)).revision)

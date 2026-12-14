@@ -178,7 +178,11 @@ async function runInWorkspace(options: AntigravityTurnOptions, cwd: string) {
       throw new Error("Antigravity ACP does not support image prompts");
     }
 
-    const workspace = { cwd, mcpServers };
+    const workspace = {
+      cwd,
+      mcpServers,
+      _meta: { antigravity: { eagerMcpServers: mcpServers.map(({ name }) => name) } },
+    };
     const resume = (sessionId: string) =>
       transport.request<AntigravitySession>("session/resume", { ...workspace, sessionId });
     const session = options.sessionId

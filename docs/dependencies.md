@@ -1,3 +1,27 @@
+# Dependency review — 2026-12-14
+
+Reviewed the direct and development dependencies, catalogs, maintained-major overrides and pnpm against npm. The 24-hour cutoff is December 13 at 09:00 UTC. jsdom 31.3.0 was not eligible at that cutoff; jsdom 31.2.0 is selected.
+
+| Package                                       | Update                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------- |
+| Fastify; multipart; ws                        | 5.12.8 → 5.12.9; 10.1.9 → 10.1.10; 8.23.1 → 8.23.2                  |
+| Source Sans 3; Lucide Vue; Pierre Diffs/Trees | 5.3.1 → 5.3.2; 1.88.0 → 1.91.0; 1.7.2 → 1.7.3; 1.1.1 → 1.3.0        |
+| WebAuthn browser/server                       | 14.0.0/14.1.0 → 14.2.0                                              |
+| jsdom; Marked; TypeBox; unpdf                 | 31.0.1 → 31.2.0; 18.4.0 → 18.4.1; 1.4.8 → 1.4.9; 2.2.3 → 3.1.0      |
+| Vue Router; vue-tsc; Node types; tsx          | 5.6.1 → 5.7.1; 3.3.14 → 3.4.1; 26.6.11 → 26.6.12; 4.23.15 → 4.23.16 |
+| Vite Plus; aliased Core; pnpm                 | 1.9.0 → 1.10.0; 8.4.0 → 8.4.2000; 12.26.0 → 12.29.0                 |
+| PostCSS; brace-expansion 5; minimatch 11      | 8.5.34 → 8.5.35; 5.1.2 → 5.1.4; 11.0.10 → 11.0.13                   |
+
+[`ws` 8.23.2](https://github.com/websockets/ws/releases/tag/8.23.2) fixes retained receive buffers and a receiver crash. The lockfile uses it for both the direct dependency and Fastify's WebSocket listener. [unpdf 3](https://github.com/unjs/unpdf/compare/v2.2.3...v3.1.0) removes unused viewer-layer exports; Batty's isolated PDF text worker keeps the same document, text and cleanup calls. [Fastify 5.12.9](https://github.com/fastify/fastify/releases/tag/v5.12.9) fixes request lifecycle and schema security issues; Batty does not enable the affected handler timeout. [Multipart](https://github.com/fastify/fastify-multipart/releases/tag/v10.1.10) restricts temporary upload file permissions; Batty streams uploads. [WebAuthn 14.2](https://github.com/MasterKale/SimpleWebAuthn/releases/tag/v14.2.0) adds ES384 and stricter verification. Batty uses top-level RP registration with no attestation; existing credentials require no migration. [Vite Plus 1.10](https://github.com/voidzero-dev/vite-plus/releases/tag/v1.10.0) changes plugin config hooks without changing Batty's direct configuration. pnpm retains the catalog and lockfile formats. Vue, its compiler and Workbox are unchanged. `vue-tsc` 3.4.1 checks SFC templates with stock TypeScript 6.0.3; stock 7.0.2 does not expose the checker entry point and remains held. All Pi/Chord packages remain at 1.10.0; no durable state migration is crossed.
+
+[Patchright 1.66.0](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright/releases/tag/v1.66.0) and [Playwright Core 1.66.0](https://github.com/microsoft/playwright/releases/tag/v1.66.0) have matching integrity-verified published and installed browser manifests. The isolated test build is Chromium 160.0.8195.19/r1259. Patchright uses an options object for the execution world; Batty's explicit main-world operations retain that behavior. [Upstream CDP detach handling](https://github.com/microsoft/playwright/pull/43674) replaces the local context-less service worker patch; the reconnect regression stays. Installed and running Chrome match [Linux Stable 159.0.8154.58](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01009249016.html) and the nightly update receipt, so no Chrome update or browser restart is required.
+
+The [Antigravity CLI](https://antigravity.google/docs/cli/commands/changelog/) moved from 1.5.25 to 1.5.30. The [ACP](https://antigravity.google/docs/cli/acp/) integration uses the [1.5.26 eager loading option](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) only for MCP servers attached to the session. That keeps individual tool names visible to Batty's allowlist instead of approving Antigravity's generic MCP dispatcher. The [1.5.28 usage response](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) omits unknown quota balances; Batty displays those balances as unknown. ACP resumed a synthetic 1.5.25 session on 1.5.30 and ran synthetic tools through the existing policy. Keep image handoff, output paging and exactly-once continuation: the probes do not establish native delivery of complete structured tool results, equivalent image/cache behavior or a configurable deadline in ACP.
+
+The production audit is clean. Five existing moderate advisories remain in development-only Glob and Minimatch chains where patched releases cross the upstream dependency majors.
+
+Validation on `d79ec36` (non-documentation diff SHA-256 `cb02107f07b61e8a87e8e3f49d4359a5df2cd5634f7d453ecd09629ae304c9aa`): independent Sol review, frozen install and peer checks passed. The full gate passed in 248 seconds: `pnpm check`, `pnpm test --maxWorkers=4` (261 files, 1,429 passed, two existing skips), both Linux deploy regression scripts, `pnpm build`, and packaged startup, offline and maintenance verification. The system Chrome smoke passed with sandbox, H.264, upload and download. The packaged AGY paging fixture passed on 1.5.30 with four continuation pages and exactly one durable result per original tool.
+
 # Pi dependency review — 2026-12-12
 
 All eight direct Pi and Chord packages plus TUI and Telemetry use [1.10.0](https://github.com/earendil-works/pi/releases/tag/v1.10.0).

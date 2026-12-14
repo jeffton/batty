@@ -35,7 +35,7 @@ export async function installWebAuthnPolicy(context: BrowserContext): Promise<vo
       // Patchright evaluates in an isolated world by default. Websites must see
       // this policy in their main world; no reload or loss of page state is needed.
       try {
-        await frame.evaluate(disableWebAuthn, undefined, undefined, false);
+        await frame.evaluate(disableWebAuthn, undefined, { isolatedContext: false });
       } catch (error) {
         // The init script covers the replacement document. A disappearing frame
         // must not turn a service reconnect into closure of all browser tabs.

@@ -217,8 +217,7 @@ export async function performPageAction(
           return typeof value === "function" ? value(args) : value;
         },
         { script, args: input.args },
-        {},
-        false,
+        { isolatedContext: false },
       );
       return { text: `Evaluation result:\n${formatEvaluationResult(result)}` };
     }

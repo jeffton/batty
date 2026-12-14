@@ -53,13 +53,16 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       assert.equal(params.protocolVersion, 1);
       return reply(id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } });
     case "session/new":
-      assert.equal(params.cwd, process.cwd());
-      return reply(id, session());
     case "session/resume":
       assert.equal(params.cwd, process.cwd());
-      assert.equal(params.sessionId, sessionId);
-      if (params.mcpServers.length) assert.equal(params.mcpServers[0].name, "batty_fixture");
-      resumed = true;
+      if (params.mcpServers.length) {
+        assert.equal(params.mcpServers[0].name, "batty_fixture");
+        assert.deepEqual(params._meta.antigravity.eagerMcpServers, ["batty_fixture"]);
+      }
+      if (method === "session/resume") {
+        assert.equal(params.sessionId, sessionId);
+        resumed = true;
+      }
       return reply(id, session());
     case "session/set_config_option":
       assert.equal(params.sessionId, sessionId);
@@ -99,8 +102,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         update("agent_thought_chunk", { content: { type: "text", text: "thinking" } });
       }
       if (scenario === "legacy" || scenario === "fixed") assert.equal(selectedModel, scenario === "legacy" ? "exact-old-id" : "fixed");
+      const names = { deny: "run_command", "deny-lazy": "call_mcp_tool" };
       send({ id: "p1", method: "session/request_permission", params: {
-        sessionId, toolCall: scenario === "deny" ? { ...toolCall, name: "run_command" } : toolCall, options: [
+        sessionId, toolCall: { ...toolCall, name: names[scenario] ?? toolCall.name }, options: [
           { kind: "allow_once", optionId: "yes" },
           { kind: "reject_once", optionId: "no" }
         ]
@@ -221,9 +225,9 @@ test.skipIf(process.platform === "win32").each([
     }),
 );
 
-test.skipIf(process.platform === "win32")(
-  "does not expose service credentials or approve a native tool",
-  async () => {
+test.skipIf(process.platform === "win32").each(["deny", "deny-lazy"])(
+  "does not expose service credentials or approve an unscoped tool (%s)",
+  async (scenario) => {
     vi.stubEnv("GEMINI_API_KEY", "synthetic");
     vi.stubEnv("BATTY_FIXTURE_SECRET", "synthetic");
     try {
@@ -233,7 +237,7 @@ test.skipIf(process.platform === "win32")(
         const result = await runAntigravityTurn({
           ...base,
           mcpServers: [{ name: "batty_fixture", command: "fixture", args: [], env: [] }],
-          prompt: [{ type: "text", text: "deny" }],
+          prompt: [{ type: "text", text: scenario }],
           allowTool,
           onTool,
         });

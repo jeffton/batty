@@ -37,6 +37,7 @@ const streams = new Set();
 const calls = [];
 let revision = 1;
 let delayBootstrap = 0;
+let previewsOnline = true;
 let authenticated = true;
 const metadata = {
   id: "1",
@@ -110,6 +111,7 @@ const server = http.createServer(async (request, response) => {
     });
   }
   if (url.pathname === "/api/uploads/1/fixture/photo.png") {
+    if (!previewsOnline) return response.destroy();
     if (url.searchParams.has("delayed")) await new Promise((resolve) => setTimeout(resolve, 1500));
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Type", "image/webp");
@@ -216,15 +218,16 @@ try {
         await page.screenshot({ path: "/tmp/batty2-offline-failure.png" });
         throw error;
       });
-    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), undefined, {
+      isolatedContext: false,
+    });
     await page.waitForTimeout(1500);
     await page.evaluate(
       async (url) => {
         if (!(await fetch(url)).ok) throw new Error("Preview fetch failed");
       },
       previewUrl,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     const populated = await page.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
@@ -250,6 +253,8 @@ try {
     if (!populated.count) console.log(await page.locator("body").innerText());
     assert(populated.count >= 150);
     assert(populated.oldest <= now - 86_400_000);
+    // Browser context offline emulation does not block the service worker's own upstream fetch.
+    previewsOnline = false;
     await context.setOffline(true);
     const started = Date.now();
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -258,10 +263,18 @@ try {
     await page.locator("textarea").fill("An offline draft");
     assert(await page.getByRole("button", { name: "Send prompt", exact: true }).isDisabled());
     assert.equal(await page.getByRole("status", { name: "Loading chat", exact: true }).count(), 0);
-    assert(await page.evaluate(async (url) => (await fetch(url)).ok, previewUrl, undefined, false));
+    assert(
+      await page.evaluate(async (url) => (await fetch(url)).ok, previewUrl, {
+        isolatedContext: false,
+      }),
+    );
     await debug.send("ServiceWorker.enable");
     await debug.send("ServiceWorker.stopAllWorkers");
-    assert(await page.evaluate(async (url) => (await fetch(url)).ok, previewUrl, undefined, false));
+    assert(
+      await page.evaluate(async (url) => (await fetch(url)).ok, previewUrl, {
+        isolatedContext: false,
+      }),
+    );
     // A changed overlap record and a gap created while offline must merge by stable ID.
     messages[149] = { ...messages[149], blocks: [{ type: "text", text: "Updated anchor" }] };
     messages.push({
@@ -273,6 +286,7 @@ try {
     delayBootstrap = 3000;
     requests.length = 0;
     calls.length = 0;
+    previewsOnline = true;
     await context.setOffline(false);
     await page
       .getByText("New after reconnect", { exact: true })
@@ -303,8 +317,7 @@ try {
         window.__pendingPreview = fetch(`${url}&delayed=1`).then((response) => response.status);
       },
       previewUrl,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     await page.waitForTimeout(100);
     await page.evaluate(
@@ -319,8 +332,7 @@ try {
           );
         }),
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     // An authorization queued with the old epoch must not restore permission after clearing.
     await page.evaluate(
@@ -332,11 +344,10 @@ try {
           cacheEpoch: null,
         }),
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     assert.equal(
-      await page.evaluate(() => window.__pendingPreview, undefined, undefined, false),
+      await page.evaluate(() => window.__pendingPreview, undefined, { isolatedContext: false }),
       401,
     );
     await page.evaluate(
@@ -344,8 +355,7 @@ try {
         window.__unadmittedPreview = fetch(`${url}&delayed=2`).then((response) => response.status);
       },
       previewUrl,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     await page.waitForTimeout(100);
     await page.evaluate(
@@ -360,32 +370,40 @@ try {
           );
         }),
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     assert.equal(
-      await page.evaluate(() => window.__unadmittedPreview, undefined, undefined, false),
+      await page.evaluate(() => window.__unadmittedPreview, undefined, { isolatedContext: false }),
       401,
     );
     await debug.send("ServiceWorker.stopAllWorkers");
-    await page.waitForFunction(async () => {
-      const prefix = `batty:${encodeURIComponent(new URL("/", location.href).href)}:private-image-previews:`;
-      return !(await caches.keys()).some(
-        (name) => name.startsWith(prefix) && !name.endsWith(":permissions"),
-      );
-    });
+    await page.waitForFunction(
+      async () => {
+        const prefix = `batty:${encodeURIComponent(new URL("/", location.href).href)}:private-image-previews:`;
+        return !(await caches.keys()).some(
+          (name) => name.startsWith(prefix) && !name.endsWith(":permissions"),
+        );
+      },
+      undefined,
+      { isolatedContext: false },
+    );
+    previewsOnline = false;
     await context.setOffline(true);
-    assert(
-      await page.evaluate(async (url) => {
-        try {
-          await fetch(url);
-          return false;
-        } catch {
-          return true;
-        }
-      }, previewUrl),
+    assert.equal(
+      await page.evaluate(
+        (url) =>
+          fetch(url).then(
+            ({ status }) => status,
+            () => "rejected",
+          ),
+        previewUrl,
+        { isolatedContext: false },
+      ),
+      "rejected",
+      "Revoked preview must not be served after an offline service-worker restart",
     );
     await context.close();
+    previewsOnline = true;
     delayBootstrap = 0;
     messages.splice(150);
     messages[149] = {
@@ -407,7 +425,9 @@ try {
   const page = await context.newPage();
   await page.goto(url);
   await page.getByText("Cached thread newest", { exact: true }).waitFor();
-  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), undefined, {
+    isolatedContext: false,
+  });
   authenticated = false;
   for (const channel of channels) channel.close();
   for (const stream of streams) stream.close();

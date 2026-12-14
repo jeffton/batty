@@ -14,10 +14,9 @@ import type { BrowserActionInput } from "./browser-schemas";
 
 test("agents and viewer share an explicit tab while popups belong only to their interacting client", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-popup-owner-"));
-  const website = http.createServer((request, response) =>
+  const website = http.createServer((_, response) =>
     response.end(`<html><body><input id="shared" value="initial">
       <button onclick="setTimeout(() => window.open('/child'), 1200)">Popup</button>
-      ${request.url === "/auto" ? "<script>setTimeout(() => window.open('/child'), 1200)</script>" : ""}
       </body></html>`),
   );
   website.listen(0, "127.0.0.1");
@@ -104,12 +103,26 @@ test("agents and viewer share an explicit tab while popups belong only to their 
     expect(await selected("b")).toBe(pageId);
     if (viewer) {
       expect((await service.cloudState(viewer.browserId)).pageId).toBe(pageId);
-      await service.cloudControl(viewer.browserId, { action: "navigate", url: `${url}auto` });
-      expect((await call("b", { action: "snapshot" })).details.url).toBe(`${url}auto`);
+      const viewerUrl = `${url}?viewer`;
+      await service.cloudControl(viewer.browserId, { action: "navigate", url: viewerUrl });
+      expect((await call("b", { action: "snapshot" })).details.url).toBe(viewerUrl);
       await service.cloudVideoGeometry(
         viewer.browserId,
         await service.cloudState(viewer.browserId),
       );
+      const { page } = await service.cloudTarget(viewer.browserId);
+      const { x, y, width, height } = (await page
+        .getByRole("button", { name: "Popup" })
+        .boundingBox())!;
+      const { revision } = await service.cloudState(viewer.browserId);
+      await service.cloudControl(viewer.browserId, {
+        action: "click",
+        pageId,
+        revision,
+        x: x + width / 2,
+        y: y + height / 2,
+      });
+      await call("b", { action: "snapshot" });
       await expect
         .poll(async () => (await service.cloudState(viewer.browserId)).pageId, { timeout: 5000 })
         .not.toBe(pageId);

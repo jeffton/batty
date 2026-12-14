@@ -463,12 +463,16 @@ export interface ProviderUsage {
   modelWindows?: Record<string, ProviderUsageWindow[]>;
 }
 
+export type AntigravityUsageWindow = Omit<ProviderUsageWindow, "usedPercent"> & {
+  usedPercent?: number;
+};
+
 export type AntigravityUsage =
   | {
       status: "available";
       groups: {
         name: string;
-        windows: ProviderUsageWindow[];
+        windows: AntigravityUsageWindow[];
       }[];
     }
   | { status: "loading" | "disabled" | "not-installed" | "signed-out" | "unavailable" };

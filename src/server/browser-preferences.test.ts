@@ -32,8 +32,7 @@ test("Chromium reads native-prompt preferences before launch without disabling w
             (globalThis as any).chrome.settingsPrivate.getPref(name, resolve);
           }),
         name,
-        undefined,
-        false,
+        { isolatedContext: false },
       );
     // Read Chrome's effective in-memory preferences through its own WebUI API,
     // not merely the JSON file written before launch.
@@ -53,7 +52,9 @@ test("Chromium reads native-prompt preferences before launch without disabling w
       "data:text/html,<form><input autocomplete='username'><input type='password' autocomplete='current-password'></form><button onclick=\"document.documentElement.lang='sv'\">Website language</button>",
     );
     // Check the website's main world, not only Patchright's isolated context.
-    expect(await page.evaluate(() => navigator.webdriver, undefined, undefined, false)).toBe(false);
+    expect(
+      await page.evaluate(() => navigator.webdriver, undefined, { isolatedContext: false }),
+    ).toBe(false);
     await page.locator("input[type=password]").fill("synthetic-fixture");
     expect(await page.locator("input[type=password]").inputValue()).toBe("synthetic-fixture");
     await page.getByRole("button", { name: "Website language" }).click();

@@ -66,7 +66,9 @@ test("browser rejection and caught upload failure reach authenticated server wit
   });
   try {
     await page.goto(`${url}src/client/lib/BrowserErrors.fixture.html`);
-    await page.waitForFunction(() => Boolean((window as any).diagnosticsFixture));
+    await page.waitForFunction(() => Boolean((window as any).diagnosticsFixture), undefined, {
+      isolatedContext: false,
+    });
     await page.evaluate(
       () => {
         setTimeout(() => {
@@ -74,8 +76,7 @@ test("browser rejection and caught upload failure reach authenticated server wit
         }, 0);
       },
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     const caught = await page.evaluate(
       async () => {
@@ -91,8 +92,7 @@ test("browser rejection and caught upload failure reach authenticated server wit
         }
       },
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     expect(caught).toBe("PRIVATE prompt token=secret");
     await page.evaluate(
@@ -105,8 +105,7 @@ test("browser rejection and caught upload failure reach authenticated server wit
         );
       },
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     await page.evaluate(
       () => {
@@ -116,8 +115,7 @@ test("browser rejection and caught upload failure reach authenticated server wit
         );
       },
       undefined,
-      undefined,
-      false,
+      { isolatedContext: false },
     );
     // Wait for writes to finish before reading: Windows cannot replace a file
     // while a polling reader holds it open.

@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const agent = "batty-mcp";
-const definition = `---
+const definition = (inject: boolean) => `---
 name: ${agent}
 description: Batty agent with access only to the tools supplied by Batty.
 tools: []
 commandExecutionPolicy: off
 inheritMcp: false
 inheritCustomizations: false
----
+${inject ? 'hooks: ["hooks.json"]\n' : ""}---
 
 Use only the Batty MCP tools provided for this turn. Batty tools have the user's
 workspace context; this Antigravity directory is not the user's workspace.
@@ -20,13 +20,33 @@ Do not attempt direct file access, command execution, web access or native
 delegation. Use the corresponding Batty tools when present.
 `;
 
-export async function createAntigravityWorkspace(root = tmpdir()) {
+export async function createAntigravityWorkspace(root = tmpdir(), steps: readonly string[] = []) {
   const cwd = await mkdtemp(join(root, "batty-antigravity-"));
   const directory = join(cwd, ".agents", "agents", agent);
   const close = () => rm(cwd, { force: true, recursive: true });
   try {
     await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, "agent.md"), definition, { mode: 0o600 });
+    await writeFile(join(directory, "agent.md"), definition(steps.length > 0), { mode: 0o600 });
+    if (steps.length) {
+      const hooks = {
+        "batty-input": {
+          SessionStart: [
+            {
+              type: "command",
+              command: `node -e "process.stdout.write(require('node:fs').readFileSync('steps.json'))"`,
+            },
+          ],
+        },
+      };
+      await writeFile(join(directory, "hooks.json"), JSON.stringify(hooks), { mode: 0o600 });
+      await writeFile(
+        join(directory, "steps.json"),
+        JSON.stringify({
+          injectSteps: steps.map((userMessage) => ({ userMessage })),
+        }),
+        { mode: 0o600 },
+      );
+    }
     return { cwd, close };
   } catch (error) {
     await close();

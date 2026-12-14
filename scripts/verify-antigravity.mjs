@@ -3,6 +3,7 @@
 // --pi-only checks the packaged harness without vendor requests; --browser-only runs the isolated cloud screenshot probe.
 // --durable-only runs just the Linux live restart and Stop checks.
 // --output-pages runs just the live Neon large tool output probe.
+// --large-input checks oversized replay and resume against real Neon.
 // --restart-probe=stream|tool|stop|loss runs one of those checks. long-tool and long-codemode also cross AGY’s default MCP timeout.
 // BATTY_AGY_KEEP_FIXTURE=1 retains owner-only logs/state for diagnosis.
 import assert from "node:assert/strict";
@@ -118,6 +119,40 @@ async function verify() {
   await fixture.start();
   assert.equal((await (await fixture.get("/api/bootstrap")).json()).authenticated, true);
   assert.equal((await (await fixture.get("/api/bootstrap", false)).json()).authenticated, false);
+  if (process.argv.includes("--large-input")) {
+    return stage(
+      "real Neon receives the entire oversized turn without extra Batty inputs",
+      async () => {
+        await fixture.select(AGY);
+        const first = `FIRST-${fixture.marker}`;
+        const middle = `MIDDLE-${fixture.phrase}`;
+        const last = `LAST-${fixture.piAnswer}`;
+        const seed = `Do not use tools. Reply with this marker: ${first}`;
+        await turn("AGY seed", seed, new RegExp(first));
+        const padding = "A book on the train in Malmö. ".repeat(4800);
+        const large = [
+          "This is a synthetic transport test.",
+          padding,
+          middle,
+          padding,
+          "Use Batty memory_search once for the exact marker from the previous turn. Reply with all three markers in order, including this final one:",
+          last,
+        ].join("\n");
+        const { response, messages } = await turn("oversized AGY user input", large);
+        assertTool(messages, "memory_search");
+        assert.match(text(response), new RegExp(`${first}.*${middle}.*${last}`, "s"));
+        const followup = "Without using tools, quote the LAST marker from my preceding message.";
+        await turn("resume after split input", followup, new RegExp(last));
+        const history = await fixture.history();
+        assert.deepEqual(history.filter((message) => message.role === "user").map(text), [
+          seed,
+          large,
+          followup,
+        ]);
+        assert.equal(history.filter((message) => message.turnPhase === "final").length, 3);
+      },
+    );
+  }
   if (process.argv.includes("--output-pages"))
     return stage("real Neon reads paged file and codemode results", () =>
       verifyOutputPages(fixture),

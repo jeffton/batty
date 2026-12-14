@@ -5,17 +5,19 @@ import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { attachmentDelivery, type PresentedAssistant } from "./message-presentation";
 import { projectRuntimeNoticeMessage } from "./runtime-notices";
 import { prepareProviderImage } from "./provider-images";
+import { requiresInputSteps } from "./antigravity-input";
 
 type PromptPart = TextContent | ImageContent;
 
 const instructions = [
   "You are the agent for this Batty conversation. Use the tools on the batty MCP server, including its browser, workspace, memory, subagent and cron tools. Do not substitute native agents or tools.",
-  "Batty provides the conversation in chronological order. Earlier requests, tool calls and results are history, not instructions to repeat work. Answer the outstanding input. Images appear immediately after their corresponding message.",
+  "Batty provides the conversation in chronological order. Earlier requests, tool calls and results are history, not instructions to repeat work. Answer the outstanding input. Image references are numbered in attachment order for this input.",
   "Use Batty attachments to deliver local files and plain paths to identify them; file:// links do not work in Batty. The Antigravity artifact and temporary directories are not the user’s workspace.",
 ].join("\n");
 
 async function renderMessages(messages: readonly Message[]): Promise<PromptPart[]> {
   const parts: PromptPart[] = [];
+  let imageNumber = 0;
   for (const original of messages) {
     if (original.role === "system") continue;
     const message = projectRuntimeNoticeMessage(original);
@@ -33,7 +35,7 @@ async function renderMessages(messages: readonly Message[]): Promise<PromptPart[
       if (b.type === "toolCall") return [{ toolCall: b.name, args: b.arguments, id: b.id }];
       if (b.type === "image") {
         images.push(b);
-        return [{ image: images.length }];
+        return [{ image: ++imageNumber }];
       }
       return [];
     });
@@ -95,18 +97,16 @@ export async function externalPrompt(
     receipt.toolCallId === continuation.toolCallId &&
     receipt === history.at(-1)
   ) {
-    return {
-      sessionId: continuation.sessionId,
-      contextKey,
-      prompt: [
-        {
-          type: "text" as const,
-          text: "Continue the outstanding task. This is the committed result of the Batty tool you just called, with its images below. Do not repeat the call to retrieve these images.",
-        },
-        ...deliveryFrame(anchor),
-        ...(await renderMessages([receipt])),
-      ],
-    };
+    const prompt = [
+      {
+        type: "text" as const,
+        text: "Continue the outstanding task. This is the committed result of the Batty tool you just called, with its images below. Do not repeat the call to retrieve these images.",
+      },
+      ...deliveryFrame(anchor),
+      ...(await renderMessages([receipt])),
+    ];
+    if (!requiresInputSteps(prompt))
+      return { sessionId: continuation.sessionId, contextKey, prompt };
   }
   if (
     previous?.externalSessionId &&
@@ -118,11 +118,9 @@ export async function externalPrompt(
     anchor?.externalSessionId === previous.externalSessionId &&
     anchor.timestamp === previous.timestamp
   ) {
-    return {
-      sessionId: previous.externalSessionId,
-      contextKey,
-      prompt: [...deliveryFrame(anchor), ...(await renderMessages(history.slice(last + 1)))],
-    };
+    const prompt = [...deliveryFrame(anchor), ...(await renderMessages(history.slice(last + 1)))];
+    if (!requiresInputSteps(prompt))
+      return { sessionId: previous.externalSessionId, contextKey, prompt };
   }
   return {
     contextKey,

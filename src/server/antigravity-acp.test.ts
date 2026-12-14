@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,6 +83,25 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       assert.equal(params.sessionId, sessionId);
       promptId = id;
       scenario = params.prompt[0].text;
+      if (scenario.startsWith("One Batty request")) {
+        const { execSync } = require("node:child_process");
+        assert.ok(!resumed);
+        assert.match(profile, /^hooks: \\["hooks.json"\\]$/m);
+        const cwd = join(".agents", "agents", "batty-mcp");
+        const hook = JSON.parse(readFileSync(join(cwd, "hooks.json"), "utf8"))["batty-input"];
+        const { injectSteps } = JSON.parse(execSync(hook.SessionStart[0].command, { cwd, encoding: "utf8" }));
+        const parts = injectSteps.map((step) => step.userMessage);
+        const mode = parts[0].slice(0, 4);
+        for (const [i, part] of parts.entries()) {
+          if (mode === "skip" && i === parts.length - 1) continue;
+          update("user_message_chunk", { content: { type: "text", text: mode === "edit" ? "changed" : part } });
+        }
+        const { createHash } = require("node:crypto");
+        const digest = createHash("sha256").update(parts.join("")).digest("hex");
+        const report = { digest, parts: parts.map((p) => Buffer.byteLength(p)), media: params.prompt.slice(1) };
+        update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(report) } });
+        return reply(promptId, { stopReason: "end_turn" });
+      }
       if (scenario === "crash") {
         const { spawn } = require("node:child_process");
         const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 2500); process.send('ready')"],
@@ -147,6 +167,60 @@ async function withFixture(
     await rm(cwd, { force: true, recursive: true });
   }
 }
+
+test.skipIf(process.platform === "win32")(
+  "one ACP turn reconstructs every frame, splitting only oversized frames on UTF-8 boundaries",
+  () =>
+    withFixture(async (base) => {
+      const first = "\n\n" + "æ".repeat(75_000);
+      const second = " " + "x".repeat(191_868) + "🦾" + "島".repeat(110_000);
+      const last = "\n\nLatest actual question Å\n ";
+      const media = ["AQID", "BAUG"].map((data) => ({
+        type: "image" as const,
+        mimeType: "image/png",
+        data,
+      }));
+      const seen: string[] = [];
+      await runAntigravityTurn({
+        ...base,
+        prompt: [
+          { type: "text", text: first },
+          media[0]!,
+          { type: "text", text: second },
+          media[1]!,
+          { type: "text", text: last },
+        ],
+        onText: (delta) => seen.push(delta),
+      });
+      expect(seen).toHaveLength(1);
+      const report = JSON.parse(seen[0]!);
+      expect(report.digest).toBe(
+        createHash("sha256")
+          .update(first + second + last)
+          .digest("hex"),
+      );
+      expect(report.media).toEqual(media);
+      expect(report.parts[0]).toBe(Buffer.byteLength(first));
+      expect(report.parts[1]).toBe(191_869);
+      expect(report.parts.every((n: number) => n + 130 <= 192_000)).toBe(true);
+    }),
+);
+
+test.skipIf(process.platform === "win32").each(["skip", "edit"])(
+  "rejects an incomplete AGY hook replay before publishing its response (%s)",
+  (mode) =>
+    withFixture(async (base) => {
+      const onText = vi.fn();
+      await expect(
+        runAntigravityTurn({
+          ...base,
+          prompt: [{ type: "text", text: mode + "å".repeat(100_000) }],
+          onText,
+        }),
+      ).rejects.toThrow(/Antigravity (changed an input step|received only)/);
+      expect(onText).not.toHaveBeenCalled();
+    }),
+);
 
 test.skipIf(process.platform === "win32")(
   "resumes a session with model, bridge, picture, permission and streaming",

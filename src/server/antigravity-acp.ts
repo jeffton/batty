@@ -4,6 +4,7 @@ import {
   initializeAntigravity,
 } from "./antigravity-config";
 import { AntigravityTransport, createAntigravityWorkspace } from "./antigravity-transport";
+import { antigravityInput } from "./antigravity-input";
 
 export type AntigravityPromptBlock =
   | { type: "text"; text: string }
@@ -56,7 +57,7 @@ export type AntigravityTurnOptions = {
   mcpServers?: readonly AntigravityMcpServer[];
   signal?: AbortSignal;
   allowTool?: (tool: AntigravityToolActivity) => boolean;
-  onSession?: (sessionId: string) => void | Promise<void>;
+  onSession?: (sessionId: string, requireInput: () => void) => void | Promise<void>;
   onText?: (text: string, kind: "message" | "thought") => void;
   onTool?: (activity: AntigravityToolActivity) => void;
   onUsage?: (usage: AntigravityUsage) => void;
@@ -68,7 +69,7 @@ type SessionUpdate = {
   sessionId: string;
   update:
     | {
-        sessionUpdate: "agent_message_chunk" | "agent_thought_chunk";
+        sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk";
         content: { type: string; text?: string };
       }
     | ({ sessionUpdate: "tool_call" | "tool_call_update" } & AntigravityToolActivity)
@@ -116,16 +117,21 @@ export async function runAntigravityTurn(
   options: AntigravityTurnOptions,
 ): Promise<AntigravityTurnResult> {
   options.signal?.throwIfAborted();
-  const workspace = await createAntigravityWorkspace(options.workspaceRoot);
+  const input = antigravityInput(options.prompt, options.sessionId);
+  const workspace = await createAntigravityWorkspace(options.workspaceRoot, input.steps);
   try {
     options.signal?.throwIfAborted();
-    return await runInWorkspace(options, workspace.cwd);
+    return await runInWorkspace(options, workspace.cwd, input);
   } finally {
     await workspace.close();
   }
 }
 
-async function runInWorkspace(options: AntigravityTurnOptions, cwd: string) {
+async function runInWorkspace(
+  options: AntigravityTurnOptions,
+  cwd: string,
+  input: ReturnType<typeof antigravityInput>,
+) {
   const { signal } = options;
   const mcpServers = options.mcpServers ?? [];
   const prefixes = mcpServers.map(({ name }) => `mcp_${name}_`);
@@ -152,7 +158,17 @@ async function runInWorkspace(options: AntigravityTurnOptions, cwd: string) {
       }
     } else if (message.method === "session/update") {
       const { sessionId, update } = message.params as SessionUpdate;
-      if (sessionId === activeSession) emitUpdate(update, options);
+      if (sessionId !== activeSession) return;
+      if (update.sessionUpdate === "user_message_chunk" && input.steps.length) {
+        input.accept(update.content.text ?? "");
+        return;
+      }
+      if (
+        update.sessionUpdate === "agent_message_chunk" ||
+        update.sessionUpdate === "agent_thought_chunk"
+      )
+        input.requireComplete();
+      emitUpdate(update, options);
     }
   });
 
@@ -189,7 +205,7 @@ async function runInWorkspace(options: AntigravityTurnOptions, cwd: string) {
       ? await resume(options.sessionId)
       : await transport.request<AntigravitySession>("session/new", workspace);
     const { sessionId } = session;
-    await options.onSession?.(sessionId);
+    await options.onSession?.(sessionId, input.requireComplete);
     signal?.throwIfAborted();
 
     if (options.modelId !== undefined)
@@ -200,8 +216,9 @@ async function runInWorkspace(options: AntigravityTurnOptions, cwd: string) {
     activeSession = sessionId;
     const promptResult = await transport.request<Omit<AntigravityTurnResult, "sessionId">>(
       "session/prompt",
-      { sessionId, prompt: options.prompt },
+      { sessionId, prompt: input.blocks },
     );
+    if (promptResult.stopReason !== "cancelled") input.requireComplete();
     result = { ...promptResult, sessionId };
   } finally {
     signal?.removeEventListener("abort", cancel);

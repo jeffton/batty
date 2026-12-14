@@ -82,6 +82,30 @@ test("resuming a native AGY session confirms the previous delivery without repla
   expect(withImage.sessionId).toBe("test-session");
   expect(withImage.prompt[1]).toEqual(resumed.prompt[0]);
   expect(withImage.prompt.at(-1)).toEqual(image);
+
+  const oversized = await externalPrompt(
+    [
+      system,
+      memory,
+      { ...answer, content: [call], stopReason: "toolUse" },
+      {
+        role: "toolResult",
+        toolName: "read",
+        toolCallId: call.id,
+        content: [{ type: "text", text: "å".repeat(100_000) }, image],
+        isError: false,
+        timestamp: 3,
+      },
+    ],
+    undefined,
+    model,
+    cwd,
+    undefined,
+    continuation,
+  );
+  expect(oversized.sessionId).toBeUndefined();
+  expect(oversized.prompt.at(-1)).toEqual(image);
+  expect(JSON.stringify(oversized.prompt)).toContain("original memory");
 });
 
 test("resume sends only new inputs and images; changed memory, workspace or intervening engine rehydrates current history", async () => {
@@ -96,16 +120,27 @@ test("resume sends only new inputs and images; changed memory, workspace or inte
     externalContextKey: past.contextKey,
     externalCwd: cwd,
   };
+  const image = { type: "image" as const, mimeType: "image/png", data: "AQID" };
   const upload: Message = {
     ...ask,
     role: "user",
-    content: [{ type: "image", mimeType: "image/png", data: "AQID" }],
+    content: [image],
   };
   const messages = [system, memory, answer, ask, upload];
   const next = await externalPrompt(messages, answer, model, cwd);
   expect(next.sessionId).toBe("test-session");
   expect(next.prompt.at(-1)).toEqual(upload.content[0]);
   expect(JSON.stringify(next.prompt)).not.toContain("previous answer");
+  const large = { ...ask, content: "x".repeat(192_000) + "actual question" };
+  const full = await externalPrompt([...messages, upload, large], answer, model, cwd);
+  expect(full.sessionId).toBeUndefined();
+  expect(full.prompt.filter((block) => block.type === "image")).toEqual([image, image]);
+  const frames = full.prompt.filter((block) => block.type === "text").map((b) => b.text);
+  expect(frames.join("")).toContain("previous answer");
+  expect(JSON.parse(frames.at(-3)!).content).toEqual([{ image: 1 }]);
+  expect(JSON.parse(frames.at(-2)!).content).toEqual([{ image: 2 }]);
+  expect(JSON.parse(frames.at(-1)!).content).toEqual([large.content]);
+
   for (const independent of [
     await externalPrompt(messages, answer, model, "/different"),
     await externalPrompt(messages, { ...answer, stopReason: "aborted" }, model, cwd),

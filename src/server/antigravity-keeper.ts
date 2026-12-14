@@ -100,6 +100,7 @@ async function runTurn(
     await bridge.close();
   }
 
+  let requireInput: () => void;
   const bridge = await startExternalMcpBridge(tools, async (name, args, toolSignal, deliver) => {
     const id = String(++toolId);
     activeCalls.add(id);
@@ -121,6 +122,7 @@ async function runTurn(
     try {
       checkStop();
       signal.throwIfAborted();
+      requireInput();
       emit({ type: "tool", id, name, args });
       const reply = await waitForReply(
         join(directory, keeperToolReplyName(id)),
@@ -155,7 +157,10 @@ async function runTurn(
       mcpServers: [bridge.mcpServer],
       signal,
       allowTool: ({ name }) => name !== undefined && permissions.has(name),
-      onSession: progress,
+      onSession: (_, verify) => {
+        requireInput = verify;
+        progress();
+      },
       onTool: progress,
       onText: (delta, kind) => {
         progress();

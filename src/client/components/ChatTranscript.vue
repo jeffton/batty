@@ -252,8 +252,12 @@ defineExpose({
 }
 
 .transcript__item--rewound {
-  --rewind-outline-style: dashed;
+  --rewind-decoration: "";
   opacity: 0.78;
+}
+
+.transcript__item--rewound :deep(.reply-actions) {
+  translate: -1px 1px;
 }
 
 .transcript__item--rewound:not(:focus-within) :deep(a) {

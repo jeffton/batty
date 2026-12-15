@@ -675,7 +675,8 @@ async function copyAssistantMarkdown(): Promise<void> {
   min-width: 0;
 }
 
-.message--user::before {
+.message--user::before,
+.message--user::after {
   right: calc(-1 * (var(--safe-area-right) + 0.8rem));
 }
 
@@ -688,7 +689,8 @@ async function copyAssistantMarkdown(): Promise<void> {
   color: var(--color-text);
 }
 
-.message__segment--bubble::before {
+.message__segment--bubble::before,
+.message__segment--bubble::after {
   left: calc(-1 * (var(--safe-area-left) + 0.8rem));
 }
 
@@ -697,27 +699,76 @@ async function copyAssistantMarkdown(): Promise<void> {
   color: var(--color-error);
 }
 
-.message--user::before,
-.message__segment--bubble::before,
-.message__system-bubble,
-.message--bashExecution :deep(.code-block),
-.message :deep(.tool-call) {
-  outline: 1px var(--rewind-outline-style, none)
-    var(--rewind-outline-color, var(--color-text-muted));
-  outline-offset: -1px;
-}
-
-.message--user::before {
-  --rewind-outline-color: var(--color-link);
-}
-
-.message__segment--error::before {
-  --rewind-outline-color: var(--color-error);
-}
-
 .message__system-bubble,
 .message :deep(.tool-call) {
-  --rewind-outline-color: var(--color-info);
+  position: relative;
+}
+
+.message--user::after,
+.message__segment--bubble::after,
+.message__system-bubble::after,
+.message--bashExecution::after,
+.message :deep(.tool-call::after) {
+  --rewind-dash: var(--rewind-ink, var(--color-text-muted)) 0 8px, transparent 8px 12px;
+  --rewind-horizontal: repeating-linear-gradient(
+    var(--rewind-direction, to right),
+    var(--rewind-dash)
+  );
+  --rewind-vertical: repeating-linear-gradient(var(--rewind-dash));
+  content: var(--rewind-decoration, none);
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1px solid transparent;
+  border-left-width: var(--rewind-left, 1px);
+  border-right-width: var(--rewind-right, 1px);
+  border-radius: inherit;
+  background:
+    var(--rewind-horizontal) top / 100% 0.5rem,
+    var(--rewind-horizontal) bottom / 100% 0.5rem,
+    var(--rewind-vertical) left / 0.5rem 100%,
+    var(--rewind-vertical) right / 0.5rem 100%;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+  mask:
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.message--user::after {
+  --rewind-ink: var(--color-link);
+  --rewind-right: 0;
+  left: 0;
+}
+
+.message__segment--bubble::after {
+  --rewind-direction: to left;
+  --rewind-left: 0;
+  right: 0;
+}
+
+.message__system-bubble::after,
+.message--bashExecution::after,
+.message :deep(.tool-call::after) {
+  left: 0;
+  right: 0;
+}
+
+.message__segment--error::after {
+  --rewind-ink: var(--color-error);
+}
+
+.message__system-bubble::after,
+.message :deep(.tool-call::after) {
+  --rewind-ink: var(--color-info);
+}
+
+.message :deep(.tool-call::after) {
+  --rewind-left: 0;
+  --rewind-right: 0;
 }
 
 .message__text {

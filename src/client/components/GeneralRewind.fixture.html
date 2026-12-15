@@ -27,6 +27,7 @@
       });
       const attachment = reply(6, "", {
         blocks: [],
+        fileChanges: [{ path: "report.txt", patch: "" }],
         sentFiles: [
           {
             id: "file-1",
@@ -45,13 +46,22 @@
         reply(4, "Tests passed.", {
           blocks: [
             { type: "thinking", thinking: "Working through logs." },
+            { type: "toolCall", id: "test-run", name: "bash", arguments: { command: "pnpm test" } },
             { type: "text", text: "Tests passed." },
           ],
         }),
         user(5, "Give me the file"),
         attachment,
-        user(7, "Yes 😄"),
-        reply(8, "All done."),
+        user(7, "Can I see the chart?"),
+        reply(8, "", {
+          blocks: [
+            {
+              type: "image",
+              name: "Build chart",
+              url: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240"><rect width="320" height="240" fill="#334155"/><path d="M25 181h270M43 198V31" stroke="#94a3b8"/><path d="M44 162l59-28 62 12 51-60 62-35" stroke="#7dd3fc" fill="none" stroke-width="5"/></svg>')}`,
+            },
+          ],
+        }),
         user(9, "Thanks"),
         reply(10, "You're welcome."),
         user(11, "Next question"),

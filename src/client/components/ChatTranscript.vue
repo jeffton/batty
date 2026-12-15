@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown } from "@lucide/vue";
+import { ArrowDown, Rewind } from "@lucide/vue";
 import { Virtualizer } from "virtua/vue";
 import { ref } from "vue";
 import ChatMessage from "@/client/components/ChatMessage.vue";
@@ -109,13 +109,15 @@ defineExpose({
                   displayEntry.detailsToggle.rewind &&
                   canRewind(displayEntry.entry.message)
                 "
-                #reply-extra
+                #reply-leading
               >
                 <button
                   type="button"
-                  class="chrome-button transcript__rewind"
+                  class="message__reply-action transcript__rewind"
+                  aria-haspopup="dialog"
                   @click="selectRewind(displayEntry.entry.message)"
                 >
+                  <Rewind :size="16" aria-hidden="true" />
                   Rewind to this reply
                 </button>
               </template>
@@ -156,13 +158,15 @@ defineExpose({
                 displayEntry.detailsToggle.rewind &&
                 canRewind(displayEntry.entry.message)
               "
-              #reply-extra
+              #reply-leading
             >
               <button
                 type="button"
-                class="chrome-button transcript__rewind"
+                class="message__reply-action transcript__rewind"
+                aria-haspopup="dialog"
                 @click="selectRewind(displayEntry.entry.message)"
               >
+                <Rewind :size="16" aria-hidden="true" />
                 Rewind to this reply
               </button>
             </template>
@@ -217,9 +221,7 @@ defineExpose({
 }
 
 .transcript__rewind {
-  display: block;
-  min-height: 44px;
-  margin-top: 0.6rem;
+  margin-bottom: 0.45rem;
 }
 
 .transcript__run-failure {

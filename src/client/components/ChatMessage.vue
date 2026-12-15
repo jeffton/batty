@@ -452,6 +452,7 @@ async function copyAssistantMarkdown(): Promise<void> {
           >
             <slot name="assistant-actions" />
           </ReplyActions>
+          <slot v-if="segmentIndex === replySegmentIndex" name="reply-leading" />
 
           <template
             v-for="(block, blockIndex) in segment.blocks"
@@ -511,7 +512,6 @@ async function copyAssistantMarkdown(): Promise<void> {
               :files="fileChanges"
             />
           </div>
-          <slot v-if="segmentIndex === replySegmentIndex" name="reply-extra" />
         </div>
       </template>
 
@@ -522,6 +522,7 @@ async function copyAssistantMarkdown(): Promise<void> {
         <ReplyActions :copied="copied" @copy="copyAssistantMarkdown">
           <slot name="assistant-actions" />
         </ReplyActions>
+        <slot name="reply-leading" />
         <AttachedFilesList v-if="attachedFiles.length > 0" :files="attachedFiles" />
         <SharedSitesList
           v-if="sharedSites.length > 0"
@@ -543,7 +544,6 @@ async function copyAssistantMarkdown(): Promise<void> {
           :popover-id="diffPopoverId"
           :files="fileChanges"
         />
-        <slot name="reply-extra" />
       </div>
 
       <template v-if="showAssistantErrorBubble && assistantErrorText">
@@ -814,7 +814,8 @@ async function copyAssistantMarkdown(): Promise<void> {
 }
 
 .message__diff-button,
-.message__notice-btn {
+.message__notice-btn,
+:slotted(.message__reply-action) {
   justify-self: start;
   display: inline-flex;
   align-items: center;
@@ -841,7 +842,8 @@ async function copyAssistantMarkdown(): Promise<void> {
 }
 
 .message__diff-button:focus-visible,
-.message__notice-btn:focus-visible {
+.message__notice-btn:focus-visible,
+:slotted(.message__reply-action:focus-visible) {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
@@ -849,6 +851,7 @@ async function copyAssistantMarkdown(): Promise<void> {
 @media (hover: hover) {
   .message__diff-button:hover,
   .message__notice-btn:hover,
+  :slotted(.message__reply-action:hover),
   .message__notice-sites :deep(.shared-sites__open:hover) {
     background: color-mix(in srgb, var(--color-bg-inline-code) 90%, currentColor);
   }

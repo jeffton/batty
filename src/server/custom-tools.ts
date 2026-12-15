@@ -41,7 +41,15 @@ function countLines(text: string): number {
     return 0;
   }
 
-  return normalizeLineEndings(text).split("\n").length;
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\n") count++;
+    if (text[i] === "\r") {
+      count++;
+      if (text[i + 1] === "\n") i++;
+    }
+  }
+  return count;
 }
 
 function truncateText(
@@ -50,7 +58,9 @@ function truncateText(
   maxBytes: number,
   direction: ToolOutputTruncationDirection,
 ): string {
-  const normalizedText = normalizeLineEndings(text);
+  // A CRLF pair can collapse to one byte. Only normalize the possible preview.
+  const preview = direction === "head" ? text.slice(0, maxBytes * 2) : text.slice(-maxBytes * 2);
+  const normalizedText = normalizeLineEndings(preview);
   const lines = normalizedText.split("\n");
   const selectedLines =
     lines.length <= maxLines
@@ -244,21 +254,24 @@ export function createWebSearchTool(config: AppConfig): ToolDefinition<typeof We
       'Use action="search" with query for web search.',
       'Use action="content" with url to extract readable markdown from a specific page.',
       "Set includeContent=true when you need the actual page text for the search results.",
-      "In codemode, web_search returns an object: search has action, query, count, country, freshness?, includeContent and results[{title, link, snippet, age, content?}]; content has action, url and content. Page content is complete, including error or challenge text; only the model-facing text is truncated.",
+      "In codemode, web_search returns an object: search has action, query, count, country, freshness?, includeContent and results[{title, link, snippet, age, content?}]; content has action, url and content. Pages over 5 MiB after decompression (25 MiB for PDFs) return an explicit error in content. Accepted pages retain full extracted text in scripts.",
       "Large outputs are truncated and written to a temp file; use the read tool on the reported path when you need the full content.",
     ],
     parameters: WebSearchToolSchema,
-    execute: async (toolCallId, params) => {
-      const result = await runWebSearch({
-        apiKey: config.braveSearchKey ?? "",
-        action: params.action,
-        query: params.query,
-        url: params.url,
-        count: params.count,
-        includeContent: params.includeContent,
-        country: params.country,
-        freshness: params.freshness,
-      });
+    execute: async (toolCallId, params, signal) => {
+      const result = await runWebSearch(
+        {
+          apiKey: config.braveSearchKey ?? "",
+          action: params.action,
+          query: params.query,
+          url: params.url,
+          count: params.count,
+          includeContent: params.includeContent,
+          country: params.country,
+          freshness: params.freshness,
+        },
+        signal,
+      );
       const output = await spillToolOutputToTempFile(
         "web-search-output",
         toolCallId,

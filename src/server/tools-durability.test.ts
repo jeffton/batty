@@ -4,6 +4,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { once } from "node:events";
@@ -341,6 +343,51 @@ describe("durable tool bridge", () => {
     const result = await run("return await tools.delegate({});");
     expect(result.isError).toBe(false);
     expect(cancelled).toBe(true);
+  });
+
+  it("replays an interrupted nested web request once and commits its explicit size error", async () => {
+    const { config, harness, main, faux, reopen } = await fixture(true);
+    config.braveSearchKey = "fixture";
+    const started = Promise.withResolvers<void>();
+    let requests = 0;
+    const server = createServer((_, response) => {
+      requests++;
+      response.setHeader("Content-Type", "text/html");
+      if (requests === 1) {
+        response.write("interrupted", () => started.resolve());
+      } else {
+        response.setHeader("Content-Length", 18_400_000);
+        response.flushHeaders();
+      }
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    cleanups.push(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const code = `return (await tools.web_search({action:"content",url:"${url}"})).content;`;
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxText("done")]),
+    ]);
+    const ctx = BACKGROUND_CONTEXT;
+    const submission = await main.submit({ type: "input", content: "fetch page" }, ctx);
+    harness.resume();
+    await started.promise;
+    const restarted = await reopen();
+    const recovered = await restarted.harness.submission(submission.id, ctx);
+    expect((await recovered!.wait(ctx)).status).toBe("done");
+    const messages = (await restarted.main.context(ctx)).messages;
+    expect(messages.find((message) => message.role === "toolResult")).toMatchObject({
+      content: [{ type: "text", text: "Error: Page exceeds the 5 MiB size limit" }],
+    });
+    const again = await reopen();
+    expect((await (await again.harness.submission(submission.id, ctx))!.wait(ctx)).status).toBe(
+      "done",
+    );
+    expect(requests).toBe(2);
   });
 
   it("abandons nested work when an unsafe caller is interrupted by restart", async () => {

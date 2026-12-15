@@ -304,7 +304,9 @@ This breaks scripts expecting an image object from `read`: remove `image(await t
 
 ## Web search in codemode
 
-`tools.web_search` returns structured data, not formatted text. Search returns `{ action, query, count, country, freshness?, includeContent, results }`, with `{ title, link, snippet, age, content? }` per result. Content extraction returns `{ action, url, content }`. Page content includes existing error/challenge text and is not truncated in scripts. Model-facing text keeps its output limit and full-text file.
+`tools.web_search` returns structured data, not formatted text. Search returns `{ action, query, count, country, freshness?, includeContent, results }`, with `{ title, link, snippet, age, content? }` per result. Content extraction returns `{ action, url, content }`. Scripts receive the complete extracted text or a page-specific error in `content`, so a failed page does not discard other results. Model-facing text keeps its output limit and full-text file.
+
+Batty stops reading at 5 MiB per decompressed page or Brave response (25 MiB for PDFs). Chromium checks rendered text or markup before sending it to Batty. Extracted Markdown has the same 5 MiB limit. Decoding and parsing run in disposable workers, two at a time, with 15 seconds per extraction. Cancelling a tool stops its fetch and worker. Pi Durable can replay an interrupted search under the same limits.
 
 This is a breaking return-type change for scripts expecting a string.
 

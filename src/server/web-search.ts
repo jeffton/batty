@@ -1,9 +1,6 @@
-import { Worker } from "node:worker_threads";
-import { Readability } from "@mozilla/readability";
-import { JSDOM } from "jsdom";
 import type { Browser } from "patchright";
-import TurndownService from "turndown";
-import { gfm } from "turndown-plugin-gfm";
+import { runWorker } from "./run-worker";
+import type { WebParserJob } from "./web-parser";
 import {
   discardSharedBrowser,
   getSharedBrowser,
@@ -14,78 +11,20 @@ import {
 const PAGE_FETCH_TIMEOUT_MS = 15_000;
 const BROWSER_SETTLE_TIMEOUT_MS = 3_000;
 const BROWSER_FALLBACK_CONCURRENCY = 2;
-const PDF_EXTRACTION_CONCURRENCY = 2;
+const EXTRACTION_CONCURRENCY = 2;
+const EXTRACTION_TIMEOUT_MS = 15_000;
+const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
-const MAX_PDF_PAGES = 250;
-const MAX_PDF_IMAGE_PIXELS = 16_777_216;
-const MAX_PDF_TEXT_CHARACTERS = 2_000_000;
-const PDF_EXTRACTION_TIMEOUT_MS = 15_000;
-const PDF_WORKER_SOURCE = String.raw`
-const { parentPort, workerData } = require("node:worker_threads");
+const PAGE_TOO_LARGE = `Page exceeds the ${MAX_PAGE_BYTES / 1024 / 1024} MiB size limit`;
+const parserUrl = new URL(
+  import.meta.url.endsWith(".ts") ? "./web-parser.ts" : "./web-parser.mjs",
+  import.meta.url,
+);
 
-(async () => {
-  const { getDocumentProxy } = await import("unpdf");
-  const pdf = await getDocumentProxy(new Uint8Array(workerData.data), {
-    maxImageSize: workerData.maxImagePixels,
-    verbosity: 0,
-  });
-  try {
-    if (pdf.numPages > workerData.maxPages) {
-      throw new Error("PDF exceeds the " + workerData.maxPages + "-page limit");
-    }
-
-    let text = "";
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-      const page = await pdf.getPage(pageNumber);
-      const content = await page.getTextContent();
-      for (const item of content.items) {
-        if (item.str == null) continue;
-        text += item.str + (item.hasEOL ? "\n" : "");
-        if (text.length > workerData.maxTextCharacters) {
-          throw new Error(
-            "PDF text exceeds the " + workerData.maxTextCharacters + "-character limit",
-          );
-        }
-      }
-      if (pageNumber < pdf.numPages) text += "\n";
-    }
-
-    text = text
-      .replace(/[^\S\n]+/g, " ")
-      .replace(/ ?\n ?/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-    parentPort.postMessage({ ok: true, text: text || "Could not extract text from this PDF." });
-  } finally {
-    await pdf.loadingTask.destroy();
-  }
-})().catch((error) => {
-  parentPort.postMessage({
-    ok: false,
-    error: error instanceof Error ? error.message : String(error),
-  });
-});
-`;
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const DEFAULT_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 const DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9";
-type PageFetchResult =
-  | {
-      ok: true;
-      body: string;
-      contentType?: string;
-      finalUrl: string;
-      status?: number;
-      statusText?: string;
-    }
-  | {
-      ok: false;
-      finalUrl: string;
-      status?: number;
-      statusText?: string;
-      error?: string;
-    };
 
 export interface WebSearchOptions {
   apiKey: string;
@@ -125,87 +64,6 @@ export function resetWebSearchStateForTests(): void {
   resetSharedBrowserStateForTests();
 }
 
-function htmlToMarkdown(html: string): string {
-  const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
-  turndown.use(gfm);
-  turndown.addRule("removeEmptyLinks", {
-    filter: (node: Node) => node.nodeName === "A" && !node.textContent?.trim(),
-    replacement: () => "",
-  });
-  return turndown
-    .turndown(html)
-    .replace(/\[\\?\[\s*\\?\]\]\([^)]*\)/g, "")
-    .replace(/ +/g, " ")
-    .replace(/\s+,/g, ",")
-    .replace(/\s+\./g, ".")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-class ArticleReadability extends Readability<HTMLElement> {
-  // Readability 0.6 removes the first fuzzy title match anywhere in the body.
-  // Keep those headings and deduplicate only a leading exact match below.
-  _headerDuplicatesTitle(): boolean {
-    return false;
-  }
-}
-
-function normalizeHeading(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
-function removeLeadingTitle(content: HTMLElement, title: string): void {
-  const heading = content.querySelector("h1, h2");
-  if (!heading || normalizeHeading(heading.textContent) !== normalizeHeading(title)) return;
-
-  const beforeHeading = content.ownerDocument.createRange();
-  beforeHeading.selectNodeContents(content);
-  beforeHeading.setEndBefore(heading);
-  if (!beforeHeading.toString().trim()) heading.remove();
-}
-
-function extractReadableContent(html: string, url: string): string {
-  const dom = new JSDOM(html, { url });
-  const article = new ArticleReadability(dom.window.document, {
-    serializer: (node) => node as HTMLElement,
-  }).parse();
-
-  if (article?.content) {
-    if (article.title) removeLeadingTitle(article.content, article.title);
-    const title = article.title ? `# ${article.title}\n\n` : "";
-    return `${title}${htmlToMarkdown(article.content.innerHTML)}`.trim();
-  }
-
-  const fallbackDoc = new JSDOM(html, { url });
-  const body = fallbackDoc.window.document;
-  body
-    .querySelectorAll("script, style, noscript, nav, header, footer, aside")
-    .forEach((el: Element) => el.remove());
-
-  const title = body.querySelector("title")?.textContent?.trim();
-  const main = body.querySelector("main, article, [role='main'], .content, #content") || body.body;
-  const text = main?.innerHTML || "";
-  if (text.trim().length > 100) {
-    const heading = title ? `# ${title}\n\n` : "";
-    return `${heading}${htmlToMarkdown(text)}`.trim();
-  }
-
-  return "Could not extract readable content from this page.";
-}
-
-function isUsefulContent(content: string): boolean {
-  if (
-    content === "Could not extract readable content from this page." ||
-    content.startsWith("Error:") ||
-    content.startsWith("(HTTP ")
-  ) {
-    return false;
-  }
-
-  const withoutHeading = content.replace(/^# .*\n+/, "").trim();
-  return withoutHeading.length >= 40;
-}
-
 function getMediaType(contentType: string | undefined): string | undefined {
   return contentType?.split(";", 1)[0]?.trim().toLowerCase() || undefined;
 }
@@ -243,27 +101,27 @@ function formatUnsupportedContentType(contentType: string | undefined): string {
   return `(Unsupported content type: ${getMediaType(contentType) ?? "unknown"})`;
 }
 
-function formatPdfExtractionFailure(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return `Error: Failed to extract PDF content: ${message}`;
+function errorMessage(error: unknown): string {
+  return error && typeof error === "object" && "message" in error
+    ? String(error.message)
+    : String(error);
 }
 
-function assertPdfContentLength(contentLength: string | undefined): void {
-  if (contentLength && Number(contentLength) > MAX_PDF_BYTES) {
-    throw new Error(`PDF exceeds the ${MAX_PDF_BYTES / 1024 / 1024} MB size limit`);
-  }
-}
-
-async function readPdfResponse(response: Response): Promise<Uint8Array> {
+async function readBody(response: Response, pdf = false): Promise<Uint8Array<ArrayBuffer>> {
   if (!response.body) {
-    throw new Error("PDF response has no body");
+    if (pdf) throw new Error("PDF response has no body");
+    return new Uint8Array();
   }
-
-  try {
-    assertPdfContentLength(response.headers.get("content-length") || undefined);
-  } catch (error) {
+  const limit = pdf ? MAX_PDF_BYTES : MAX_PAGE_BYTES;
+  const tooLarge = pdf
+    ? `PDF exceeds the ${MAX_PDF_BYTES / 1024 / 1024} MiB size limit`
+    : PAGE_TOO_LARGE;
+  if (
+    !response.headers.has("content-encoding") &&
+    Number(response.headers.get("content-length")) > limit
+  ) {
     await response.body.cancel();
-    throw error;
+    throw new Error(tooLarge);
   }
 
   const reader = response.body.getReader();
@@ -276,9 +134,9 @@ async function readPdfResponse(response: Response): Promise<Uint8Array> {
     }
 
     byteLength += value.byteLength;
-    if (byteLength > MAX_PDF_BYTES) {
+    if (byteLength > limit) {
       await reader.cancel();
-      throw new Error(`PDF exceeds the ${MAX_PDF_BYTES / 1024 / 1024} MB size limit`);
+      throw new Error(tooLarge);
     }
     chunks.push(value);
   }
@@ -292,202 +150,87 @@ async function readPdfResponse(response: Response): Promise<Uint8Array> {
   return data;
 }
 
-function extractContent(result: Extract<PageFetchResult, { ok: true }>): string {
-  if (isHtmlContentType(result.contentType)) {
-    return extractReadableContent(result.body, result.finalUrl);
-  }
-
-  return result.body;
-}
-
-function shouldUseBrowserFallback(result: PageFetchResult, content?: string): boolean {
-  if (!result.ok) {
-    return result.status === 401 || result.status === 403 || result.status === 429;
-  }
-
-  if (!isHtmlContentType(result.contentType)) {
-    return false;
-  }
-
-  return !isUsefulContent(content ?? "");
-}
-
-function formatFetchFailure(result: PageFetchResult): string {
-  if (typeof result.status === "number") {
-    return `(HTTP ${result.status}: ${result.statusText || "Unknown"})`;
-  }
-
-  if (!result.ok) {
-    return `Error: ${result.error || "Unknown fetch failure"}`;
-  }
-
-  return "Error: Unknown fetch failure";
-}
-
-function formatFallbackFailure(
-  httpResult: PageFetchResult,
-  browserResult: PageFetchResult,
-): string {
-  return `${formatFetchFailure(httpResult)}\nBrowser fallback failed: ${formatFetchFailure(browserResult)}`;
-}
-
-async function fetchPageViaHttp(url: string): Promise<PageFetchResult> {
-  try {
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": DEFAULT_USER_AGENT,
-        Accept: DEFAULT_ACCEPT,
-        "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
-      },
-      signal: AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        finalUrl: response.url || url,
-        status: response.status,
-        statusText: response.statusText,
+function createConcurrencyLimiter(limit: number) {
+  let active = 0;
+  const queue = new Set<() => void>();
+  return async <T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> => {
+    signal.throwIfAborted();
+    if (active >= limit) {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      const cancel = () => {
+        if (queue.delete(resolve)) reject(signal.reason);
       };
-    }
-
-    const contentType = response.headers.get("content-type") || undefined;
-    let body: string;
-    if (isPdfContentType(contentType)) {
+      queue.add(resolve);
+      signal.addEventListener("abort", cancel, { once: true });
       try {
-        body = await extractPdfContent(await readPdfResponse(response));
-      } catch (error) {
-        body = formatPdfExtractionFailure(error);
+        await promise;
+      } finally {
+        signal.removeEventListener("abort", cancel);
       }
     } else {
-      body = isTextContentType(contentType)
-        ? await response.text()
-        : formatUnsupportedContentType(contentType);
+      active++;
     }
-
-    return {
-      ok: true,
-      body,
-      contentType,
-      finalUrl: response.url || url,
-      status: response.status,
-      statusText: response.statusText,
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      finalUrl: url,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
-
-function createConcurrencyLimiter(limit: number): <T>(task: () => Promise<T>) => Promise<T> {
-  let activeCount = 0;
-  const queue: Array<() => void> = [];
-
-  const runNext = () => {
-    if (activeCount >= limit) {
-      return;
-    }
-
-    const next = queue.shift();
-    if (!next) {
-      return;
-    }
-
-    activeCount += 1;
-    next();
-  };
-
-  return async <T>(task: () => Promise<T>): Promise<T> => {
-    await new Promise<void>((resolve) => {
-      queue.push(resolve);
-      runNext();
-    });
 
     try {
+      signal.throwIfAborted();
       return await task();
     } finally {
-      activeCount -= 1;
-      runNext();
+      const next = queue.values().next().value;
+      if (next) {
+        queue.delete(next);
+        next();
+      } else active--;
     }
   };
 }
 
 const withBrowserFallbackSlot = createConcurrencyLimiter(BROWSER_FALLBACK_CONCURRENCY);
-const withPdfExtractionSlot = createConcurrencyLimiter(PDF_EXTRACTION_CONCURRENCY);
+const withExtractionSlot = createConcurrencyLimiter(EXTRACTION_CONCURRENCY);
 
-async function extractPdfContent(data: Uint8Array): Promise<string> {
-  if (data.byteLength > MAX_PDF_BYTES) {
-    throw new Error(`PDF exceeds the ${MAX_PDF_BYTES / 1024 / 1024} MB size limit`);
-  }
+type ParserResult<J extends WebParserJob> = J["kind"] extends "brave"
+  ? WebSearchResultItem[]
+  : J["kind"] extends "html"
+    ? string | null
+    : string;
 
-  return withPdfExtractionSlot(
-    () =>
-      new Promise<string>((resolve, reject) => {
-        const worker = new Worker(PDF_WORKER_SOURCE, {
-          eval: true,
-          workerData: {
-            data: data.buffer,
-            maxImagePixels: MAX_PDF_IMAGE_PIXELS,
-            maxPages: MAX_PDF_PAGES,
-            maxTextCharacters: MAX_PDF_TEXT_CHARACTERS,
-          },
-          transferList: [data.buffer as ArrayBuffer],
+function parse<J extends WebParserJob>(job: J, signal: AbortSignal): Promise<ParserResult<J>> {
+  return withExtractionSlot(signal, async () => {
+    const timeout = AbortSignal.timeout(EXTRACTION_TIMEOUT_MS);
+    try {
+      return await runWorker<ParserResult<J>>(
+        parserUrl,
+        {
+          workerData: job,
+          transferList: typeof job.data === "string" ? [] : [job.data.buffer],
           resourceLimits: {
             maxOldGenerationSizeMb: 192,
             maxYoungGenerationSizeMb: 32,
             stackSizeMb: 4,
           },
-        });
-        let settling = false;
-        const settle = async (result: { text: string } | { error: Error }) => {
-          if (settling) {
-            return;
-          }
-          settling = true;
-          clearTimeout(timeout);
-          worker.removeAllListeners();
-          await worker.terminate().catch(() => {});
-          if ("text" in result) {
-            resolve(result.text);
-          } else {
-            reject(result.error);
-          }
-        };
-        const timeout = setTimeout(() => {
-          void settle({ error: new Error("PDF text extraction timed out") });
-        }, PDF_EXTRACTION_TIMEOUT_MS);
-
-        worker.once(
-          "message",
-          (message: { ok: true; text: string } | { ok: false; error: string }) => {
-            void settle(message.ok ? { text: message.text } : { error: new Error(message.error) });
-          },
+        },
+        AbortSignal.any([signal, timeout]),
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      if (timeout.aborted)
+        throw new Error(
+          `${job.kind.toUpperCase()} extraction timed out after ${EXTRACTION_TIMEOUT_MS / 1000}s`,
         );
-        worker.once("error", (error) => {
-          void settle({ error: error instanceof Error ? error : new Error(String(error)) });
-        });
-        worker.once("exit", (code) => {
-          void settle({
-            error: new Error(`PDF extraction worker exited without a result (code ${code})`),
-          });
-        });
-      }),
-  );
+      throw error;
+    }
+  });
 }
 
-async function fetchPageViaBrowser(url: string): Promise<PageFetchResult> {
-  return withBrowserFallbackSlot(async () => {
-    let lastError: unknown;
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+async function fetchPageViaBrowser(url: string, signal: AbortSignal): Promise<string> {
+  return withBrowserFallbackSlot(signal, async () => {
+    for (let attempt = 0; ; attempt++) {
       let browser: Browser | undefined;
       let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
-
+      const close = () => void context?.close().catch(() => {});
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]);
       try {
         browser = await getSharedBrowser();
+        deadline.throwIfAborted();
         context = await browser.newContext({
           userAgent: DEFAULT_USER_AGENT,
           locale: "en-US",
@@ -496,6 +239,8 @@ async function fetchPageViaBrowser(url: string): Promise<PageFetchResult> {
             "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
           },
         });
+        deadline.throwIfAborted();
+        deadline.addEventListener("abort", close, { once: true });
 
         const page = await context.newPage();
         page.setDefaultNavigationTimeout(PAGE_FETCH_TIMEOUT_MS);
@@ -513,78 +258,96 @@ async function fetchPageViaBrowser(url: string): Promise<PageFetchResult> {
 
         const response = await page.goto(url, { waitUntil: "domcontentloaded" });
         const contentType = response?.headers()["content-type"];
-        let body: string;
-        if (isPdfContentType(contentType) && response) {
-          body = "Error: PDF text extraction is unavailable through the browser fallback";
-        } else {
-          await page
-            .waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS })
-            .catch(() => {});
-          await page.waitForTimeout(250);
-          body = isHtmlContentType(contentType)
-            ? await page.content()
-            : isTextContentType(contentType)
-              ? await (response?.text() ?? page.content())
-              : formatUnsupportedContentType(contentType);
-        }
 
-        return {
-          ok: true,
-          body,
-          contentType,
-          finalUrl: page.url(),
-          status: response?.status(),
-          statusText: response?.statusText(),
-        };
+        if (isPdfContentType(contentType)) {
+          return "Error: PDF text extraction is unavailable through the browser fallback";
+        }
+        if (!isTextContentType(contentType)) return formatUnsupportedContentType(contentType);
+        await page
+          .waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS })
+          .catch(() => {});
+        await page.waitForTimeout(250);
+        const html = isHtmlContentType(contentType);
+        const body = await page.evaluate(
+          ({ html, limit }) => {
+            const value = html ? document.documentElement.outerHTML : document.body.textContent;
+            return value.length > limit || new TextEncoder().encode(value).length > limit
+              ? null
+              : value;
+          },
+          { html, limit: MAX_PAGE_BYTES },
+        );
+        if (body === null) throw new Error(PAGE_TOO_LARGE);
+        if (!html) return body;
+        const content = await parse(
+          { kind: "html", data: body, maxBytes: MAX_PAGE_BYTES, url: page.url() },
+          deadline,
+        );
+        if (content === null) throw new Error("Unusable rendered content");
+        return content;
       } catch (error) {
-        lastError = error;
-        const browserClosed = browser ? !browser.isConnected() : false;
-        if (attempt === 0 && (browserClosed || isClosedBrowserError(error))) {
+        deadline.throwIfAborted();
+        if (attempt === 0 && ((browser && !browser.isConnected()) || isClosedBrowserError(error))) {
           if (browser) await discardSharedBrowser(browser);
           continue;
         }
-        break;
+        throw error;
       } finally {
+        deadline.removeEventListener("abort", close);
         await context?.close().catch(() => {});
       }
     }
-
-    return {
-      ok: false,
-      finalUrl: url,
-      error: lastError instanceof Error ? lastError.message : String(lastError),
-    };
   });
 }
 
-async function fetchPageContent(url: string): Promise<string> {
-  const httpResult = await fetchPageViaHttp(url);
-  if (httpResult.ok) {
-    const content = extractContent(httpResult);
-    if (!shouldUseBrowserFallback(httpResult, content)) {
-      return content;
-    }
-  } else if (!shouldUseBrowserFallback(httpResult)) {
-    return formatFetchFailure(httpResult);
-  }
-
-  const browserResult = await fetchPageViaBrowser(url);
-  if (!browserResult.ok) {
-    return formatFallbackFailure(httpResult, browserResult);
-  }
-
-  const browserContent = extractContent(browserResult);
-  if (isHtmlContentType(browserResult.contentType) && !isUsefulContent(browserContent)) {
-    return formatFallbackFailure(httpResult, {
-      ok: false,
-      finalUrl: browserResult.finalUrl,
-      status: browserResult.status,
-      statusText: browserResult.statusText || "Unusable rendered content",
-      error: "Unusable rendered content",
+async function fetchPageContent(url: string, signal: AbortSignal): Promise<string> {
+  let browserReason: string;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": DEFAULT_USER_AGENT,
+        Accept: DEFAULT_ACCEPT,
+        "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
+      },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]),
     });
+
+    const contentType = response.headers.get("content-type") ?? undefined;
+    if (!response.ok) {
+      await response.body?.cancel();
+      browserReason = `(HTTP ${response.status}: ${response.statusText || "Unknown"})`;
+      if (![401, 403, 429].includes(response.status)) return browserReason;
+    } else if (isPdfContentType(contentType)) {
+      try {
+        return await parse({ kind: "pdf", data: await readBody(response, true) }, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        return `Error: Failed to extract PDF content: ${errorMessage(error)}`;
+      }
+    } else if (isTextContentType(contentType)) {
+      const data = await readBody(response);
+      if (!isHtmlContentType(contentType)) return await parse({ kind: "text", data }, signal);
+      const content = await parse(
+        { kind: "html", data, url: response.url || url, maxBytes: MAX_PAGE_BYTES },
+        signal,
+      );
+      if (content !== null) return content;
+      browserReason = "Could not extract readable content from this page.";
+    } else {
+      await response.body?.cancel();
+      return formatUnsupportedContentType(contentType);
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    return `Error: ${errorMessage(error)}`;
   }
 
-  return browserContent;
+  try {
+    return await fetchPageViaBrowser(url, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    return `${browserReason}\nBrowser fallback failed: ${errorMessage(error)}`;
+  }
 }
 
 async function fetchBraveResults(
@@ -592,6 +355,7 @@ async function fetchBraveResults(
   query: string,
   count: number,
   country: string,
+  signal: AbortSignal,
   freshness?: string,
 ): Promise<WebSearchResultItem[]> {
   const params = new URLSearchParams({
@@ -607,6 +371,7 @@ async function fetchBraveResults(
   const response = await fetch(
     `https://api.search.brave.com/res/v1/web/search?${params.toString()}`,
     {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]),
       headers: {
         Accept: "application/json",
         "Accept-Encoding": "gzip",
@@ -615,29 +380,12 @@ async function fetchBraveResults(
     },
   );
 
+  const data = await readBody(response);
   if (!response.ok) {
-    const errorText = await response.text();
+    const errorText = await parse({ kind: "text", data }, signal);
     throw new Error(`HTTP ${response.status}: ${response.statusText}\n${errorText}`);
   }
-
-  const data = (await response.json()) as {
-    web?: {
-      results?: Array<{
-        title?: string;
-        url?: string;
-        description?: string;
-        age?: string;
-        page_age?: string;
-      }>;
-    };
-  };
-
-  return (data.web?.results ?? []).slice(0, count).map((result) => ({
-    title: result.title || "",
-    link: result.url || "",
-    snippet: result.description || "",
-    age: result.age || result.page_age || "",
-  }));
+  return parse({ kind: "brave", data, count }, signal);
 }
 
 function formatSearchResults(results: WebSearchResultItem[]): string {
@@ -660,7 +408,11 @@ function formatSearchResults(results: WebSearchResultItem[]): string {
     .join("\n");
 }
 
-export async function runWebSearch(options: WebSearchOptions): Promise<WebSearchResult> {
+export async function runWebSearch(
+  options: WebSearchOptions,
+  signal = new AbortController().signal,
+): Promise<WebSearchResult> {
+  signal.throwIfAborted();
   const apiKey = options.apiKey.trim();
   if (!apiKey) {
     throw new Error(
@@ -673,7 +425,7 @@ export async function runWebSearch(options: WebSearchOptions): Promise<WebSearch
     if (!url) {
       throw new Error("url is required for web_search content");
     }
-    const content = await fetchPageContent(url);
+    const content = await fetchPageContent(url, signal);
     return {
       text: content,
       details: {
@@ -693,12 +445,12 @@ export async function runWebSearch(options: WebSearchOptions): Promise<WebSearch
   const country = (options.country?.trim() || "US").toUpperCase();
   const freshness = options.freshness?.trim() || undefined;
   const includeContent = Boolean(options.includeContent);
-  const results = await fetchBraveResults(apiKey, query, count, country, freshness);
+  const results = await fetchBraveResults(apiKey, query, count, country, signal, freshness);
 
   if (includeContent) {
     await Promise.all(
       results.map(async (result) => {
-        result.content = await fetchPageContent(result.link);
+        result.content = await fetchPageContent(result.link, signal);
       }),
     );
   }

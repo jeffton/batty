@@ -57,7 +57,8 @@ export async function closeFailedTask(
   for (const { after, through } of ranges) {
     const end = await countThrough(through);
     const start = await countThrough(after);
-    if (end > start) closed.push({ after, through, start, count: end - start });
+    // A worker can start between two passive notices without adding a memory leaf.
+    if (through > after) closed.push({ after, through, start, count: end - start });
   }
   await main.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, main.id);

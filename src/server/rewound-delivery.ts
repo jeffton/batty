@@ -1,55 +1,44 @@
 import type { JsonValue } from "@earendil-works/chord/json";
-import type {
-  Conversation,
-  ConversationId,
-  TaskId,
-  ToolTaskInput,
-  Tx,
-} from "@earendil-works/pi-durable";
+import type { Conversation, ConversationId, TaskId, Tx } from "@earendil-works/pi-durable";
 import type { MessagePresentation } from "./message-presentation";
 import { MemoryIndexDoc } from "./memory-documents";
 import { DeliveryRecord } from "./orchestration-history";
-import { OrchestrationDoc } from "./orchestration-state";
+import { OrchestrationDoc, type DeliveryInput } from "./orchestration-state";
 import { decodeRuntimeNotice } from "./runtime-notices";
 
 export type AssignmentSource = TaskId | string;
 
-// A local assignment is a delivery task. A peer returns the original tool request,
-// even when the command reply or an intermediate catalog update was lost.
+// Durable mints task and entry IDs in one increasing namespace. The ID of
+// each local delivery (or the peer's originating tool) pins its own launch,
+// regardless of later worker reuse, archival, or a delayed command reply.
 export async function wasRewound(tx: Tx, recipient: ConversationId, source: AssignmentSource) {
-  const registry = await tx.doc(OrchestrationDoc);
-  if (registry.mainId !== recipient) return false;
+  if ((await tx.doc(OrchestrationDoc)).mainId !== recipient) return false;
   const { closedTasks } = await tx.doc(MemoryIndexDoc, recipient);
   if (!closedTasks?.length) return false;
-  let id: TaskId | undefined;
-  if (typeof source === "string") {
-    const prefix = `tool:${recipient}:`;
-    if (!source.startsWith(prefix)) return false;
-    id = Number(source.slice(prefix.length)) as TaskId;
-  } else {
-    id = (await tx.doc(DeliveryRecord, String(source), {})).sourceTool;
-    if (id === undefined) {
-      const active = Object.entries(registry.calls).find(([, call]) => call.taskId === source);
-      if (active) id = Number(active[0]) as TaskId;
-    }
-  }
-  while (id !== undefined) {
-    const task = await tx.task(id);
-    if (task?.kind !== "pi.tool" || task.conversationId !== recipient) return false;
-    const input = task.input as ToolTaskInput;
-    if (input.kind === "model")
-      return closedTasks.some(
-        ({ after, through }) => after < input.assistant && input.assistant <= through,
-      );
-    id = input.parent;
-  }
-  return false;
+  const prefix = `tool:${recipient}:`;
+  if (typeof source === "string" && !source.startsWith(prefix)) return false;
+  const launch = typeof source === "string" ? Number(source.slice(prefix.length)) : source;
+  if (!closedTasks.some(({ after, through }) => after < launch && launch <= through)) return false;
+  if (typeof source === "string") return true;
+  const task = (await tx.task(source))!;
+  const input = task.input as Pick<DeliveryInput, "remoteAssignment" | "runId">;
+  return task.conversationId === recipient && !input.remoteAssignment && !input.runId;
 }
 
-export async function appendRewoundDelivery(tx: Tx, recipient: ConversationId, content: string) {
-  const notice = decodeRuntimeNotice(content)!;
-  const { runtimeNotice, runtimePresentation } = notice.data!;
-  const { text: title, markdown } = runtimeNotice as { text: string; markdown: string };
+export async function appendRewoundDelivery(
+  tx: Tx,
+  recipient: ConversationId,
+  content: string,
+  report?: string,
+) {
+  const { runtimeNotice, runtimePresentation, subagent } = decodeRuntimeNotice(content)!.data!;
+  const { text: title, markdown } =
+    report === undefined
+      ? (runtimeNotice as { text: string; markdown: string })
+      : {
+          text: `Subagent ${(subagent as { sessionId: string }).sessionId} report`,
+          markdown: report,
+        };
   const errors = (runtimePresentation as MessagePresentation | undefined)?.importErrors ?? [];
   await tx.appendEntry(recipient, {
     kind: "batty.rewound-delivery",
@@ -71,12 +60,13 @@ export async function submitProgress(
   source: AssignmentSource,
   requestId: string,
   content: string,
+  report: string,
 ) {
   if (await tx.submissionByRequest(parent.id, requestId)) return;
   if (await wasRewound(tx, parent.id, source)) {
     const receipt = await tx.doc(DeliveryRecord, requestId, {});
     if (!receipt.directDelivered) {
-      await appendRewoundDelivery(tx, parent.id, content);
+      await appendRewoundDelivery(tx, parent.id, content, report);
       receipt.directDelivered = true;
     }
     return;

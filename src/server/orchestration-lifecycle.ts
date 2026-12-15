@@ -1,6 +1,6 @@
 import { type TaskId, type Tx } from "@earendil-works/pi-durable";
 import { isOneShot } from "./cron-schedule.js";
-import { ArchivedRun, ArchivedWorker, DeliveryRecord } from "./orchestration-history.js";
+import { ArchivedRun, ArchivedWorker } from "./orchestration-history.js";
 import { OrchestrationDoc, type CronJob, type CronRun } from "./orchestration-state.js";
 
 export function removeCompletedOneShot(jobs: Record<string, CronJob>, run: CronRun) {
@@ -31,10 +31,7 @@ export async function archiveWorker(tx: Tx, workerId: string, taskId: TaskId<str
   const doc = await tx.doc(OrchestrationDoc);
   const worker = doc.workers[workerId];
   for (const [id, call] of Object.entries(doc.calls)) {
-    if (call.taskId !== taskId) continue;
-    // An await group can hold this result past archival while other members are running.
-    (await tx.doc(DeliveryRecord, String(taskId), {})).sourceTool = Number(id) as TaskId;
-    delete doc.calls[id];
+    if (call.taskId === taskId) delete doc.calls[id];
   }
   if (worker?.active === taskId) {
     for (const call of Object.values(doc.calls)) {

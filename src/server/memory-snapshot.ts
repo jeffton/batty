@@ -55,7 +55,7 @@ export function contextParts(part: Part, closedTasks?: readonly Part[], limit = 
   if (part.start >= limit) return [];
   const end = part.start + part.count;
   const closed = closedTasks?.find(
-    (task) => task.start < end && task.start + task.count > part.start,
+    (task) => task.count > 0 && task.start < end && task.start + task.count > part.start,
   );
   if (closed && closed.start <= part.start && closed.start + closed.count >= end) return [];
   if (!closed && end <= limit) return [part];

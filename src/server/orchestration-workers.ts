@@ -607,7 +607,15 @@ export function createWorkers(
           );
         const parent = (await api.conversation(parentId, ctx))!;
         await api.commit(
-          (tx) => submitProgress(tx, parent, assignmentId, `batty-progress:${api.taskId}`, content),
+          (tx) =>
+            submitProgress(
+              tx,
+              parent,
+              assignmentId,
+              `batty-progress:${api.taskId}`,
+              content,
+              prompt,
+            ),
           ctx,
         );
         return reply(`Reported to parent. Session ID: ${api.conversationId}. Work may continue.`);

@@ -801,7 +801,6 @@ export class RemoteWorkers {
         text: `[subagent ${sessionId} report]\n${describePresentation(text, imported)}`,
         data: {
           subagent: { sessionId },
-          runtimeNotice: { text: `Subagent ${sessionId} report`, markdown: text },
           ...(imported ? { runtimePresentation: imported } : {}),
         },
       });
@@ -813,6 +812,7 @@ export class RemoteWorkers {
             origin.requestId,
             `remote:${worker.node}:${worker.session}:${message.id}`,
             content,
+            text,
           ),
         context,
       );

@@ -118,15 +118,17 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..270a2678f267431b5e22b5f918b8dd1d
                                  return;
                              }
 diff --git a/dist/utils/tools-manager.d.ts b/dist/utils/tools-manager.d.ts
-index 7d8993d1c25db8e367ac701cb932fde793bff4c7..dd6a5820171d094111daba7711b25ad51964aa2b 100644
+index 7d8993d1c25db8e367ac701cb932fde793bff4c7..ace779fdd9042323fa6c5ded08d55453cd32dc08 100644
 --- a/dist/utils/tools-manager.d.ts
 +++ b/dist/utils/tools-manager.d.ts
-@@ -1,4 +1,4 @@
+@@ -1,5 +1,5 @@
 -export declare function getToolPath(tool: "fd" | "rg"): string | null;
+-export declare function getLatestVersion(repo: string): Promise<string>;
 +export declare function getToolPath(tool: "fd" | "rg", signal?: AbortSignal): Promise<string | null>;
- export declare function getLatestVersion(repo: string): Promise<string>;
++export declare function getLatestVersion(repo: string, signal?: AbortSignal): Promise<string>;
  export interface ToolStatus {
      type: "info" | "warning";
+     message: string;
 @@ -10,5 +10,5 @@ export interface ToolStatus {
   * Returns the tool path, or undefined if unavailable.
   * Reads the agent dir: do not call it while modules load, before main() has applied --agent-dir.
@@ -136,16 +138,17 @@ index 7d8993d1c25db8e367ac701cb932fde793bff4c7..dd6a5820171d094111daba7711b25ad5
  //# sourceMappingURL=tools-manager.d.ts.map
 \ No newline at end of file
 diff --git a/dist/utils/tools-manager.js b/dist/utils/tools-manager.js
-index cb4deb5ccf9f321c65c130c405f2145585f32fcd..d33277d574b9f0f894aa64ffc9213738969548e6 100644
+index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea0cd03071 100644
 --- a/dist/utils/tools-manager.js
 +++ b/dist/utils/tools-manager.js
-@@ -1,4 +1,4 @@
+@@ -1,4 +1,5 @@
 -import { spawnSync } from "child_process";
-+import { spawn, spawnSync } from "child_process";
++import { execFile, spawn } from "child_process";
++import { promisify } from "node:util";
  import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "fs";
  import { arch, platform } from "os";
  import { join } from "path";
-@@ -48,19 +48,16 @@ const TOOLS = {
+@@ -48,19 +49,16 @@ const TOOLS = {
      },
  };
  // Check if a command exists in PATH by trying to run it
@@ -172,7 +175,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..d33277d574b9f0f894aa64ffc9213738
      const config = TOOLS[tool];
      if (!config)
          return null;
-@@ -72,7 +69,8 @@ export function getToolPath(tool) {
+@@ -72,7 +70,8 @@ export function getToolPath(tool) {
      // Check system PATH - if found, just return the command name (it's in PATH)
      const systemBinaryNames = config.systemBinaryNames ?? [config.binaryName];
      for (const systemBinaryName of systemBinaryNames) {
@@ -182,7 +185,185 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..d33277d574b9f0f894aa64ffc9213738
              return systemBinaryName;
          }
      }
-@@ -286,8 +284,9 @@ const TERMUX_PACKAGES = {
+@@ -84,10 +83,11 @@ export function getToolPath(tool) {
+ // shared egress IPs such as corporate proxies and CI runners. The web
+ // endpoint answers with a redirect to the tagged release at no quota cost
+ // and lives on the same origin as the binary download itself.
+-export async function getLatestVersion(repo) {
++export async function getLatestVersion(repo, signal) {
+     const response = await fetchWithRetry(`https://github.com/${repo}/releases/latest`, {
+         headers: { "User-Agent": getPiUserAgent(VERSION) },
+         redirect: "manual",
++        signal,
+     }, { timeoutMs: NETWORK_TIMEOUT_MS });
+     // Only the status and headers matter here. Discard the body so the
+     // connection can be reused.
+@@ -108,16 +108,17 @@ export async function getLatestVersion(repo) {
+     return decodeURIComponent(tag).replace(/^v/, "");
+ }
+ // Download a file from URL
+-async function downloadFile(url, dest) {
+-    const response = await fetchWithRetry(url, undefined, { timeoutMs: DOWNLOAD_TIMEOUT_MS });
++async function downloadFile(url, dest, signal) {
++    const response = await fetchWithRetry(url, { signal }, { timeoutMs: DOWNLOAD_TIMEOUT_MS });
+     if (!response.ok) {
+         throw new Error(`Download failed with HTTP ${response.status}: ${url}`);
+     }
+     if (!response.body) {
+         throw new Error("No response body");
+     }
++    signal?.throwIfAborted();
+     const fileStream = createWriteStream(dest);
+-    await pipeline(Readable.fromWeb(response.body), fileStream);
++    await pipeline(Readable.fromWeb(response.body), fileStream, { signal });
+ }
+ function findBinaryRecursively(rootDir, binaryFileName) {
+     const stack = [rootDir];
+@@ -138,29 +139,27 @@ function findBinaryRecursively(rootDir, binaryFileName) {
+     }
+     return null;
+ }
+-function formatSpawnFailure(result) {
+-    if (result.error?.message) {
+-        return result.error.message;
+-    }
+-    const stderr = result.stderr?.toString().trim();
+-    if (stderr) {
+-        return stderr;
++const exec = promisify(execFile);
++async function runExtractionCommand(command, args, signal) {
++    signal?.throwIfAborted();
++    const extraction = exec(command, args, { killSignal: "SIGKILL" });
++    // Node's execFile forwards signal to spawn without forwarding killSignal.
++    const abort = () => extraction.child.kill("SIGKILL");
++    signal?.addEventListener("abort", abort, { once: true });
++    try {
++        await extraction;
++        return null;
+     }
+-    const stdout = result.stdout?.toString().trim();
+-    if (stdout) {
+-        return stdout;
++    catch (error) {
++        signal?.throwIfAborted();
++        return `${command}: ${error.stderr?.trim() || error.stdout?.trim() || error.message}`;
+     }
+-    return `exit status ${result.status ?? "unknown"}`;
+-}
+-function runExtractionCommand(command, args) {
+-    const result = spawnSync(command, args, { stdio: "pipe" });
+-    if (!result.error && result.status === 0) {
+-        return null;
++    finally {
++        signal?.removeEventListener("abort", abort);
+     }
+-    return `${command}: ${formatSpawnFailure(result)}`;
+ }
+-function extractTarGzArchive(archivePath, extractDir, assetName) {
+-    const failure = runExtractionCommand("tar", ["xzf", archivePath, "-C", extractDir]);
++async function extractTarGzArchive(archivePath, extractDir, assetName, signal) {
++    const failure = await runExtractionCommand("tar", ["xzf", archivePath, "-C", extractDir], signal);
+     if (failure) {
+         throw new Error(`Failed to extract ${assetName}: ${failure}`);
+     }
+@@ -175,17 +174,17 @@ function getWindowsTarCommand() {
+     }
+     return "tar.exe";
+ }
+-function extractZipArchive(archivePath, extractDir, assetName) {
++async function extractZipArchive(archivePath, extractDir, assetName, signal) {
+     const failures = [];
+     if (platform() === "win32") {
+         // Windows ships bsdtar as tar.exe, which supports zip files. Prefer the
+         // System32 binary over Git Bash's GNU tar, which does not handle zip archives.
+-        const tarFailure = runExtractionCommand(getWindowsTarCommand(), ["xf", archivePath, "-C", extractDir]);
++        const tarFailure = await runExtractionCommand(getWindowsTarCommand(), ["xf", archivePath, "-C", extractDir], signal);
+         if (!tarFailure)
+             return;
+         failures.push(tarFailure);
+         const script = "& { param($archive, $destination) $ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force }";
+-        const powershellFailure = runExtractionCommand("powershell.exe", [
++        const powershellFailure = await runExtractionCommand("powershell.exe", [
+             "-NoLogo",
+             "-NoProfile",
+             "-NonInteractive",
+@@ -195,17 +194,17 @@ function extractZipArchive(archivePath, extractDir, assetName) {
+             script,
+             archivePath,
+             extractDir,
+-        ]);
++        ], signal);
+         if (!powershellFailure)
+             return;
+         failures.push(powershellFailure);
+     }
+     else {
+-        const unzipFailure = runExtractionCommand("unzip", ["-q", archivePath, "-d", extractDir]);
++        const unzipFailure = await runExtractionCommand("unzip", ["-q", archivePath, "-d", extractDir], signal);
+         if (!unzipFailure)
+             return;
+         failures.push(unzipFailure);
+-        const tarFailure = runExtractionCommand("tar", ["xf", archivePath, "-C", extractDir]);
++        const tarFailure = await runExtractionCommand("tar", ["xf", archivePath, "-C", extractDir], signal);
+         if (!tarFailure)
+             return;
+         failures.push(tarFailure);
+@@ -213,7 +212,7 @@ function extractZipArchive(archivePath, extractDir, assetName) {
+     throw new Error(`Failed to extract ${assetName}: ${failures.join("; ")}`);
+ }
+ // Download and install a tool
+-async function downloadTool(tool) {
++async function downloadTool(tool, signal) {
+     const config = TOOLS[tool];
+     if (!config)
+         throw new Error(`Unknown tool: ${tool}`);
+@@ -224,30 +223,31 @@ async function downloadTool(tool) {
+         throw new Error(`Unsupported platform: ${plat}/${architecture}`);
+     }
+     // fd is pinned on darwin/x64, so skip the version lookup there.
+-    const version = tool === "fd" && plat === "darwin" && architecture === "x64" ? "10.3.0" : await getLatestVersion(config.repo);
++    const version = tool === "fd" && plat === "darwin" && architecture === "x64" ? "10.3.0" : await getLatestVersion(config.repo, signal);
++    signal?.throwIfAborted();
+     const assetName = config.getAssetName(version, target);
+     const toolsDir = getBinDir();
+     mkdirSync(toolsDir, { recursive: true });
+     const downloadUrl = `https://github.com/${config.repo}/releases/download/${config.tagPrefix}${version}/${assetName}`;
+-    const archivePath = join(toolsDir, assetName);
+     const binaryExt = plat === "win32" ? ".exe" : "";
+     const binaryPath = join(toolsDir, config.binaryName + binaryExt);
+-    // Download
+-    await downloadFile(downloadUrl, archivePath);
+     // Extract into a unique temp directory. fd and rg downloads can run concurrently
+     // during startup, so sharing a fixed directory causes races.
+     const extractDir = join(toolsDir, `extract_tmp_${config.binaryName}_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
+     mkdirSync(extractDir, { recursive: true });
+     try {
++        const archivePath = join(extractDir, assetName);
++        await downloadFile(downloadUrl, archivePath, signal);
+         if (assetName.endsWith(".tar.gz")) {
+-            extractTarGzArchive(archivePath, extractDir, assetName);
++            await extractTarGzArchive(archivePath, extractDir, assetName, signal);
+         }
+         else if (assetName.endsWith(".zip")) {
+-            extractZipArchive(archivePath, extractDir, assetName);
++            await extractZipArchive(archivePath, extractDir, assetName, signal);
+         }
+         else {
+             throw new Error(`Unsupported archive format: ${assetName}`);
+         }
++        signal?.throwIfAborted();
+         // Find the binary in extracted files. Some archives contain files directly
+         // at root, others nest under a versioned subdirectory.
+         const binaryFileName = config.binaryName + binaryExt;
+@@ -270,7 +270,6 @@ async function downloadTool(tool) {
+     }
+     finally {
+         // Cleanup
+-        rmSync(archivePath, { force: true });
+         rmSync(extractDir, { recursive: true, force: true });
+     }
+     return binaryPath;
+@@ -286,8 +285,9 @@ const TERMUX_PACKAGES = {
   * Returns the tool path, or undefined if unavailable.
   * Reads the agent dir: do not call it while modules load, before main() has applied --agent-dir.
   */
@@ -193,4 +374,13 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..d33277d574b9f0f894aa64ffc9213738
 +    signal?.throwIfAborted();
      if (existingPath) {
          return existingPath;
+     }
+@@ -316,7 +316,7 @@ export async function ensureTool(tool, onStatus) {
+     // Tool not found - download it
+     onStatus?.({ type: "info", message: `${config.name} not found. Downloading...` });
+     try {
+-        const path = await downloadTool(tool);
++        const path = await downloadTool(tool, signal);
+         onStatus?.({ type: "info", message: `${config.name} installed to ${path}` });
+         return path;
      }

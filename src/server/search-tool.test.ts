@@ -15,6 +15,7 @@ const { fixture } = createToolsTestFixture();
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -24,6 +25,20 @@ async function installBinary(directory: string, command: string, source: string)
   await fs.mkdir(bin, { recursive: true });
   const name = process.platform === "win32" ? `${command}.exe` : command;
   await fs.writeFile(path.join(bin, name), source, { mode: 0o755 });
+}
+
+async function expectReaped(directory: string, command: string) {
+  const pid = Number(await fs.readFile(path.join(directory, command), "utf8"));
+  await expect
+    .poll(() => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    })
+    .toBe(true);
 }
 
 it.skipIf(process.platform === "win32")(
@@ -79,19 +94,38 @@ it.skipIf(process.platform === "win32")(
     expect(grep).toContain("grep timed out after 0.5s");
     expect(find).not.toContain("partial");
     expect(grep).not.toContain("partial");
-    for (const command of ["fd", "rg"]) {
-      const pid = Number(await fs.readFile(path.join(directory, command), "utf8"));
-      await expect
-        .poll(() => {
-          try {
-            process.kill(pid, 0);
-            return false;
-          } catch (error) {
-            return (error as NodeJS.ErrnoException).code === "ESRCH";
-          }
-        })
-        .toBe(true);
-    }
+    for (const command of ["fd", "rg"]) await expectReaped(directory, command);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops first-use extraction without blocking the server or leaving an archive",
+  async () => {
+    const { directory } = await fixture();
+    const bin = path.join(directory, "bin");
+    await installBinary(
+      directory,
+      "tar",
+      `#!${process.execPath}
+      process.on("SIGTERM", () => {});
+      require("node:fs").writeFileSync(${JSON.stringify(path.join(directory, "tar"))}, String(process.pid));
+      setTimeout(() => process.exit(1), 3000);
+    `,
+    );
+    vi.stubEnv("PATH", bin);
+    vi.stubEnv("PI_OFFLINE", "0");
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/latest")
+        ? Response.redirect("https://github.com/BurntSushi/ripgrep/releases/tag/15.0.0")
+        : new Response("test archive"),
+    );
+    const grep = withSearchTimeout(createGrepToolDefinition(directory));
+    const pending = grep.execute("search", { pattern: "x", timeout: 0.5 }, undefined, undefined, {
+      cwd: directory,
+    } as ExtensionToolContext);
+    await expect(pending).rejects.toThrow("grep timed out after 0.5s");
+    await expectReaped(directory, "tar");
+    await expect.poll(() => fs.readdir(bin)).toEqual(["tar"]);
   },
 );
 

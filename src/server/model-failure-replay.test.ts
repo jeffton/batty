@@ -58,7 +58,11 @@ test("a failed delegation stays in history; only an explicit new topic closes th
         );
       if (text.includes("launch a delayed worker"))
         return fauxAssistantMessage(
-          [fauxToolCall("subagent", { action: "run", prompt: "wait until released" })],
+          [
+            fauxToolCall("codemode", {
+              code: 'return await tools.subagent({action:"run",prompt:"wait until released"});',
+            }),
+          ],
           { stopReason: "toolUse" },
         );
       if (text.includes("wait until released"))

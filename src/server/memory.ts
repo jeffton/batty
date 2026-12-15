@@ -721,11 +721,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
   return {
     extension: requests.extension,
     validateRequest: requests.validateRequest,
-    closeFailedTask: (
-      taskId: number,
-      context: Context,
-      pendingRemote?: (taskId: number) => boolean,
-    ) =>
+    closeFailedTask: (taskId: number, context: Context, pendingRemote: number[] = []) =>
       exclusive(async () => {
         const closed = await closeFailedTask(
           main,

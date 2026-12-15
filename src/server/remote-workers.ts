@@ -64,6 +64,7 @@ type Assignment = {
   prompt?: string;
   session?: string;
   grantId?: string;
+  pendingResult?: boolean;
 };
 type LocalIndex = { assignments: Assignment[]; origins: Record<string, string> };
 const assignmentKey = (node: string, requestId: string) => JSON.stringify([node, requestId]);
@@ -273,19 +274,22 @@ export class RemoteWorkers {
       .values()
       .some((item) => item.node === worker.node && item.session === worker.session);
   }
-  pendingAssignment(parentId: number, taskId: number) {
-    const requestId = `tool:${parentId}:${taskId}`;
-    return this.assignments.values().some((assignment) => {
+  pendingAssignmentCalls(parentId: number) {
+    const prefix = `tool:${parentId}:`;
+    const calls: number[] = [];
+    for (const assignment of this.assignments.values()) {
       if (
-        assignment.requestId !== requestId ||
+        !assignment.requestId.startsWith(prefix) ||
         assignment.grantId !== this.access.getConnection(assignment.node)?.grantId
       )
-        return false;
+        continue;
       const worker =
         assignment.session &&
         this.workers.get(remoteSessionId(assignment.node, assignment.session));
-      return !worker || !this.terminalDelivered(worker);
-    });
+      if (assignment.pendingResult ?? (!worker || !this.terminalDelivered(worker)))
+        calls.push(Number(assignment.requestId.slice(prefix.length)));
+    }
+    return calls;
   }
   private terminalDelivered(worker: WorkerStatus) {
     return (
@@ -607,6 +611,7 @@ export class RemoteWorkers {
             parentId: api.conversationId,
             prompt: args.prompt,
             grantId: this.connection(node).grantId,
+            pendingResult: true,
           });
         await this.saveAssignments();
       });
@@ -637,7 +642,11 @@ export class RemoteWorkers {
           .map((part) => (typeof part === "object" && part && "text" in part ? part.text : ""))
           .join("\n")
       : String(result.output ?? "");
-    if (result.isError) throw new Error(text);
+    if (result.isError) {
+      const assignment = this.assignments.get(assignmentKey(node, requestId));
+      if (assignment) await this.recordResult(assignment);
+      throw new Error(text);
+    }
     const session = /Session ID: (\d+)/.exec(text)?.[1];
     if (session) {
       const assignment = this.assignments.get(assignmentKey(node, requestId));
@@ -834,7 +843,14 @@ export class RemoteWorkers {
           presentation: imported,
         }),
       );
+      await this.recordResult(assignment);
     }
+  }
+  private async recordResult(assignment: Assignment) {
+    await this.persist(async () => {
+      assignment.pendingResult = false;
+      await this.saveAssignments();
+    });
   }
   private deliveryDirectory() {
     return path.join(path.dirname(this.directory), "remote-deliveries");

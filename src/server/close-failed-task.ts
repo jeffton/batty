@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { InboxDoc, LiveDoc, type Conversation } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc, type Conversation, type TaskId } from "@earendil-works/pi-durable";
 import { RpcError } from "@/shared/rpc";
 import { MemoryIndexDoc, type ClosedTask } from "./memory-documents";
 import { OrchestrationDoc } from "./orchestration-state";
@@ -11,7 +11,7 @@ function noFailedTask(): never {
 
 async function failedExchange(main: Conversation, taskId: number, context: Context) {
   const ranges: { after: number; through: number }[] = [];
-  const calls: number[] = [];
+  const calls = new Set<number>();
   let through: number | undefined;
   let cursor;
   do {
@@ -33,13 +33,7 @@ async function failedExchange(main: Conversation, taskId: number, context: Conte
         return { ranges, calls };
       }
       if (!through) continue;
-      if (
-        entry.byTaskId &&
-        entry.model?.some(
-          (message) => message.role === "toolResult" && message.toolName === "subagent",
-        )
-      )
-        calls.push(entry.byTaskId);
+      if (entry.byTaskId && entry.kind === "pi.tool-result") calls.add(entry.byTaskId);
       // Passive notifications are already delivered and do not belong to a Pi run.
       if (entry.model?.length && entry.kind.startsWith("batty.")) {
         ranges.push({ after: entry.id, through });
@@ -58,7 +52,7 @@ export async function closeFailedTask(
   taskId: number,
   countThrough: (entry: number) => Promise<number>,
   context: Context,
-  pendingRemote?: (taskId: number) => boolean,
+  pendingRemote: number[],
 ): Promise<ClosedTask[]> {
   const { ranges, calls } = await failedExchange(main, taskId, context);
   const closed: ClosedTask[] = [];
@@ -78,8 +72,17 @@ export async function closeFailedTask(
     )
       noFailedTask();
     const registry = await tx.doc(OrchestrationDoc);
-    if (calls.some((id) => registry.calls[String(id)] || pendingRemote?.(id))) {
-      throw new RpcError("BAD_INPUT", "A subagent from this exchange still has a result pending.");
+    // Nested calls (e.g. Code Mode) contribute only their outer tool result to main.
+    for (const id of [...Object.keys(registry.calls).map(Number), ...pendingRemote]) {
+      let taskId: number | undefined = id;
+      while (taskId !== undefined) {
+        if (calls.has(taskId))
+          throw new RpcError(
+            "BAD_INPUT",
+            "A subagent from this exchange still has a result pending.",
+          );
+        taskId = (await tx.task(taskId as TaskId))?.owner;
+      }
     }
     const index = await tx.doc(MemoryIndexDoc, main.id);
     index.closedTasks = [...(index.closedTasks ?? []), ...closed];

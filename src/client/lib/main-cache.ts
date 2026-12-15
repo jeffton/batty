@@ -168,7 +168,7 @@ async function open(): Promise<IDBDatabase> {
 function openConnection(): Promise<IDBDatabase> {
   if (database) return database;
   const pending = new Promise<IDBDatabase>((resolve, reject) => {
-    const operation = indexedDB.open(DB_NAME, 3);
+    const operation = indexedDB.open(DB_NAME, 4);
     operation.onupgradeneeded = (event) => {
       const db = operation.result;
       if (event.oldVersion > 0) {

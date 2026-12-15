@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ArrowDown, Rewind } from "@lucide/vue";
 import { Virtualizer } from "virtua/vue";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { rewoundRangeLookup } from "@/client/lib/rewound-ranges";
 import ChatMessage from "@/client/components/ChatMessage.vue";
 import RewindAction from "@/client/components/RewindAction.vue";
 import type { SessionState, UiMessage } from "@/shared/types";
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   toggleDetails: [sectionKey: string];
 }>();
 
+const isRewound = computed(() => rewoundRangeLookup(props.session?.rewoundRanges ?? []));
 const rewindAction = ref<InstanceType<typeof RewindAction>>();
 function canRewind(message: UiMessage): boolean {
   return rewindAction.value?.canSelect(message) ?? false;
@@ -89,6 +91,10 @@ defineExpose({
             :key="entryKey(displayEntry)"
             :data-entry-key="entryKey(displayEntry)"
             class="transcript__item"
+            :class="{
+              'transcript__item--rewound':
+                displayEntry.kind === 'message' && isRewound(displayEntry.entry.message),
+            }"
           >
             <ChatMessage
               v-if="displayEntry.kind === 'message'"
@@ -138,6 +144,10 @@ defineExpose({
           :key="entryKey(displayEntry)"
           :data-entry-key="entryKey(displayEntry)"
           class="transcript__item"
+          :class="{
+            'transcript__item--rewound':
+              displayEntry.kind === 'message' && isRewound(displayEntry.entry.message),
+          }"
         >
           <ChatMessage
             v-if="displayEntry.kind === 'message'"
@@ -239,6 +249,18 @@ defineExpose({
 .transcript__item {
   min-width: 0;
   padding-bottom: 0.8rem;
+}
+
+.transcript__item--rewound {
+  opacity: 0.78;
+}
+
+.transcript__item--rewound:not(:focus-within) :deep(a) {
+  color: color-mix(in srgb, var(--color-link) 50%, var(--color-text));
+}
+
+.transcript__item--rewound:focus-within {
+  opacity: 1;
 }
 
 .transcript__details-actions {

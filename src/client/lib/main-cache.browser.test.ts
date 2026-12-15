@@ -83,7 +83,7 @@ test("native cache upserts IDs, rejects stale state, isolates users/workers and 
   await page.close();
 });
 
-test("upgrading a warm transcript cache discards rows whose delivery ownership may be stale", async () => {
+test("upgrading a warm transcript cache discards stale synthetic rewind notices", async () => {
   const page = await fixture();
   try {
     const result = await evaluate(page, async () => {
@@ -98,7 +98,9 @@ test("upgrading a warm transcript cache discards rows whose delivery ownership m
         role: "assistant",
         timestamp: Date.now(),
         turnPhase: "final",
-        blocks: [{ type: "text", text: "Nightly backup failed" }],
+        blocks: [
+          { type: "text", text: "Rewind complete. The conversation stays in chat history." },
+        ],
       };
       const session = {
         id: "1",
@@ -110,7 +112,7 @@ test("upgrading a warm transcript cache discards rows whose delivery ownership m
       const owner = JSON.stringify(["a", "1"]);
       const json = JSON.stringify(notification);
       await new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open(cache.installationStorageKey("main-reading-v1"), 2);
+        const request = indexedDB.open(cache.installationStorageKey("main-reading-v1"), 3);
         request.onupgradeneeded = () => {
           const db = request.result;
           db.createObjectStore("metadata").put(
@@ -143,12 +145,14 @@ test("upgrading a warm transcript cache discards rows whose delivery ownership m
       const stale = await cache.readMainCache();
       await cache.saveMainCache(bootstrap, {
         ...session,
-        messages: [{ ...notification, directDelivery: { kind: "system" } }],
+        messages: [{ ...notification, directDelivery: { kind: "system" }, rewindNotice: true }],
       });
       return { stale, fresh: (await cache.readMainCache())?.session.messages };
     });
     expect(result.stale).toBeUndefined();
-    expect(result.fresh).toMatchObject([{ id: "100", directDelivery: { kind: "system" } }]);
+    expect(result.fresh).toMatchObject([
+      { id: "100", directDelivery: { kind: "system" }, rewindNotice: true },
+    ]);
   } finally {
     await page.close();
   }

@@ -305,9 +305,6 @@ test("existing error-shortcut ranges remain excluded after reopening without the
       rewindNotice: true,
       blocks: [{ text: expect.stringContaining("New topic.") }],
     });
-    const page = await instance.runtime.messages("main", undefined, 1);
-    expect(page.messages).toEqual([receipt]);
-    expect(page.nextBefore).toBe(receipt!.id);
     const [found] = await active.search({ query: "vermilion" });
     expect(await active.zoom(found!.id, 1)).toContain("vermilion legacy diagram");
     expect(await active.prepare()).not.toContain("vermilion");
@@ -318,7 +315,9 @@ test("existing error-shortcut ranges remain excluded after reopening without the
         return fauxAssistantMessage("independent answer");
       },
     ]);
-    await submit("Independent question");
+    const newer = await submit("Independent question");
+    const page = await instance.runtime.messages("main", newer.messages.at(-2)!.id, 1);
+    expect(page).toMatchObject({ messages: [receipt], hasMoreMessages: true });
     expect(prompt).toContain("retained answer");
     expect(prompt).not.toMatch(/vermilion|old provider error/);
     expect(prompt).not.toContain(image.data);

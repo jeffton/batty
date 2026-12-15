@@ -109,6 +109,7 @@ function hiddenAssistantErrorIds(messages: UiMessage[], isStreaming: boolean): S
   let latestErrorId: string | undefined;
 
   for (const message of messages) {
+    if (message.role === "assistant" && message.rewindNotice) continue;
     if (message.role === "user" || message.role === "custom") {
       latestErrorId = undefined;
       continue;
@@ -150,7 +151,7 @@ export function buildTranscriptMessages(
       (message.role === "toolResult" &&
         toolStateLookup.referencedToolCallIds.has(message.toolCallId)) ||
       (message.role === "assistant" &&
-        (hiddenErrorIds.has(message.id) || !hasRenderableContent(message)))
+        (message.rewindNotice || hiddenErrorIds.has(message.id) || !hasRenderableContent(message)))
     ) {
       return [];
     }

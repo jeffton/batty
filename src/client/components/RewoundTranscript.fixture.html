@@ -1,0 +1,118 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <button id="rewind" hidden>Rewind</button><button id="heal" hidden>Heal</button
+    ><button id="prepend" hidden>Prepend</button>
+    <div id="app" style="height: 100dvh; display: flex"></div>
+    <script type="module">
+      import { createApp, h, reactive } from "vue";
+      import SessionTranscriptView from "./SessionTranscriptView.vue";
+      import "../styles.css";
+      const user = (id, text) => ({
+        id: String(id),
+        role: "user",
+        timestamp: Date.now(),
+        blocks: [{ type: "text", text }],
+      });
+      const reply = (id, text, extras = {}) => ({
+        id: String(id),
+        role: "assistant",
+        timestamp: Date.now(),
+        turnPhase: "final",
+        stopReason: "stop",
+        blocks: [{ type: "text", text }],
+        ...extras,
+      });
+      const file = {
+        id: "f",
+        name: "result.txt",
+        size: 12,
+        mimeType: "text/plain",
+        kind: "file",
+        downloadUrl: "/result.txt",
+      };
+      const messages = [
+        user(8, "Question before the retained reply"),
+        reply(9, "A useful answer with [a link](https://example.com)"),
+        user(10, "Question before rewind"),
+        reply(11, "A useful answer with [a link](https://example.com)"),
+        user(12, "The following identical sentence is ordinary text, not a marker."),
+        reply(13, "Rewind complete. The conversation stays in chat history.", {
+          rewindNotice: true,
+        }),
+        reply(
+          14,
+          "New topic. The failed exchange is saved in history, outside the active context.",
+          { rewindNotice: true },
+        ),
+        reply(15, "Rewind complete. The conversation stays in chat history."),
+        user(16, "Why did it fail?"),
+        reply(17, "", { stopReason: "error", errorMessage: "Provider failed", blocks: [] }),
+        user(18, "Please continue"),
+        reply("19:1", "Projected response", {
+          blocks: [
+            { type: "text", text: "Projected response" },
+            {
+              type: "image",
+              name: "diagram",
+              mimeType: "image/svg+xml",
+              url: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="50"><rect width="80" height="50" fill="teal"/></svg>')}`,
+            },
+          ],
+        }),
+        reply(20, "Direct cron", {
+          directDelivery: { kind: "cron", sessionId: "cron-1", runId: "run-1" },
+          sentFiles: [file],
+        }),
+        reply(21, "Late worker result", { directDelivery: { kind: "system" }, sentFiles: [file] }),
+        user(22, "Latest question"),
+        reply(23, "Current answer"),
+        user(24, "A new question"),
+        reply(25, "", { stopReason: "error", errorMessage: "Current error", blocks: [] }),
+      ];
+      const session = reactive({
+        id: "main",
+        sessionId: "1",
+        isStreaming: false,
+        pendingMessageCount: 0,
+        messages,
+        activeTools: [],
+        historyCursor: "25",
+        rewoundRanges: JSON.parse(localStorage.getItem("fixture-ranges") || "[]"),
+        hasMoreMessages: false,
+      });
+      document.querySelector("#rewind").onclick = () => {
+        session.rewoundRanges = [
+          { after: 9, through: 18 },
+          { after: 17, through: 21 },
+          { after: 0, through: 2 },
+        ];
+        localStorage.setItem("fixture-ranges", JSON.stringify(session.rewoundRanges));
+      };
+      document.querySelector("#heal").onclick = () => {
+        session.rewoundRanges = [];
+        localStorage.setItem("fixture-ranges", "[]");
+      };
+      document.querySelector("#prepend").onclick = () => {
+        session.messages.unshift(
+          user(1, "Old historical question"),
+          reply(2, "Old historical answer"),
+          user(3, "Outside range"),
+        );
+      };
+      createApp({
+        render: () =>
+          h(SessionTranscriptView, {
+            session,
+            allowRewind: true,
+            alwaysShowDetails: true,
+            loadOlderMessages: async () => {},
+            style: { width: "100%" },
+          }),
+      }).mount("#app");
+    </script>
+  </body>
+</html>

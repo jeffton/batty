@@ -36,6 +36,7 @@ import {
   remoteSessionId,
 } from "./remote-transcript-projection";
 import type { RemoteAwaitTarget } from "./orchestration-await-group";
+import { submitProgress } from "./rewound-delivery";
 import { workerResultNotice } from "./orchestration-result";
 import {
   remoteAssignmentFailure,
@@ -64,7 +65,6 @@ type Assignment = {
   prompt?: string;
   session?: string;
   grantId?: string;
-  pendingResult?: boolean;
 };
 type LocalIndex = { assignments: Assignment[]; origins: Record<string, string> };
 const assignmentKey = (node: string, requestId: string) => JSON.stringify([node, requestId]);
@@ -273,20 +273,6 @@ export class RemoteWorkers {
     return this.assignments
       .values()
       .some((item) => item.node === worker.node && item.session === worker.session);
-  }
-  pendingAssignmentCalls(parentId: number) {
-    const prefix = `tool:${parentId}:`;
-    const calls: number[] = [];
-    for (const assignment of this.assignments.values()) {
-      if (
-        !assignment.requestId.startsWith(prefix) ||
-        assignment.grantId !== this.access.getConnection(assignment.node)?.grantId
-      )
-        continue;
-      if (assignment.pendingResult !== false)
-        calls.push(Number(assignment.requestId.slice(prefix.length)));
-    }
-    return calls;
   }
   private terminalDelivered(worker: WorkerStatus) {
     return (
@@ -608,7 +594,6 @@ export class RemoteWorkers {
             parentId: api.conversationId,
             prompt: args.prompt,
             grantId: this.connection(node).grantId,
-            pendingResult: true,
           });
         await this.saveAssignments();
       });
@@ -639,11 +624,7 @@ export class RemoteWorkers {
           .map((part) => (typeof part === "object" && part && "text" in part ? part.text : ""))
           .join("\n")
       : String(result.output ?? "");
-    if (result.isError) {
-      const assignment = this.assignments.get(assignmentKey(node, requestId));
-      if (assignment) await this.recordResult(assignment);
-      throw new Error(text);
-    }
+    if (result.isError) throw new Error(text);
     const session = /Session ID: (\d+)/.exec(text)?.[1];
     if (session) {
       const assignment = this.assignments.get(assignmentKey(node, requestId));
@@ -733,6 +714,7 @@ export class RemoteWorkers {
       assignmentId: result.details!.assignmentId,
       sessionId,
       owned: isMain || owned,
+      ...(owned ? { originRequestId: origin } : {}),
     };
     if (!text.startsWith("Awaiting")) {
       try {
@@ -780,6 +762,7 @@ export class RemoteWorkers {
       parent,
       remoteResultKey(input.node, input.assignmentId, input.parentId),
       workerResultNotice(sessionId, input.assignmentId, result),
+      result.originRequestId,
     );
   }
   private async deliver(worker: WorkerStatus, message: NodeMessage) {
@@ -818,16 +801,19 @@ export class RemoteWorkers {
         text: `[subagent ${sessionId} report]\n${describePresentation(text, imported)}`,
         data: {
           subagent: { sessionId },
+          runtimeNotice: { text: `Subagent ${sessionId} report`, markdown: text },
           ...(imported ? { runtimePresentation: imported } : {}),
         },
       });
-      await parent.submit(
-        {
-          type: "input",
-          whenBusy: "steer",
-          requestId: `remote:${worker.node}:${worker.session}:${message.id}`,
-          content,
-        },
+      await parent.commit(
+        (tx) =>
+          submitProgress(
+            tx,
+            parent,
+            origin.requestId,
+            `remote:${worker.node}:${worker.session}:${message.id}`,
+            content,
+          ),
         context,
       );
     } else {
@@ -839,15 +825,9 @@ export class RemoteWorkers {
           text,
           presentation: imported,
         }),
+        origin.requestId,
       );
-      await this.recordResult(assignment);
     }
-  }
-  private async recordResult(assignment: Assignment) {
-    await this.persist(async () => {
-      assignment.pendingResult = false;
-      await this.saveAssignments();
-    });
   }
   private deliveryDirectory() {
     return path.join(path.dirname(this.directory), "remote-deliveries");

@@ -16,8 +16,15 @@ import { contextParts } from "./memory-snapshot";
 import { Runtime, context } from "./runtime";
 import { TranscriptImages } from "./transcript-images";
 import { createSessionOperations } from "./session-api";
+import {
+  eventually,
+  importedRef,
+  openInstance,
+  storageRoot,
+  withSelectedFiles,
+} from "./remote-workers.integration-fixtures";
 
-test("a failed delegation stays in history; only an explicit new topic closes the unanswered exchange", async () => {
+test("a failed delegation stays in history; only explicit Rewind closes the unanswered exchange", async () => {
   const directory = await mkdtemp(join(tmpdir(), "batty-failed-session-"));
   vi.stubEnv("PI_OFFLINE", "1");
   await mkdir(join(directory, ".batty"));
@@ -145,7 +152,7 @@ test("a failed delegation stays in history; only an explicit new topic closes th
       expect(history).toContain("keep this reference");
       expect(history).toContain("blue reference");
       expect(history).toContain("passive schedule update");
-      expect(history).toContain("closed a failed task");
+      expect(history).toContain("chose Rewind");
       expect(history).not.toContain("check the orange sample");
       expect(history).not.toContain("check a sample file");
       expect(history).not.toContain("Hah suk");
@@ -160,23 +167,148 @@ test("a failed delegation stays in history; only an explicit new topic closes th
         .filter((m) => m.role === "assistant")
         .map((m) => m.model),
     ).toEqual(["other", "sample"]);
-    expect(JSON.stringify(final.messages)).toContain("New topic");
+    expect(JSON.stringify(final.messages)).toContain("Rewind complete");
     expect(await runtime.memory.zoom(2, 1)).toContain("check a sample file");
     await input("launch a delayed worker");
     const running = (await runtime.state()).failedTaskId!;
-    await expect(runtime.memory.closeFailedTask(running, context)).rejects.toThrow(
-      "no confirmed result",
-    );
+    await runtime.memory.closeFailedTask(running, context);
+    expect((await runtime.orchestration.listRunning()).length).toBe(1);
+    const previous = requests.length;
     delayed.resolve();
-    await vi.waitFor(async () => {
-      const current = (await runtime.state()).failedTaskId;
-      expect(current).toBeTruthy();
-      expect(current).not.toBe(running);
+    await vi.waitFor(async () => expect(await runtime.orchestration.listRunning()).toHaveLength(0));
+    const after = await runtime.state();
+    expect(after.failedTaskId).toBeNull();
+    expect(after.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      directDelivery: { kind: "system" },
+      blocks: [{ text: expect.stringContaining(errorMessage) }],
     });
-    await runtime.memory.closeFailedTask((await runtime.state()).failedTaskId!, context);
+    expect(requests).toHaveLength(previous);
+    await input("next safe question");
+    expect(requests.at(-1)).not.toContain("wait until released");
+    expect(requests.at(-1)).not.toContain(errorMessage);
   } finally {
     delayed.resolve();
     await runtime.close();
+    await rm(directory, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  }
+}, 15000);
+
+test("Rewind splits a mixed await group by launch, including a held result and late files", async () => {
+  vi.stubEnv("PI_OFFLINE", "1");
+  const directory = await mkdtemp(join(storageRoot, "batty-mixed-rewind-"));
+  const instance = await openInstance(directory, "local");
+  const { runtime, faux } = instance;
+  const prior = Promise.withResolvers<void>();
+  const fast = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<void>();
+  const turn = async (content: string) => {
+    await (await runtime.main.submit({ type: "input", content }, context)).wait(context);
+    await runtime.main.waitForIdle(context);
+  };
+  const mainRequests: string[] = [];
+  const answer = (text: string) => fauxAssistantMessage([fauxText(text)]);
+  const launch = (prompt: string) => fauxToolCall("subagent", { action: "run", prompt });
+  const tools = (...calls: ReturnType<typeof launch>[]) =>
+    fauxAssistantMessage(calls, { stopReason: "toolUse" });
+  try {
+    faux.setResponses(
+      Array.from({ length: 24 }, () => async (request) => {
+        const last = request.messages.findLast((message) => message.role !== "system")!;
+        const text = JSON.stringify(last.content);
+        if (text.includes("prior assignment")) {
+          await prior.promise;
+          return answer("independent findings");
+        }
+        if (text.includes("fast assignment")) {
+          await fast.promise;
+          return answer("held findings");
+        }
+        if (text.includes("slow assignment")) {
+          await slow.promise;
+          return tools(fauxToolCall("import_files", { paths: ["origin.txt"] }));
+        }
+        if (last.role === "toolResult" && last.toolName === "import_files")
+          return tools(fauxToolCall("subagent", { action: "report", prompt: "late progress" }));
+        if (last.role === "toolResult" && text.includes("Reported to parent"))
+          return fauxAssistantMessage([
+            withSelectedFiles("late findings", importedRef(request, "origin.txt")),
+          ]);
+        mainRequests.push(JSON.stringify(request.messages));
+        if (text.includes("start earlier work")) return tools(launch("prior assignment"));
+        if (text.includes("start two more"))
+          return tools(launch("fast assignment"), launch("slow assignment"));
+        if (text.includes("Started. Session ID:")) {
+          const ids = request.messages
+            .filter((m) => m.role === "toolResult")
+            .flatMap((m) =>
+              [...JSON.stringify(m.content).matchAll(/Session ID: ([0-9]+)/g)].map(
+                (match) => match[1]!,
+              ),
+            );
+          return ids.length === 1
+            ? answer("earlier work acknowledged")
+            : tools(fauxToolCall("subagent", { action: "await", sessionIds: ids }));
+        }
+        if (text.includes("fail while awaiting"))
+          return fauxAssistantMessage([], {
+            stopReason: "error",
+            errorMessage: "simulated failure",
+          });
+        return answer("acknowledged");
+      }),
+    );
+    await turn("start earlier work");
+    await turn("start two more");
+    expect(await runtime.orchestration.listRunning()).toHaveLength(3);
+    fast.resolve();
+    await eventually(
+      async () => (await runtime.orchestration.listRunning()).length === 2,
+      "first result held",
+    );
+    await turn("fail while awaiting");
+    const id = (await runtime.state()).failedTaskId!;
+    const rewind = () => runtime.memory.closeFailedTask(id, context);
+    const outcomes = await Promise.allSettled([rewind(), rewind()]);
+    expect(outcomes.map((item) => item.status)).toEqual(["fulfilled", "rejected"]);
+    expect(await runtime.orchestration.listRunning()).toHaveLength(2);
+    mainRequests.length = 0;
+    slow.resolve();
+    await eventually(
+      async () => (await runtime.orchestration.listRunning()).length === 1,
+      "late worker delivered",
+    );
+    expect(mainRequests).toHaveLength(0);
+    await turn("continue the conversation");
+    expect(mainRequests).toHaveLength(1);
+    prior.resolve();
+    await eventually(
+      async () => mainRequests.some((content) => content.includes("independent findings")),
+      "independent delivery wakes main",
+    );
+    await runtime.main.waitForIdle(context);
+    const messages = (await runtime.state()).messages;
+    const direct = messages.filter((m) => m.role === "assistant").filter((m) => m.directDelivery);
+    expect(direct).toHaveLength(4);
+    expect(direct.map((m) => m.blocks)).toMatchObject(
+      ["Rewind complete", "late progress", "late findings", "held findings"].map((text) => [
+        { text: expect.stringContaining(text) },
+      ]),
+    );
+    expect(direct[2]!.sentFiles).toMatchObject([{ name: "origin.txt" }]);
+    expect(mainRequests).toHaveLength(2);
+    for (const history of mainRequests) {
+      expect(history).toContain("earlier work acknowledged");
+      expect(history).not.toMatch(
+        /held findings|late progress|late findings|origin\.txt|start two more|fail while awaiting/,
+      );
+    }
+  } finally {
+    prior.resolve();
+    fast.resolve();
+    slow.resolve();
+    await instance.close();
     await rm(directory, { recursive: true, force: true });
     vi.unstubAllEnvs();
   }
@@ -237,7 +369,7 @@ test("closing an already archived task preserves adjoining context through a sec
   const failure = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!;
   await memory.closeFailedTask(failure.taskId, context);
   sources.length = 0;
-  await input("new topic");
+  await input("independent question");
   const baseline = (await archive())!;
   expect(baseline.view).not.toContain("orange");
   await input("green ".repeat(200));

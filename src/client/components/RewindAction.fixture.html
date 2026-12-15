@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="app" style="height: 100dvh; display: flex"></div>
+    <script type="module">
+      import { createApp, h } from "vue";
+      import ChatTranscript from "./ChatTranscript.vue";
+      import "../styles.css";
+
+      const runFailure = "The model could not complete this request.";
+      const message = {
+        id: "1",
+        timestamp: Date.now(),
+        role: "user",
+        blocks: [{ type: "text", text: "Check the latest build." }],
+      };
+      createApp({
+        render: () =>
+          h(ChatTranscript, {
+            historyEntries: [],
+            tailEntries: [{ kind: "message", entry: { message, toolStatesByCallId: new Map() } }],
+            keptHistoryIndexes: [],
+            isStreaming: false,
+            runFailure,
+            session: {
+              id: "main",
+              sessionId: "1",
+              runFailure,
+              failedTaskId: 42,
+              isStreaming: false,
+            },
+            allowRewind: true,
+            isPinnedToBottom: true,
+            style: { width: "100%" },
+          }),
+      }).mount("#app");
+    </script>
+  </body>
+</html>

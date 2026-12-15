@@ -41,7 +41,7 @@ import {
 } from "./message-presentation.js";
 
 import { DeliveryRecord } from "./orchestration-history";
-import { localResultKey, workerResultNotice } from "./orchestration-result";
+import { deliverRewoundResult, localResultKey, workerResultNotice } from "./orchestration-result";
 
 import {
   OrchestrationDoc,
@@ -334,12 +334,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
         // Suppress only successful cron reports, before creating any main input or notice.
         // Keep the task result and run history intact, including for already-checkpointed reports.
         const silentCron = task.input.runId && !failed && text.trim() === NO_REPLY_SENTINEL;
-        if (
-          send &&
-          !silentCron &&
-          (task.input.runId ||
-            !(await runtime.snapshot(DeliveryRecord, String(task.id), ctx))?.join)
-        ) {
+        if (send && !silentCron) {
           const targetId = task.input.runId
             ? task.input.mainId
             : state!.workers[task.input.workerId]!.parentId;
@@ -390,6 +385,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
           if (!task.input.runId) {
             await runtime.commit(async (tx) => {
               const doc = await tx.doc(OrchestrationDoc);
+              if (await deliverRewoundResult(tx, targetId, task.id, requestId, content)) return;
               if ((await tx.doc(DeliveryRecord, String(task.id), {})).join !== undefined) return;
               if (await tx.submissionByRequest(targetId, requestId)) return;
               const live = await tx.doc(LiveDoc, targetId);

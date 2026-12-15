@@ -3,7 +3,7 @@ import { ArrowDown } from "@lucide/vue";
 import { Virtualizer } from "virtua/vue";
 import { ref } from "vue";
 import ChatMessage from "@/client/components/ChatMessage.vue";
-import NewTopicAction from "@/client/components/NewTopicAction.vue";
+import RewindAction from "@/client/components/RewindAction.vue";
 import type { SessionState } from "@/shared/types";
 import TranscriptDetailsButton from "@/client/components/TranscriptDetailsButton.vue";
 import type { TranscriptDisplayEntry } from "@/client/lib/transcript-display";
@@ -16,7 +16,7 @@ const props = withDefaults(
     isStreaming: boolean;
     runFailure?: string | null;
     session?: SessionState;
-    allowNewTopic?: boolean;
+    allowRewind?: boolean;
     isPinnedToBottom: boolean;
     allowSessionPopovers?: boolean;
   }>(),
@@ -137,7 +137,7 @@ defineExpose({
         <p v-if="props.runFailure" class="transcript__run-failure" role="alert">
           {{ props.runFailure }}
         </p>
-        <NewTopicAction :session="props.session" :enabled="Boolean(props.allowNewTopic)" />
+        <RewindAction :session="props.session" :enabled="Boolean(props.allowRewind)" />
         <div ref="transcriptBottom" class="transcript__bottom" aria-hidden="true" />
       </div>
     </div>

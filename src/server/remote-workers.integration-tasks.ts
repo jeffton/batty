@@ -159,8 +159,6 @@ export function registerRemoteTaskTests() {
       expect(tasks(origin)).toEqual([]);
       expect(tasks(origin, parent)[0]).toMatchObject({ sessionId: id, prompt: prompts[1] });
       expect(entered.has(1)).toBe(false);
-      expect(origin.runtime.remotes.pendingAssignmentCalls(parent.id)).toHaveLength(1);
-      expect(origin.runtime.remotes.pendingAssignmentCalls(origin.runtime.main.id)).toHaveLength(1);
       expect(tasks(other)).toEqual([]);
       reply.resolve();
       await queued;
@@ -231,13 +229,6 @@ export function registerRemoteTaskTests() {
         "results reach their initiating conversations",
       );
       expect(await allResults()).toEqual([[0], [1], [2], [3]]);
-      await eventually(
-        async () =>
-          origin.runtime.remotes.pendingAssignmentCalls(parent.id).length === 0 &&
-          origin.runtime.remotes.pendingAssignmentCalls(origin.runtime.main.id).length === 0 &&
-          other.runtime.remotes.pendingAssignmentCalls(other.runtime.main.id).length === 0,
-        "each origin receives its own terminal result",
-      );
     } finally {
       reply.resolve();
       for (const gate of gates) gate.resolve();

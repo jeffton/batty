@@ -233,11 +233,7 @@ export function createSessionOperations(
     { body: true },
   );
   add("main.closeFailedTask", async ({ taskId }) => {
-    await runtime.memory.closeFailedTask(
-      taskId,
-      context,
-      runtime.remotes.pendingAssignmentCalls(runtime.main.id),
-    );
+    await runtime.memory.closeFailedTask(taskId, context);
     return { ok: true as const };
   });
   add("main.stop", async () => {

@@ -85,7 +85,12 @@ export interface NodeOutputs {
     isError?: boolean;
     presentation?: NodePresentation;
   };
-  "node.assignment": { status: string; text?: string; presentation?: NodePresentation };
+  "node.assignment": {
+    status: string;
+    text?: string;
+    presentation?: NodePresentation;
+    originRequestId?: string;
+  };
   "node.assignment.sessions": Record<string, string | null>;
   "node.file": NodeFile;
   "node.catalog.watch": null;

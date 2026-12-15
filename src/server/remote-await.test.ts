@@ -332,6 +332,7 @@ test("group registration only dispatches remote lookups for an owned child with 
   await expect(lookup("remote:mac:12", 2)).resolves.toEqual({
     node: "mac",
     assignmentId: "34",
+    originRequestId: "original",
     sessionId: "remote:mac:12",
     owned: true,
   });

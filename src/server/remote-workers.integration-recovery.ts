@@ -88,6 +88,145 @@ export function registerRemoteWorkerRecoveryTests() {
     }
   }, 30_000);
 
+  test("rewinding with a sleeping peer delivers late notices only to the transcript, even on replay", async () => {
+    const directory = await mkdtemp(join(storageRoot, "batty-remote-rewind-"));
+    let origin = await openInstance(directory, "a");
+    const peer = await openInstance(directory, "b");
+    const release = Promise.withResolvers<void>();
+    const report = "Remote report after rewind";
+    const result = "Remote final after rewind";
+    const failedInput = "Delegate from the failed exchange";
+    const retainedInput = "This earlier context survives rewind";
+    const requests: string[] = [];
+    const receive = (request: { messages: readonly unknown[] }) => {
+      requests.push(JSON.stringify(request.messages));
+      return fauxAssistantMessage([fauxText("Origin can answer again")]);
+    };
+    const arrivals = async () =>
+      (await origin.runtime.messages("main")).messages
+        .filter((message) => message.role === "assistant")
+        .filter(
+          (message) =>
+            message.directDelivery?.kind === "system" &&
+            message.blocks.some(
+              (block) =>
+                block.type === "text" &&
+                (block.text.includes(report) || block.text.includes(result)),
+            ),
+        );
+    const submit = async (content: string) =>
+      (await origin.runtime.main.submit({ type: "input", content }, context)).wait(context);
+    try {
+      await connect(origin, peer);
+      origin.faux.setResponses([
+        fauxAssistantMessage([fauxText("Earlier answer")]),
+        fauxAssistantMessage(
+          [
+            fauxToolCall("subagent", {
+              action: "run",
+              nodeId: peer.id,
+              workspaceId: "work",
+              prompt: "Continue even if the origin rewinds",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage([], { stopReason: "error", errorMessage: "Simulated origin failure" }),
+        ...Array.from({ length: 10 }, () => receive),
+      ]);
+      peer.faux.setResponses([
+        async () => {
+          await release.promise;
+          return fauxAssistantMessage(
+            [fauxToolCall("subagent", { action: "report", prompt: report })],
+            { stopReason: "toolUse" },
+          );
+        },
+        fauxAssistantMessage([fauxText(result)]),
+      ]);
+
+      expect((await submit(retainedInput)).status).toBe("done");
+      await submit(failedInput);
+      const failedTask = (await origin.runtime.state()).failedTaskId;
+      expect(failedTask).toEqual(expect.any(Number));
+      await eventually(
+        async () => peer.sessionStreams.some((stream) => stream.delivery && !stream.closed),
+        "peer delivery stream before sleep",
+      );
+      const session = origin.runtime.remotes.list()[0]!.sessionId.split(":").at(-1)!;
+      const checkpointPath = join(
+        origin.config.battyDir,
+        ".batty",
+        "remote-deliveries",
+        `${peer.id}-${session}.json`,
+      );
+      const checkpoint = async () =>
+        JSON.parse(await readFile(checkpointPath, "utf8")) as { after: string };
+      peer.setNodeOnline(false);
+      await eventually(
+        async () => origin.runtime.remotes.reverse.status(peer.id).state !== "connected",
+        "sleeping peer disconnected",
+      );
+      await origin.runtime.memory.closeFailedTask(failedTask!, context);
+      expect((await origin.runtime.state()).failedTaskId).toBeNull();
+      expect(await arrivals()).toEqual([]);
+      expect(await transcript(origin.runtime)).toContain(failedInput);
+
+      release.resolve();
+      await eventually(
+        async () => (await peer.runtime.orchestration.listRunning()).length === 0,
+        "worker finishes without the origin",
+      );
+      expect(await arrivals()).toEqual([]);
+      peer.setNodeOnline(true);
+      await eventually(async () => (await arrivals()).length === 2, "direct report and final");
+      const delivered = await arrivals();
+      expect(delivered.map((message) => message.blocks)).toEqual([
+        [expect.objectContaining({ type: "text", text: expect.stringContaining(report) })],
+        [expect.objectContaining({ type: "text", text: expect.stringContaining(result) })],
+      ]);
+      const entries = (await origin.runtime.main.entries({}, 100, undefined, context)).items;
+      const directEntries = entries.filter((entry) => entry.kind === "batty.rewound-delivery");
+      expect(directEntries).toHaveLength(2);
+      expect(directEntries.every((entry) => !entry.model?.length)).toBe(true);
+      expect((await origin.runtime.state()).pendingMessageCount).toBe(0);
+      expect(requests).toEqual([]);
+
+      await eventually(async () => {
+        const terminal = origin.runtime.remotes.list()[0]?.terminalCursor;
+        return terminal !== undefined && Number((await checkpoint()).after) >= Number(terminal);
+      }, "terminal delivery cursor committed");
+      await origin.close();
+      const saved = await checkpoint();
+      expect(Number(saved.after)).toBeGreaterThan(0);
+      await writeFile(checkpointPath, JSON.stringify({ ...saved, after: "0" }));
+      const seenStreams = peer.sessionStreams.length;
+      origin = await openInstance(directory, "a");
+      origin.faux.setResponses(Array.from({ length: 10 }, () => receive));
+      await eventually(
+        async () =>
+          peer.sessionStreams
+            .slice(seenStreams)
+            .some((stream) => stream.delivery && stream.after === "0") &&
+          Number((await checkpoint()).after) >= Number(saved.after),
+        "durable replay of worker deliveries after reopening",
+      );
+      expect(await arrivals()).toEqual(delivered);
+      expect(requests).toEqual([]);
+      expect((await submit("Ask an unrelated question after rewind")).status).toBe("done");
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toContain(retainedInput);
+      expect(requests[0]).not.toContain(failedInput);
+      expect(requests[0]).not.toContain(report);
+      expect(requests[0]).not.toContain(result);
+      expect(await arrivals()).toEqual(delivered);
+    } finally {
+      release.resolve();
+      await Promise.all([origin.close(), peer.close()]);
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("a restarted origin replays remote deliveries in order without duplicate parent notices", async () => {
     const directory = await mkdtemp(join(storageRoot, "batty-remote-delivery-restart-"));
     let origin = await openInstance(directory, "a");

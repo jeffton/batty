@@ -22,7 +22,7 @@ import type { RemoteConnectionCredentials } from "./remote-access";
 import type { RemoteWorkers } from "./remote-workers";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { DeliveryRecord } from "./orchestration-history";
-import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
+import { OrchestrationDoc, WorkerDoc, type DeliveryInput } from "./orchestration-state";
 import { observeSession } from "./session-observer";
 import { rpcEvents, splitByteStream } from "../shared/rpc";
 import type { TranscriptImages } from "./transcript-images";
@@ -218,7 +218,9 @@ export function createNodeRpcHandler(
     if (!task || task.kind !== "batty.delivery")
       throw new RpcError("NOT_FOUND", "Unknown worker assignment");
     authorizeNode(remotes, connection);
+    const origin = (task.input as Pick<DeliveryInput, "remoteAssignment">).remoteAssignment;
     return {
+      ...(origin?.grantId === grantId ? { originRequestId: origin.requestId } : {}),
       status: task.state.status === "terminal" ? task.state.outcome.status : "running",
       ...(task.state.status === "terminal"
         ? {

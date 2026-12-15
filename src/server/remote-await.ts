@@ -3,6 +3,7 @@ import type { Conversation, ConversationId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { NodeOutputs } from "../shared/node-api";
 import { RpcError } from "../shared/rpc";
+import { deliverRewoundResult } from "./orchestration-result";
 import { DeliveryRecord } from "./orchestration-history";
 
 export function remoteAssignmentFailure(error: unknown) {
@@ -62,8 +63,18 @@ export function remoteResultKey(node: string, assignmentId: string, parentId: Co
   return `remote-result:${node}:${assignmentId}:${parentId}`;
 }
 
-export async function submitRemoteResult(parent: Conversation, requestId: string, content: string) {
+export async function submitRemoteResult(
+  parent: Conversation,
+  requestId: string,
+  content: string,
+  originRequestId?: string,
+) {
   await parent.commit(async (tx) => {
+    if (
+      originRequestId &&
+      (await deliverRewoundResult(tx, parent.id, originRequestId, requestId, content))
+    )
+      return;
     if ((await tx.doc(DeliveryRecord, requestId, {})).join !== undefined) return;
     await parent.admit(tx, {
       type: "input",

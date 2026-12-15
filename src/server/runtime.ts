@@ -37,7 +37,7 @@ import type { AppConfig } from "./config";
 import { DEFAULT_MEMORY_REASONING, stateDirPath } from "./options";
 import { assertLegacyCodemodeSettled } from "./legacy-codemode-readiness";
 import { listWorkspaces, workspaceForCwd } from "./workspaces";
-import { normalizeMessage, normalizeBlocks } from "./pi-state";
+import { directMessage, normalizeMessage, normalizeBlocks } from "./pi-state";
 import { ArtifactResolver } from "./artifact-resolver";
 import {
   resolvePresentation,
@@ -105,6 +105,15 @@ export function entryMessages(entries: readonly EntryRecord[]): UiMessage[] {
         return [normalized];
       });
     const data = entry.data as Record<string, unknown> | undefined;
+    if (entry.kind === "batty.rewound-delivery")
+      return [
+        directMessage(
+          String(entry.id),
+          data!.timestamp as number,
+          data!.text as string,
+          data!.presentation as MessagePresentation | undefined,
+        ),
+      ];
     const original = data?.original as Record<string, unknown> | undefined;
     if (original?.type === "custom_message") {
       const message = normalizeMessage(

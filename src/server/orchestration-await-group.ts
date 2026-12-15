@@ -33,6 +33,7 @@ export type RemoteAwaitTarget = {
   assignmentId: string;
   sessionId: string;
   owned: boolean;
+  originRequestId?: string;
   settled?: NodeOutputs["node.assignment"];
 };
 
@@ -184,6 +185,11 @@ export function createAwaitGroup(services: OrchestrationServices) {
               return result
                 ? [
                     {
+                      source:
+                        "node" in target
+                          ? (target.originRequestId ??
+                            ("originRequestId" in result ? result.originRequestId : undefined))
+                          : target.assignmentId,
                       requestId: reportKey(target, parentId),
                       content: workerResultNotice(target.sessionId, target.assignmentId, result),
                     },

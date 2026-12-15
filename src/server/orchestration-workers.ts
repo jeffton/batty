@@ -41,6 +41,7 @@ import {
 import { readAttachmentText } from "@/shared/message-attachments";
 import { presentInputNotice, selectWorkerInput } from "./worker-message-attachments";
 
+import { submitProgress } from "./rewound-delivery";
 import { ArchivedWorker, DeliveryRecord, progressReportKey } from "./orchestration-history";
 
 import {
@@ -604,13 +605,9 @@ export function createWorkers(
           return reply(
             `Reported to remote parent. Session ID: ${api.conversationId}. Work may continue.`,
           );
-        await (await api.conversation(parentId, ctx))!.submit(
-          {
-            type: "input",
-            content,
-            whenBusy: "steer",
-            requestId: `batty-progress:${api.taskId}`,
-          },
+        const parent = (await api.conversation(parentId, ctx))!;
+        await api.commit(
+          (tx) => submitProgress(tx, parent, assignmentId, `batty-progress:${api.taskId}`, content),
           ctx,
         );
         return reply(`Reported to parent. Session ID: ${api.conversationId}. Work may continue.`);

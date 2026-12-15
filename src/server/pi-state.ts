@@ -288,6 +288,28 @@ function messageId(prefix: string, timestamp: number, index: number): string {
   return `${prefix}-${timestamp}-${index}`;
 }
 
+export function directMessage(
+  id: string,
+  timestamp: number,
+  text: string,
+  presentation?: MessagePresentation,
+  cron?: CronResultSource,
+): UiMessage {
+  return {
+    id,
+    role: "assistant",
+    timestamp,
+    turnPhase: "final",
+    stopReason: "stop",
+    directDelivery: cron ? { kind: "cron", ...cron } : { kind: "system" },
+    blocks: [{ type: "text", text }],
+    sentFiles: presentation?.sentFiles,
+    sites: presentation?.sites?.map(decodeSiteAttachmentDescriptor),
+    fileChanges: presentation?.fileChanges,
+    ...(presentation?.historical ? { historicalPresentation: true as const } : {}),
+  };
+}
+
 export function normalizeMessage(
   message: AgentMessage,
   index: number,
@@ -305,22 +327,13 @@ export function normalizeMessage(
       const direct = notice.data?.directDelivery as { text: string } | undefined;
       if ((notice.kind === "cron" || notice.kind === "system") && direct) {
         const presentation = notice.data?.runtimePresentation as MessagePresentation | undefined;
-        return {
-          id: messageId("assistant", message.timestamp, index),
-          role: "assistant",
-          timestamp: message.timestamp,
-          turnPhase: "final",
-          stopReason: "stop",
-          directDelivery:
-            notice.kind === "cron"
-              ? { kind: "cron", ...(notice.data!.cron as CronResultSource) }
-              : { kind: "system" },
-          blocks: [{ type: "text", text: direct.text }],
-          sentFiles: presentation?.sentFiles,
-          sites: presentation?.sites?.map(decodeSiteAttachmentDescriptor),
-          fileChanges: presentation?.fileChanges,
-          ...(presentation?.historical ? { historicalPresentation: true as const } : {}),
-        };
+        return directMessage(
+          messageId("assistant", message.timestamp, index),
+          message.timestamp,
+          direct.text,
+          presentation,
+          notice.kind === "cron" ? (notice.data!.cron as CronResultSource) : undefined,
+        );
       }
       return normalizeMessage(buildRuntimeNoticeMessage(notice, message.timestamp), index, options);
     }

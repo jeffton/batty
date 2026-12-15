@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { describePresentation, type MessagePresentation } from "./message-presentation";
 import { encodeRuntimeNotice } from "./runtime-notices";
+import { appendRewoundDelivery, wasRewound, type AssignmentSource } from "./rewound-delivery";
 import { DeliveryRecord } from "./orchestration-history";
 
 export type WorkerResult = {
@@ -49,6 +50,7 @@ export async function workerResultReceipt(tx: Tx, recipient: ConversationId, req
       ? await tx.submissionByRequest(recipient, requestId)
       : await tx.submission(state.resultSubmission);
   const committed =
+    state.directDelivered ||
     submission?.entry !== undefined ||
     (submission?.status === "queued" && submission.id === state.resultSubmission) ||
     (await previouslyJoined(tx, recipient, requestId));
@@ -80,13 +82,41 @@ async function previouslyJoined(tx: Tx, recipient: ConversationId, requestId: st
   return false;
 }
 
+export async function deliverRewoundResult(
+  tx: Tx,
+  recipient: ConversationId,
+  source: AssignmentSource,
+  requestId: string,
+  content: string,
+) {
+  if (!(await wasRewound(tx, recipient, source))) return false;
+  const receipt = await workerResultReceipt(tx, recipient, requestId);
+  if (!receipt.committed) await deliverDirect(tx, recipient, receipt, content);
+  return true;
+}
+
+async function deliverDirect(
+  tx: Tx,
+  recipient: ConversationId,
+  { state, submission }: Awaited<ReturnType<typeof workerResultReceipt>>,
+  content: string,
+) {
+  if (submission?.status === "queued")
+    tx.settleSubmission(submission.id, { status: "unanswered", reason: "rewound" });
+  await appendRewoundDelivery(tx, recipient, content);
+  state.directDelivered = true;
+}
+
 export async function stageWorkerResults(
   tx: Tx,
   recipient: ConversationId,
-  results: { requestId: string; content: string }[],
+  results: { requestId: string; content: string; source?: AssignmentSource }[],
 ): Promise<SubmissionId[]> {
   const receipts = await Promise.all(
-    results.map(({ requestId }) => workerResultReceipt(tx, recipient, requestId)),
+    results.map(async ({ requestId, source }) => ({
+      ...(await workerResultReceipt(tx, recipient, requestId)),
+      direct: source !== undefined && (await wasRewound(tx, recipient, source)),
+    })),
   );
   const inbox = await tx.doc(InboxDoc, recipient);
   const queued = new Set(inbox.items.map((item) => item.id));
@@ -94,6 +124,10 @@ export async function stageWorkerResults(
   for (const [index, { requestId, content }] of results.entries()) {
     const { state, submission, committed } = receipts[index]!;
     if (committed || (submission?.status === "queued" && queued.has(submission.id))) continue;
+    if (receipts[index]!.direct) {
+      await deliverDirect(tx, recipient, receipts[index]!, content);
+      continue;
+    }
     const id =
       submission?.status === "queued"
         ? submission.id

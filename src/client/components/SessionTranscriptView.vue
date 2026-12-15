@@ -36,7 +36,7 @@ const props = withDefaults(
     loadingOlderMessages?: boolean;
     alwaysShowDetails?: boolean;
     allowSessionPopovers?: boolean;
-    allowNewTopic?: boolean;
+    allowRewind?: boolean;
   }>(),
   {
     session: undefined,
@@ -700,7 +700,7 @@ watch(
     :is-streaming="Boolean(props.session?.isStreaming)"
     :run-failure="props.session?.runFailure"
     :session="props.session"
-    :allow-new-topic="props.allowNewTopic"
+    :allow-rewind="props.allowRewind"
     :is-pinned-to-bottom="isTranscriptPinnedToBottom"
     @jump-to-latest="jumpToLatest"
     :allow-session-popovers="props.allowSessionPopovers"

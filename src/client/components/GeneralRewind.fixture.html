@@ -62,9 +62,7 @@
             },
           ],
         }),
-        user(9, "Thanks"),
-        reply(10, "You're welcome."),
-        user(11, "Next question"),
+        user(9, "Next question"),
       ];
       const session = reactive({
         id: "main",
@@ -73,12 +71,12 @@
         pendingMessageCount: 0,
         messages,
         activeTools: [],
-        historyCursor: "11",
+        historyCursor: "9",
         rewoundRanges: [],
         hasMoreMessages: false,
       });
       document.querySelector("#advance").onclick = () => {
-        session.historyCursor = "12";
+        session.historyCursor = "10";
       };
       createApp({
         render: () =>

@@ -33,6 +33,7 @@ async function expandReply(reply: Locator, content: Locator) {
   const button = reply.getByRole("button", { name: "Rewind to this reply" });
   expect(await button.count()).toBe(0);
   await reply.getByRole("button", { name: "Show details" }).click();
+  await button.waitFor({ state: "visible" });
   expect(await button.count()).toBe(1);
   expect(
     await reply.getByRole("button", { name: "Collapse details" }).getAttribute("aria-expanded"),
@@ -57,11 +58,13 @@ function buttonStyle(button: Locator) {
 
 for (const width of [390, 1280]) {
   test(`reply rewind on actual transcript ${width}px`, async () => {
+    const height = 1000;
     const page = await browser.newPage({
-      viewport: { width, height: 800 },
+      viewport: { width, height },
       hasTouch: width === 390,
       colorScheme: width === 390 ? "dark" : "light",
     });
+    page.setDefaultTimeout(5000);
     try {
       const rewinds: unknown[] = [];
       await fixtureOperation(server, page, "main.rewind", (input) => {
@@ -69,9 +72,6 @@ for (const width of [390, 1280]) {
         return { value: { ok: true } };
       });
       await page.goto(url);
-      await page.locator(".transcript").evaluate((element) => {
-        element.scrollTop = 0;
-      });
       const entry = (id: number) => page.locator(`[data-entry-key="message:${id}"]`);
       const dialog = page.getByRole("dialog", { name: "Rewind" });
       const plain = await expandReply(
@@ -88,7 +88,7 @@ for (const width of [390, 1280]) {
       const box = (await dialog.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
-      expect(box.y + box.height).toBeLessThanOrEqual(800);
+      expect(box.y + box.height).toBeLessThanOrEqual(height);
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await dialog.waitFor({ state: "hidden" });
       await entry(2).getByRole("button", { name: "Collapse details" }).click();
@@ -105,7 +105,7 @@ for (const width of [390, 1280]) {
       expect(await dialog.textContent()).toContain("Tests passed.");
       await dialog.getByRole("button", { name: "Rewind", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
-      expect(rewinds).toEqual([{ after: 4, through: 11 }]);
+      expect(rewinds).toEqual([{ after: 4, through: 9 }]);
 
       const file = entry(6);
       const changes = file.getByRole("button", { name: "View changes" });

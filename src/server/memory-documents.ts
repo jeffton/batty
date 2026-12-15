@@ -2,7 +2,12 @@ import { defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
 import type { MemoryLeaf } from "./memory-projection";
 import type { Part } from "./memory-view";
 
-export type MemorySnapshot = { generation: number; count: number; prepared: number };
+export type MemorySnapshot = {
+  generation: number;
+  count: number;
+  prepared: number;
+  closedTasks?: number;
+};
 export type MemoryPacket = {
   view: string;
   boundary: number;
@@ -50,7 +55,9 @@ export const WorkerMemory = defineDoc<WorkerMemoryPacket>({
   initial: () => ({ view: null }),
 });
 
+export type ClosedTask = Part & { after: number; through: number };
 export type MemoryIndex = {
+  closedTasks?: ClosedTask[];
   count: number;
   cursor: number;
   viewCount: number;

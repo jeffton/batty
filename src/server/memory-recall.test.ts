@@ -85,6 +85,12 @@ test("recall keeps source IDs without automatic neighbors, excludes visible/rece
     expect(found.text).not.toContain("1+1|");
     expect(found.text).not.toContain("Altså i og ikke på");
     expect(await search.recall(1, "Fur", [], 82, new Set([0, 1]))).toMatchObject({ text: "" });
+    expect(
+      await search.recall(1, "Fur", [], 82, new Set(), [{ start: 0, count: 1 }]),
+    ).toMatchObject({ text: "" });
+    expect(await search.search(1, { query: "Fur" })).toContainEqual(
+      expect.objectContaining({ id: 0 }),
+    );
     expect(await search.recall(1, "Fur", [], 10, new Set())).toMatchObject({ text: "" });
     expect(await search.recall(1, "unknowntopic", [], 82, new Set())).toMatchObject({
       terms: [],

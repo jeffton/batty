@@ -36,6 +36,7 @@ const props = withDefaults(
     loadingOlderMessages?: boolean;
     alwaysShowDetails?: boolean;
     allowSessionPopovers?: boolean;
+    allowNewTopic?: boolean;
   }>(),
   {
     session: undefined,
@@ -698,6 +699,8 @@ watch(
     :kept-history-indexes="keptHistoryIndexes"
     :is-streaming="Boolean(props.session?.isStreaming)"
     :run-failure="props.session?.runFailure"
+    :session="props.session"
+    :allow-new-topic="props.allowNewTopic"
     :is-pinned-to-bottom="isTranscriptPinnedToBottom"
     @jump-to-latest="jumpToLatest"
     :allow-session-popovers="props.allowSessionPopovers"

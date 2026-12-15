@@ -324,6 +324,7 @@ async function removeQueuedPrompt(prompt: QueuedPrompt): Promise<void> {
         :optimistic-messages="activeOptimisticMessages"
         :load-older-messages="() => store.loadOlderMessages()"
         :loading-older-messages="store.loadingOlderMessages"
+        allow-new-topic
       />
 
       <MessageComposer

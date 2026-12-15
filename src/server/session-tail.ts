@@ -24,10 +24,19 @@ function contributions(entries: readonly EntryRecord[]): Message[][] {
           ? edit.messages
           : (entry.model ?? []);
     return model.flatMap((message): Message[] => {
+      if (message.role === "assistant" && message.stopReason === "error") {
+        return [
+          {
+            role: "user",
+            timestamp: message.timestamp,
+            content:
+              "[Batty: the preceding model request failed. Its inputs are history, not pending work. Do not retry automatically. Respect any provider refusal.]",
+          },
+        ];
+      }
       if (
         message.role === "system" ||
-        (message.role === "assistant" &&
-          ["aborted", "error", "deferred"].includes(message.stopReason))
+        (message.role === "assistant" && ["aborted", "deferred"].includes(message.stopReason))
       )
         return [];
       const notice = message.role === "user" && decodeRuntimeNotice(message.content);

@@ -359,7 +359,7 @@ test("native history applies edits and pairs real results before interleaved rep
         },
       ],
     },
-    { id: 6, model: [fauxAssistantMessage([fauxText("failed")], { stopReason: "error" })] },
+    { id: 6, model: [fauxAssistantMessage([fauxText("partial draft")], { stopReason: "error" })] },
   ].map((entry) => ({ conversationId: 1, kind: "test", ...entry })) as unknown as EntryRecord[];
   const messages = sessionMessages(entries);
   expect(messages.map((message) => message.role)).toEqual([
@@ -367,11 +367,13 @@ test("native history applies edits and pairs real results before interleaved rep
     "toolResult",
     "user",
     "user",
+    "user",
   ]);
+  expect(messages.at(-1)?.content).toContain("model request failed");
   expect(JSON.stringify(messages)).toContain("real result");
   expect(JSON.stringify(messages)).toContain("replacement");
   expect(JSON.stringify(messages)).not.toContain("original");
-  expect(JSON.stringify(messages)).not.toContain("failed");
+  expect(JSON.stringify(messages)).not.toContain("partial draft");
   const largeResult = structuredClone(entries);
   largeResult[2] = {
     ...largeResult[2]!,

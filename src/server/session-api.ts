@@ -232,6 +232,10 @@ export function createSessionOperations(
     },
     { body: true },
   );
+  add("main.closeFailedTask", async ({ taskId }) => {
+    await runtime.memory.closeFailedTask(taskId, context);
+    return { ok: true as const };
+  });
   add("main.stop", async () => {
     await runtime.tools.abortConversation(runtime.main.id);
     await runtime.main.abort(context);

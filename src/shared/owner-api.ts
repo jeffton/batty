@@ -34,6 +34,7 @@ export interface OwnerInputs {
     files: { name: string; type: string; size: number }[];
   };
   "main.stop": Record<string, never>;
+  "main.closeFailedTask": { taskId: number };
   "main.queue.remove": { kind?: string; index: number };
   "workspace.list": Record<string, never>;
   "workspace.git": { workspaceId: string };
@@ -125,6 +126,7 @@ export interface OwnerOutputs {
   "session.watch": Record<string, never>;
   "main.submit": { disposition: "started" | "queued"; submissionId: string; sessionId: string };
   "main.stop": { ok: true };
+  "main.closeFailedTask": { ok: true };
   "main.queue.remove": Ui.SessionState;
   "workspace.list": { workspaces: Ui.WorkspaceInfo[] };
   "workspace.git": { branch: string | null };

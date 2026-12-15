@@ -35,7 +35,14 @@ import { isMemoryNoise, stripNoiseClauses } from "./memory-noise";
 import { createMemoryCompressor, MemoryFatalError, NODE_BYTES } from "./memory-compression";
 import { createMemoryReader } from "./memory-reader";
 import { createMemoryRequests } from "./memory-requests";
-import { snapshotView, captureMemorySnapshot, workerMemoryView } from "./memory-snapshot";
+import {
+  countThrough,
+  contextParts,
+  snapshotView,
+  captureMemorySnapshot,
+  workerMemoryView,
+} from "./memory-snapshot";
+import { closeFailedTask } from "./close-failed-task";
 import {
   Leaves,
   Generations,
@@ -310,17 +317,23 @@ export function createMemory(config: MemoryConfig, models: Models) {
     context: Context,
     child: (part: Part) => string | Promise<string>,
   ) {
+    const retained = contextParts(part, index.closedTasks);
+    if (!retained.length) return "note: Failed task closed by the user; original in history.";
     if (part.count === 1) {
       const leaf = await leafAt(part.start, context);
       return isMemoryNoise(leaf) ? "" : `${leaf.kind}: ${leaf.text}`;
     }
     const count = part.count / 2;
-    return [
-      await child({ start: part.start, count }),
-      await child({ start: part.start + count, count }),
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const parts =
+      retained[0] === part
+        ? [
+            { start: part.start, count },
+            { start: part.start + count, count },
+          ]
+        : retained;
+    const texts = [];
+    for (const item of parts) texts.push(await child(item));
+    return texts.filter(Boolean).join("\n");
   }
   async function build(
     part: Part,
@@ -641,6 +654,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
         prepared: index.viewCount,
         generation: overviewGeneration,
         parts: overviewParts,
+        closedTasks: index.closedTasks,
         leaf: leafAt,
         node: childText,
       },
@@ -672,6 +686,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
     main: () => main,
     harness: () => harness,
     rootSessionId: () => rootSessionId,
+    closedTasks: () => index.closedTasks,
     archiveView,
     workerView: (context, pinned) =>
       exclusive(async () => {
@@ -697,13 +712,28 @@ export function createMemory(config: MemoryConfig, models: Models) {
         if (!searchIndex) return "";
         await syncTo(Number.MAX_SAFE_INTEGER, context);
         await indexSearch(context);
-        return (await searchIndex.recall(main.id, prompt, recent, before, visible)).text;
+        return (
+          await searchIndex.recall(main.id, prompt, recent, before, visible, index.closedTasks)
+        ).text;
       }),
     report,
   });
   return {
     extension: requests.extension,
     validateRequest: requests.validateRequest,
+    closeFailedTask: (taskId: number, context: Context) =>
+      exclusive(async () => {
+        const closed = await closeFailedTask(
+          main,
+          taskId,
+          async (entry) => {
+            await syncTo(entry, context);
+            return countThrough({ count: index.count, leaf: leafAt }, entry, context);
+          },
+          context,
+        );
+        (index.closedTasks ??= []).push(closed);
+      }),
     async bind(
       open: Harness,
       root: Conversation,

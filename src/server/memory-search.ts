@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import type { Part } from "./memory-view";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { isMemoryNoise, type MemoryLeaf } from "./memory";
 
@@ -194,6 +195,7 @@ export async function createMemorySearch(db: SqliteDatabase) {
       recent: string[],
       before: number,
       visible: Set<number>,
+      closedTasks?: readonly Part[],
     ) {
       // Bound input work even for pasted documents. Keep current words and
       // conversational context in separate retrieval lanes.
@@ -289,7 +291,12 @@ export async function createMemorySearch(db: SqliteDatabase) {
       const hits = new Map<number, RankedHit>();
       for (const hit of [...currentHits, ...contextHits, ...individualHits.flat()])
         // Prefer the multi-term current-query excerpt over context or single-word snippets.
-        if (!visible.has(hit.id) && !hits.has(hit.id)) hits.set(hit.id, hit);
+        if (
+          !visible.has(hit.id) &&
+          !hits.has(hit.id) &&
+          !closedTasks?.some((task) => task.start <= hit.id && hit.id < task.start + task.count)
+        )
+          hits.set(hit.id, hit);
       if (!hits.size) return { terms, text: "" };
       const rowids = [...hits.values()].map((hit) => hit.rowid);
       const rows = await db.all<Hit>(

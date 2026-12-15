@@ -527,6 +527,13 @@ export class Runtime {
       runFailure: failureLabel
         ? `${failureLabel}${failure?.detail ? `: ${failure.detail}` : ""}`
         : null,
+      failedTaskId:
+        role === "assistant" &&
+        failure?.reason === "model_error" &&
+        !live?.run &&
+        !inbox?.items.length
+          ? failure.taskId
+          : null,
       // Main declines native compaction tasks; only workers produce native summaries.
       isCompacting: policy.nativeCompaction && Boolean(live?.compactions?.length),
       memoryPreparation: conversation.id === this.main.id ? this.memory.status() : undefined,

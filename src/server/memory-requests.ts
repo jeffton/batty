@@ -32,6 +32,7 @@ import {
   MemoryRecall,
   SessionMemory,
   type MemorySnapshot,
+  type ClosedTask,
   type WorkerMemoryPacket,
 } from "./memory-documents";
 import { SESSION_TAIL_BYTES, rolloverBoundary, sessionMessages } from "./session-tail";
@@ -48,6 +49,7 @@ type MemoryRequests = {
   main: () => Conversation;
   harness: () => Harness;
   rootSessionId: () => string;
+  closedTasks: () => readonly ClosedTask[] | undefined;
   archiveView: (maximum: number) => Promise<{ view: string; snapshot: MemorySnapshot }>;
   workerView: (
     context: Context,
@@ -113,6 +115,7 @@ export function createMemoryRequests({
   main,
   harness,
   rootSessionId,
+  closedTasks,
   archiveView,
   workerView,
   readyArchive,
@@ -155,7 +158,16 @@ export function createMemoryRequests({
   }
   async function sessionAt(maximum: number, currentInput: number, context: Context) {
     const saved = await harness().snapshot(SessionMemory, main().id, context);
-    if (saved) return saved;
+    if (saved) {
+      if (saved.snapshot.closedTasks === closedTasks()?.length) return saved;
+      const prepared = await readyArchive(saved.boundary - 1, context);
+      if (!prepared) throw new Error("Missing prepared archive for closed task");
+      await main().commit(async (tx) => {
+        const session = await tx.doc(SessionMemory, main().id);
+        if (session.boundary === saved.boundary) Object.assign(session, prepared);
+      }, context);
+      return { ...saved, ...prepared };
+    }
     // Adopt a complete existing tree without inference on the initial request,
     // whether it belongs to main or a worker.
     const entries = await history(0, maximum, context);
@@ -183,7 +195,13 @@ export function createMemoryRequests({
       entries.push(...page.items);
       cursor = page.next;
     } while (cursor);
-    return entries.reverse();
+    const closed = closedTasks();
+    entries.reverse();
+    return closed
+      ? entries.filter(
+          (entry) => !closed.some((task) => task.after < entry.id && entry.id <= task.through),
+        )
+      : entries;
   }
   function archiveLater(entries: EntryRecord[], input: number, boundary: number) {
     if (closed || archiving) return;
@@ -420,7 +438,11 @@ export function createMemoryRequests({
               // then atomically adopt its prefix without losing this submission.
               await awaitWithContext(archiving, context);
               const session = await harness().snapshot(SessionMemory, main().id, context);
-              if (session && session.boundary > (packet.tailBoundary ?? packet.boundary)) {
+              if (
+                session &&
+                session.snapshot.closedTasks === closedTasks()?.length &&
+                session.boundary > (packet.tailBoundary ?? packet.boundary)
+              ) {
                 packet = { ...session, boundary: input.entry!, tailBoundary: session.boundary };
                 await main().commit(async (tx) => {
                   Object.assign(await tx.doc(Packets, main().id, String(runId), packet), packet);

@@ -294,7 +294,7 @@ This is a breaking change without aliases. Instructions and scripts must use the
 
 ## File search deadlines
 
-`find` and `grep` accept an optional positive `timeout` in seconds (default 30). The workspace's Batty process applies it to each search, including direct calls, codemode and Antigravity. Remote workers use their own installation. On timeout Batty stops `fd` or `rg` and returns a tool error, not partial matches. Normal result and byte limits still return marked, truncated results. A longer search inside codemode also needs to fit the script's `timeout_ms`.
+`find` and `grep` accept an optional positive `timeout` in seconds (default 30). The workspace's Batty process applies it to each search, including direct calls, codemode and Antigravity. Remote workers use their own installation. On timeout Batty stops `fd` or `rg` and returns the matches already read, marked as incomplete. In codemode the partial output is the error message, not a complete result. Normal result and byte limits still return marked, truncated results. A longer search inside codemode also needs to fit the script's `timeout_ms`.
 
 ## Image reads in codemode
 

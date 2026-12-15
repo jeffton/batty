@@ -7,9 +7,15 @@ import type {
 
 const DEFAULT_TIMEOUT_SECONDS = 30;
 
-export function withSearchTimeout(
-  native: ReturnType<typeof createFindToolDefinition | typeof createGrepToolDefinition>,
-) {
+class SearchDeadline extends Error {}
+
+type SearchFactory = (
+  cwd: string,
+  options: { partialOnAbort: (reason: unknown) => boolean },
+) => ReturnType<typeof createFindToolDefinition | typeof createGrepToolDefinition>;
+
+export function withSearchTimeout(cwd: string, create: SearchFactory) {
+  const native = create(cwd, { partialOnAbort: (reason) => reason instanceof SearchDeadline });
   const parameters = Type.Object({
     ...native.parameters.properties,
     timeout: Type.Optional(
@@ -32,15 +38,21 @@ export function withSearchTimeout(
     ) {
       const deadline = new AbortController();
       const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal;
-      const timer = setTimeout(() => deadline.abort(), timeout * 1000);
+      const expired = new SearchDeadline(
+        `${native.name} timed out after ${timeout}s; results are incomplete.`,
+      );
+      const timer = setTimeout(() => deadline.abort(expired), timeout * 1000);
       try {
-        return await native.execute(id, args, signal, onUpdate, ctx);
-      } catch (error) {
-        if (deadline.signal.aborted && signal.reason === deadline.signal.reason)
-          throw new Error(
-            `${native.name} timed out after ${timeout}s. Narrow the search or increase timeout.`,
-          );
-        throw error;
+        const result = await native.execute(id, args, signal, onUpdate, ctx).catch((error) => {
+          if (signal.reason !== expired) throw error;
+          return { content: [], details: undefined };
+        });
+        if (signal.reason !== expired) return result;
+        return {
+          ...result,
+          isError: true,
+          content: [{ type: "text" as const, text: `[${expired.message}]\n` }, ...result.content],
+        };
       } finally {
         clearTimeout(timer);
       }

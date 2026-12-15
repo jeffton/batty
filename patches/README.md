@@ -2,7 +2,7 @@
 
 ## pi-coding-agent 1.10.0: cancellable file search
 
-Batty supplies the deadline in [search-tool.ts](../src/server/search-tool.ts). The SDK patch makes PATH probes and first-use installation asynchronous and cancellable, covers the gap before ripgrep starts, and force-stops the search process on abort, including after a result-limit stop. Remove it when upstream cancellation covers those cases. The bundled interactive CLI is not used by Batty.
+Batty supplies the deadline in [search-tool.ts](../src/server/search-tool.ts). The SDK patch makes PATH probes and first-use installation asynchronous and cancellable, covers the gap before ripgrep starts, and force-stops the search process on abort, including after a result-limit stop. A search deadline retains already-read matches without treating a torn final record as a result. Remove it when upstream cancellation covers those cases. The bundled interactive CLI is not used by Batty.
 
 ## pi-durable 1.10.0: external agent turns
 

@@ -171,8 +171,8 @@ export async function createTools(config: AppConfig) {
             }),
           "safe",
         ),
-    unscoped("find", (cwd) => withSearchTimeout(createFindToolDefinition(cwd)), "safe"),
-    unscoped("grep", (cwd) => withSearchTimeout(createGrepToolDefinition(cwd)), "safe"),
+    unscoped("find", (cwd) => withSearchTimeout(cwd, createFindToolDefinition), "safe"),
+    unscoped("grep", (cwd) => withSearchTimeout(cwd, createGrepToolDefinition), "safe"),
   ];
   const scoped = (
     name: string,

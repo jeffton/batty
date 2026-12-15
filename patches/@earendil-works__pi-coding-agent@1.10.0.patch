@@ -1,17 +1,41 @@
+diff --git a/dist/core/tools/find.d.ts b/dist/core/tools/find.d.ts
+index 988c216c21d9106924d65a89bef932ceb3101377..a60ead3db6f3a680d7422ee5bbc1ef75a226d0e8 100644
+--- a/dist/core/tools/find.d.ts
++++ b/dist/core/tools/find.d.ts
+@@ -33,6 +33,8 @@ export interface FindOperations {
+     }) => Promise<string[]> | string[];
+ }
+ export interface FindToolOptions {
++    /** Retain matches already read when this abort reason denotes a search deadline. */
++    partialOnAbort?: (reason: unknown) => boolean;
+     /** Custom operations for find. Default: local filesystem plus fd */
+     operations?: FindOperations;
+ }
 diff --git a/dist/core/tools/find.js b/dist/core/tools/find.js
-index d398498027db4bbffc6f990148b2e21cd01b82fc..52ea46b7413d7dea154171e30f930e942a37de46 100644
+index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc546f47ba7a 100644
 --- a/dist/core/tools/find.js
 +++ b/dist/core/tools/find.js
-@@ -57,7 +57,7 @@ export function createFindToolDefinition(cwd, options) {
+@@ -47,6 +47,7 @@ export function createFindToolDefinition(cwd, options) {
+                     return;
+                 }
+                 let settled = false;
++                let getPartialResult;
+                 let stopChild;
+                 const settle = (fn) => {
+                     if (settled)
+@@ -57,8 +58,9 @@ export function createFindToolDefinition(cwd, options) {
                      fn();
                  };
                  const onAbort = () => {
 -                    stopChild?.();
+-                    settle(() => reject(new Error("Operation aborted")));
 +                    stopChild?.("SIGKILL");
-                     settle(() => reject(new Error("Operation aborted")));
++                    const partial = options?.partialOnAbort?.(signal.reason) ? getPartialResult?.() : undefined;
++                    settle(() => partial ? resolve(partial) : reject(new Error("Operation aborted")));
                  };
                  signal?.addEventListener("abort", onAbort, { once: true });
-@@ -121,7 +121,7 @@ export function createFindToolDefinition(cwd, options) {
+                 (async () => {
+@@ -121,7 +123,7 @@ export function createFindToolDefinition(cwd, options) {
                              return;
                          }
                          // Default implementation uses fd.
@@ -20,7 +44,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..52ea46b7413d7dea154171e30f930e94
                          if (signal?.aborted) {
                              settle(() => reject(new Error("Operation aborted")));
                              return;
-@@ -136,7 +136,7 @@ export function createFindToolDefinition(cwd, options) {
+@@ -136,7 +138,7 @@ export function createFindToolDefinition(cwd, options) {
                          // .gitignore rules stop at nested repo boundaries:
                          // https://github.com/earendil-works/pi/issues/5960
                          let insideGitRepo = false;
@@ -29,7 +53,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..52ea46b7413d7dea154171e30f930e94
                              if (await pathExists(path.join(current, ".git"))) {
                                  insideGitRepo = true;
                                  break;
-@@ -209,9 +209,9 @@ export function createFindToolDefinition(cwd, options) {
+@@ -209,9 +211,9 @@ export function createFindToolDefinition(cwd, options) {
                          // Byte size of all results within the limit, each counted with a trailing newline.
                          let outputBytes = 0;
                          let resultLimitReached = false;
@@ -42,18 +66,110 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..52ea46b7413d7dea154171e30f930e94
                              }
                          };
                          const cleanup = () => {
+@@ -221,6 +223,8 @@ export function createFindToolDefinition(cwd, options) {
+                             stderr += chunk.toString();
+                         });
+                         rl.on("line", (rawLine) => {
++                            if (signal?.aborted)
++                                return;
+                             const line = rawLine.replace(/\r$/, "").trim();
+                             if (!line)
+                                 return;
+@@ -239,28 +243,7 @@ export function createFindToolDefinition(cwd, options) {
+                                 storedResults.push(result);
+                             outputBytes += Buffer.byteLength(result, "utf-8") + 1;
+                         });
+-                        child.on("error", (error) => {
+-                            cleanup();
+-                            settle(() => reject(new Error(`Failed to run fd: ${error.message}`)));
+-                        });
+-                        child.on("close", (code) => {
+-                            cleanup();
+-                            if (signal?.aborted) {
+-                                settle(() => reject(new Error("Operation aborted")));
+-                                return;
+-                            }
+-                            if (code !== 0 && resultCount === 0) {
+-                                const errorMsg = stderr.trim() || `fd exited with code ${code}`;
+-                                settle(() => reject(new Error(errorMsg)));
+-                                return;
+-                            }
+-                            if (resultCount === 0) {
+-                                settle(() => resolve({
+-                                    content: [{ type: "text", text: "No files found matching pattern" }],
+-                                    details: undefined,
+-                                }));
+-                                return;
+-                            }
++                        const formatResult = () => {
+                             // Stored results extend past the byte cap when more exist, so truncateHead decides
+                             // truncation as for the full output; only the totals need the unstored rest.
+                             const truncation = {
+@@ -282,10 +265,35 @@ export function createFindToolDefinition(cwd, options) {
+                             if (notices.length > 0) {
+                                 resultOutput += `\n\n[${notices.join(". ")}]`;
+                             }
+-                            settle(() => resolve({
++                            return {
+                                 content: [{ type: "text", text: resultOutput }],
+                                 details: Object.keys(details).length > 0 ? details : undefined,
+-                            }));
++                            };
++                        };
++                        getPartialResult = () => resultCount > 0 ? formatResult() : undefined;
++                        child.on("error", (error) => {
++                            cleanup();
++                            settle(() => reject(new Error(`Failed to run fd: ${error.message}`)));
++                        });
++                        child.on("close", (code) => {
++                            cleanup();
++                            if (signal?.aborted) {
++                                settle(() => reject(new Error("Operation aborted")));
++                                return;
++                            }
++                            if (code !== 0 && resultCount === 0) {
++                                const errorMsg = stderr.trim() || `fd exited with code ${code}`;
++                                settle(() => reject(new Error(errorMsg)));
++                                return;
++                            }
++                            if (resultCount === 0) {
++                                settle(() => resolve({
++                                    content: [{ type: "text", text: "No files found matching pattern" }],
++                                    details: undefined,
++                                }));
++                                return;
++                            }
++                            settle(() => resolve(formatResult()));
+                         });
+                     }
+                     catch (e) {
+diff --git a/dist/core/tools/grep.d.ts b/dist/core/tools/grep.d.ts
+index 51556331fce8eb132f0c36d1bd0a87aef548a7a9..9d59aa720f4862b29c9f194acde3aab0986fe3f1 100644
+--- a/dist/core/tools/grep.d.ts
++++ b/dist/core/tools/grep.d.ts
+@@ -34,6 +34,8 @@ export interface GrepOperations {
+     readFile?: (absolutePath: string) => Promise<string> | string;
+ }
+ export interface GrepToolOptions {
++    /** Retain matches already read when this abort reason denotes a search deadline. */
++    partialOnAbort?: (reason: unknown) => boolean;
+     /** Custom operations for grep. Default: local filesystem plus ripgrep */
+     operations?: GrepOperations;
+ }
 diff --git a/dist/core/tools/grep.js b/dist/core/tools/grep.js
-index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..270a2678f267431b5e22b5f918b8dd1d1053cb15 100644
+index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902cdf7c8000 100644
 --- a/dist/core/tools/grep.js
 +++ b/dist/core/tools/grep.js
-@@ -50,15 +50,24 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -50,15 +50,26 @@ export function createGrepToolDefinition(cwd, options) {
                      return;
                  }
                  let settled = false;
++                let getPartialResult;
 +                let child;
 +                const onAbort = () => {
 +                    child?.kill("SIGKILL");
-+                    settle(() => reject(new Error("Operation aborted")));
++                    const partial = options?.partialOnAbort?.(signal.reason) ? getPartialResult?.() : undefined;
++                    settle(() => partial ? resolve(partial) : reject(new Error("Operation aborted")));
 +                };
 +                signal?.addEventListener("abort", onAbort, { once: true });
                  const settle = (fn) => {
@@ -72,7 +188,16 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..270a2678f267431b5e22b5f918b8dd1d
                          if (!rgPath) {
                              settle(() => reject(new Error("ripgrep (rg) is not available and could not be downloaded")));
                              return;
-@@ -102,7 +111,9 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -88,6 +99,8 @@ export function createGrepToolDefinition(cwd, options) {
+                         // --no-config: the tool contract (literal, glob, limit, ...) must not depend on
+                         // ambient user config like RIPGREP_CONFIG_PATH. Users can customize via bash or extensions.
+                         const args = ["--no-config", "--json", "--line-number", "--color=never", "--hidden"];
++                        if (options?.partialOnAbort)
++                            args.push("--line-buffered");
+                         if (ignoreCase)
+                             args.push("--ignore-case");
+                         if (literal)
+@@ -102,7 +115,9 @@ export function createGrepToolDefinition(cwd, options) {
                          // It searches "." because rg canonicalizes its cwd: with an absolute path, a symlinked
                          // searchPath (macOS /tmp) would no longer lie under the glob root.
                          args.push("--", pattern, isDirectory ? "." : searchPath);
@@ -83,7 +208,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..270a2678f267431b5e22b5f918b8dd1d
                              cwd: isDirectory ? searchPath : undefined,
                              stdio: ["ignore", "pipe", "pipe"],
                          });
-@@ -111,12 +122,10 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -111,12 +126,10 @@ export function createGrepToolDefinition(cwd, options) {
                          let matchCount = 0;
                          let matchLimitReached = false;
                          let linesTruncated = false;
@@ -96,7 +221,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..270a2678f267431b5e22b5f918b8dd1d
                          };
                          const stopChild = (dueToLimit = false) => {
                              if (!child.killed) {
-@@ -124,11 +133,6 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -124,11 +137,6 @@ export function createGrepToolDefinition(cwd, options) {
                                  child.kill();
                              }
                          };
@@ -108,15 +233,77 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..270a2678f267431b5e22b5f918b8dd1d
                          child.stderr?.on("data", (chunk) => {
                              stderr += chunk.toString();
                          });
-@@ -209,7 +213,7 @@ export function createGrepToolDefinition(cwd, options) {
-                         });
-                         child.on("close", (code) => {
-                             cleanup();
--                            if (aborted) {
-+                            if (signal?.aborted) {
-                                 settle(() => reject(new Error("Operation aborted")));
+@@ -165,7 +173,7 @@ export function createGrepToolDefinition(cwd, options) {
+                             outputLineCount++;
+                         };
+                         rl.on("line", (line) => {
+-                            if (done || !line.trim())
++                            if (signal?.aborted || done || !line.trim())
                                  return;
+                             let event;
+                             try {
+@@ -203,25 +211,7 @@ export function createGrepToolDefinition(cwd, options) {
+                             if (matchLimitReached && !(inWindow && lineNumber < trailingContextEnd))
+                                 finish();
+                         });
+-                        child.on("error", (error) => {
+-                            cleanup();
+-                            settle(() => reject(new Error(`Failed to run ripgrep: ${error.message}`)));
+-                        });
+-                        child.on("close", (code) => {
+-                            cleanup();
+-                            if (aborted) {
+-                                settle(() => reject(new Error("Operation aborted")));
+-                                return;
+-                            }
+-                            if (!killedDueToLimit && code !== 0 && code !== 1) {
+-                                const errorMsg = stderr.trim() || `ripgrep exited with code ${code}`;
+-                                settle(() => reject(new Error(errorMsg)));
+-                                return;
+-                            }
+-                            if (matchCount === 0) {
+-                                settle(() => resolve({ content: [{ type: "text", text: "No matches found" }], details: undefined }));
+-                                return;
+-                            }
++                        const formatResult = () => {
+                             const rawOutput = outputLines.join("\n");
+                             // Apply byte truncation. There is no line limit here because the match limit already capped rows.
+                             const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
+@@ -245,10 +235,32 @@ export function createGrepToolDefinition(cwd, options) {
                              }
+                             if (notices.length > 0)
+                                 output += `\n\n[${notices.join(". ")}]`;
+-                            settle(() => resolve({
++                            return {
+                                 content: [{ type: "text", text: output }],
+                                 details: Object.keys(details).length > 0 ? details : undefined,
+-                            }));
++                            };
++                        };
++                        getPartialResult = () => matchCount > 0 ? formatResult() : undefined;
++                        child.on("error", (error) => {
++                            cleanup();
++                            settle(() => reject(new Error(`Failed to run ripgrep: ${error.message}`)));
++                        });
++                        child.on("close", (code) => {
++                            cleanup();
++                            if (signal?.aborted) {
++                                settle(() => reject(new Error("Operation aborted")));
++                                return;
++                            }
++                            if (!killedDueToLimit && code !== 0 && code !== 1) {
++                                const errorMsg = stderr.trim() || `ripgrep exited with code ${code}`;
++                                settle(() => reject(new Error(errorMsg)));
++                                return;
++                            }
++                            if (matchCount === 0) {
++                                settle(() => resolve({ content: [{ type: "text", text: "No matches found" }], details: undefined }));
++                                return;
++                            }
++                            settle(() => resolve(formatResult()));
+                         });
+                     }
+                     catch (err) {
 diff --git a/dist/utils/tools-manager.d.ts b/dist/utils/tools-manager.d.ts
 index 7d8993d1c25db8e367ac701cb932fde793bff4c7..ace779fdd9042323fa6c5ded08d55453cd32dc08 100644
 --- a/dist/utils/tools-manager.d.ts

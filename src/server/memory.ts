@@ -721,7 +721,11 @@ export function createMemory(config: MemoryConfig, models: Models) {
   return {
     extension: requests.extension,
     validateRequest: requests.validateRequest,
-    closeFailedTask: (taskId: number, context: Context) =>
+    closeFailedTask: (
+      taskId: number,
+      context: Context,
+      pendingRemote?: (taskId: number) => boolean,
+    ) =>
       exclusive(async () => {
         const closed = await closeFailedTask(
           main,
@@ -731,8 +735,9 @@ export function createMemory(config: MemoryConfig, models: Models) {
             return countThrough({ count: index.count, leaf: leafAt }, entry, context);
           },
           context,
+          pendingRemote,
         );
-        (index.closedTasks ??= []).push(closed);
+        (index.closedTasks ??= []).push(...closed);
       }),
     async bind(
       open: Harness,

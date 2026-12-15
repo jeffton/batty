@@ -11,6 +11,8 @@ import {
   type PresentedUserText,
 } from "./message-presentation";
 
+export const MODEL_FAILURE_NOTICE =
+  "[Batty: the preceding model request failed. Any draft is incomplete. Do not retry automatically. Respect provider refusals.]";
 export const BATTY_RUNTIME_NOTICE_CUSTOM_TYPE = "batty-runtime-notice";
 export const STEERING_NOTICE_PREFIX = "Steering message from the calling agent:\n\n";
 export const ASSIGNMENT_NOTICE_PREFIX = [

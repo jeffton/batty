@@ -2,33 +2,55 @@ import type { Context } from "@earendil-works/chord/context";
 import { InboxDoc, LiveDoc, type Conversation } from "@earendil-works/pi-durable";
 import { RpcError } from "@/shared/rpc";
 import { MemoryIndexDoc, type ClosedTask } from "./memory-documents";
+import { OrchestrationDoc } from "./orchestration-state";
 import { encodeRuntimeNotice } from "./runtime-notices";
 
 function noFailedTask(): never {
   throw new RpcError("BAD_INPUT", "This is no longer the current failed task.");
 }
 
-async function failedInterval(main: Conversation, context: Context) {
+async function failedExchange(main: Conversation, taskId: number, context: Context) {
+  const ranges: { after: number; through: number }[] = [];
+  const calls: number[] = [];
   let through: number | undefined;
   let cursor;
   do {
     const page = await main.entries({}, 100, cursor, context);
     for (const entry of page.items) {
       const assistant = entry.model?.find((message) => message.role === "assistant");
-      if (assistant?.stopReason === "error") through ??= entry.id;
+      if (through === undefined && assistant?.stopReason === "error") {
+        if (entry.byTaskId !== taskId) noFailedTask();
+        through = entry.id;
+      }
       if (
         entry.kind === "batty.closed-task" ||
         assistant?.stopReason === "stop" ||
-        assistant?.stopReason === "length"
+        assistant?.stopReason === "length" ||
+        assistant?.stopReason === "aborted"
       ) {
         if (!through) noFailedTask();
-        return { after: entry.id, through };
+        ranges.push({ after: entry.id, through });
+        return { ranges, calls };
+      }
+      if (!through) continue;
+      if (
+        entry.byTaskId &&
+        entry.model?.some(
+          (message) => message.role === "toolResult" && message.toolName === "subagent",
+        )
+      )
+        calls.push(entry.byTaskId);
+      // Passive notifications are already delivered and do not belong to a Pi run.
+      if (entry.model?.length && entry.kind.startsWith("batty.")) {
+        ranges.push({ after: entry.id, through });
+        through = entry.id - 1;
       }
     }
     cursor = page.next;
   } while (cursor);
   if (!through) noFailedTask();
-  return { after: 0, through };
+  ranges.push({ after: 0, through });
+  return { ranges, calls };
 }
 
 export async function closeFailedTask(
@@ -36,11 +58,15 @@ export async function closeFailedTask(
   taskId: number,
   countThrough: (entry: number) => Promise<number>,
   context: Context,
-): Promise<ClosedTask> {
-  const { after, through } = await failedInterval(main, context);
-  const end = await countThrough(through);
-  const start = await countThrough(after);
-  const closed = { after, through, start, count: end - start };
+  pendingRemote?: (taskId: number) => boolean,
+): Promise<ClosedTask[]> {
+  const { ranges, calls } = await failedExchange(main, taskId, context);
+  const closed: ClosedTask[] = [];
+  for (const { after, through } of ranges) {
+    const end = await countThrough(through);
+    const start = await countThrough(after);
+    if (end > start) closed.push({ after, through, start, count: end - start });
+  }
   await main.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, main.id);
     const inbox = await tx.doc(InboxDoc, main.id);
@@ -51,17 +77,21 @@ export async function closeFailedTask(
       live.runFailure.taskId !== taskId
     )
       noFailedTask();
+    const registry = await tx.doc(OrchestrationDoc);
+    if (calls.some((id) => registry.calls[String(id)] || pendingRemote?.(id))) {
+      throw new RpcError("BAD_INPUT", "A subagent from this exchange still has a result pending.");
+    }
     const index = await tx.doc(MemoryIndexDoc, main.id);
-    index.closedTasks = [...(index.closedTasks ?? []), closed];
+    index.closedTasks = [...(index.closedTasks ?? []), ...closed];
     await tx.appendEntry(main.id, {
       kind: "batty.closed-task",
-      data: { taskId, ...closed },
+      data: { taskId, ranges: closed },
       model: [
         {
           role: "user",
           content: encodeRuntimeNotice({
             kind: "system",
-            text: "[Batty: the user closed a failed task and started a new topic. The failed exchange remains in history, outside active context. Do not retry it. All provider refusals stand.]",
+            text: "[Batty: the user closed a failed task and started a new topic. The failed exchange remains in history, outside active context. Do not retry it or retrieve it without an explicit user request. All provider refusals stand.]",
             data: {
               directDelivery: {
                 text: "New topic. The failed exchange is saved in history, outside the active context.",

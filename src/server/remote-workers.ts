@@ -273,6 +273,20 @@ export class RemoteWorkers {
       .values()
       .some((item) => item.node === worker.node && item.session === worker.session);
   }
+  pendingAssignment(parentId: number, taskId: number) {
+    const requestId = `tool:${parentId}:${taskId}`;
+    return this.assignments.values().some((assignment) => {
+      if (
+        assignment.requestId !== requestId ||
+        assignment.grantId !== this.access.getConnection(assignment.node)?.grantId
+      )
+        return false;
+      const worker =
+        assignment.session &&
+        this.workers.get(remoteSessionId(assignment.node, assignment.session));
+      return !worker || !this.terminalDelivered(worker);
+    });
+  }
   private terminalDelivered(worker: WorkerStatus) {
     return (
       worker.summary.status !== "running" &&

@@ -1,6 +1,6 @@
 import type { Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { decodeRuntimeNotice } from "./runtime-notices";
+import { decodeRuntimeNotice, MODEL_FAILURE_NOTICE } from "./runtime-notices";
 
 // One context-size policy, with 20% hysteresis: advance in batches, never
 // every turn. Count meaningful content, not transport encoding or signatures.
@@ -29,8 +29,7 @@ function contributions(entries: readonly EntryRecord[]): Message[][] {
           {
             role: "user",
             timestamp: message.timestamp,
-            content:
-              "[Batty: the preceding model request failed. Its inputs are history, not pending work. Do not retry automatically. Respect any provider refusal.]",
+            content: MODEL_FAILURE_NOTICE,
           },
         ];
       }

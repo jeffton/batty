@@ -249,11 +249,12 @@ export function createMemoryRequests({
   }
   async function workerPacket(api: HookApi, context: Context, view?: ContextView) {
     const packet = await api.snapshot(WorkerMemory, api.conversationId, context);
+    const changed = packet?.snapshot?.closedTasks !== closedTasks()?.length;
     let selected;
     if (view) {
       selected = (await api.snapshot(AgentDoc, api.conversationId, context))!.model!;
     } else {
-      if (packet?.prefix) return packet;
+      if (packet?.prefix && !changed) return packet;
       // A request checkpoint prepared before prefix tracking can resume directly
       // at beforeRequest. Its cutoff and model belong to that request.
       const task = (await harness().getTask(api.taskId, context))!;
@@ -265,13 +266,17 @@ export function createMemoryRequests({
     }
     const head = view.head?.id ?? 0;
     const model = `${selected.provider}/${selected.modelId}`;
-    if (packet?.prefix?.head === head && packet.prefix.model === model) return packet;
+    const newInput =
+      changed && view.messages.findLast((message) => message.role !== "system")?.role === "user";
+    if (!newInput && packet?.prefix?.head === head && packet.prefix.model === model) return packet;
     // A background compaction can fail or be superseded. Only adopt a new
     // overview when the corresponding summary is actually in the transcript.
     const refresh =
       view.head?.kind === "pi.compaction" && packet?.prefix && packet.prefix.head !== head;
     const next =
-      packet?.view == null || refresh ? await workerView(context, packet?.snapshot) : packet;
+      packet?.view == null || refresh || newInput
+        ? await workerView(context, packet?.snapshot)
+        : packet;
     const timestamp = view.messages.reduce(
       (time, message) =>
         message.role === "assistant" ? Math.max(time, message.timestamp + 1) : time,

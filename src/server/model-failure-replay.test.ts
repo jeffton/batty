@@ -12,6 +12,7 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { loadConfig } from "./config";
 import { fixture, cleanup } from "./memory-test-fixture";
 import { SessionMemory } from "./memory-documents";
+import { contextParts } from "./memory-snapshot";
 import { Runtime, context } from "./runtime";
 import { TranscriptImages } from "./transcript-images";
 import { createSessionOperations } from "./session-api";
@@ -37,7 +38,11 @@ test("a failed delegation stays in history; only an explicit new topic closes th
   const failure = (text: string) =>
     fauxAssistantMessage(text ? [fauxText(text)] : [], { stopReason: "error", errorMessage });
   const requests: string[] = [];
-  const faux = fauxProvider({ models: [{ id: "sample" }], tokensPerSecond: 100000 });
+  const delayed = Promise.withResolvers<void>();
+  const faux = fauxProvider({
+    models: [{ id: "sample" }, { id: "other" }],
+    tokensPerSecond: 100000,
+  });
   faux.setResponses(
     Array.from({ length: 16 }, () => (request) => {
       const last = request.messages.findLast((m) => m.role !== "system")!;
@@ -51,6 +56,15 @@ test("a failed delegation stays in history; only an explicit new topic closes th
           [fauxToolCall("subagent", { action: "run", prompt: "check the orange sample" })],
           { stopReason: "toolUse" },
         );
+      if (text.includes("launch a delayed worker"))
+        return fauxAssistantMessage(
+          [fauxToolCall("subagent", { action: "run", prompt: "wait until released" })],
+          { stopReason: "toolUse" },
+        );
+      if (text.includes("wait until released"))
+        return delayed.promise.then(() => failure("delayed"));
+      if (text.includes("Started. Session ID:") && history.includes("launch a delayed worker"))
+        return failure("");
       if (text.includes("Started. Session ID:"))
         return fauxAssistantMessage(
           [
@@ -85,6 +99,14 @@ test("a failed delegation stays in history; only an explicit new topic closes th
     await vi.waitFor(async () => expect((await runtime.state()).failedTaskId).toBeTruthy());
     const first = await runtime.state();
     expect(first.runFailure).toContain(errorMessage);
+    await runtime.main.commit(
+      (tx) =>
+        tx.appendEntry(runtime.main.id, {
+          kind: "batty.cron-result",
+          model: [{ role: "user", content: "passive schedule update", timestamp: Date.now() }],
+        }),
+      context,
+    );
     await input("Hah suk");
     await input("Are we still connected?");
     expect(requests.at(-1)).toContain("check a sample file");
@@ -108,14 +130,17 @@ test("a failed delegation stays in history; only an explicit new topic closes th
     await close(failed.failedTaskId!);
     expect((await runtime.state()).runFailure).toBeNull();
     expect(requests).toHaveLength(before);
+    await runtime.main.configure({ model: { provider: "faux", modelId: "other" } }, context);
     expect((await input("How are oranges grown?")).status).toBe("done");
     await runtime.close();
     runtime = await open();
+    await runtime.main.configure({ model: { provider: "faux", modelId: "sample" } }, context);
     expect((await input("What about apples?")).status).toBe("done");
     expect(requests).toHaveLength(before + 2);
     for (const history of requests.slice(before)) {
       expect(history).toContain("keep this reference");
       expect(history).toContain("blue reference");
+      expect(history).toContain("passive schedule update");
       expect(history).toContain("closed a failed task");
       expect(history).not.toContain("check the orange sample");
       expect(history).not.toContain("check a sample file");
@@ -125,14 +150,33 @@ test("a failed delegation stays in history; only an explicit new topic closes th
     expect(requests.at(-1)).toContain("How are oranges grown?");
     const final = await runtime.state();
     expect(final.messages.slice(0, failed.messages.length)).toEqual(failed.messages);
+    expect(
+      final.messages
+        .slice(-4)
+        .filter((m) => m.role === "assistant")
+        .map((m) => m.model),
+    ).toEqual(["other", "sample"]);
     expect(JSON.stringify(final.messages)).toContain("New topic");
     expect(await runtime.memory.zoom(2, 1)).toContain("check a sample file");
+    await input("launch a delayed worker");
+    const running = (await runtime.state()).failedTaskId!;
+    await expect(runtime.memory.closeFailedTask(running, context)).rejects.toThrow(
+      "result pending",
+    );
+    delayed.resolve();
+    await vi.waitFor(async () => {
+      const current = (await runtime.state()).failedTaskId;
+      expect(current).toBeTruthy();
+      expect(current).not.toBe(running);
+    });
+    await runtime.memory.closeFailedTask((await runtime.state()).failedTaskId!, context);
   } finally {
+    delayed.resolve();
     await runtime.close();
     await rm(directory, { recursive: true, force: true });
     vi.unstubAllEnvs();
   }
-});
+}, 15000);
 
 test("closing an already archived task preserves adjoining context through a second rollover", async () => {
   const f = await fixture();
@@ -171,11 +215,21 @@ test("closing an already archived task preserves adjoining context through a sec
     answer,
     answer,
     answer,
+    answer,
   ]);
+  const workerBefore = await harness.createConversation(
+    { ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "faux-1" } } },
+    context,
+  );
   await input("blue reference");
   await input("orange ".repeat(200));
   await input("next");
   await vi.waitFor(async () => expect((await archive())?.view).toContain("orange"));
+  await memory.prepare();
+  await (
+    await workerBefore.submit({ type: "input", content: "earlier task" }, context)
+  ).wait(context);
+  expect(requests.pop()).toContain("orange");
   const failure = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!;
   await memory.closeFailedTask(failure.taskId, context);
   sources.length = 0;
@@ -189,11 +243,44 @@ test("closing an already archived task preserves adjoining context through a sec
   await input("acknowledge");
   await vi.waitFor(async () => expect((await archive())?.view).toContain("green"));
   await input("check");
-  expect(requests).toHaveLength(4);
+  await memory.prepare();
+  const worker = await harness.createConversation(
+    { ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "faux-1" } } },
+    context,
+  );
+  f.faux.setResponses([answer, answer]);
+  await (
+    await workerBefore.submit({ type: "input", content: "later task" }, context)
+  ).wait(context);
+  expect(requests.at(-1)).not.toContain("green");
+  await (
+    await worker.submit({ type: "input", content: "independent task" }, context)
+  ).wait(context);
+  expect(requests.at(-1)).toContain("main-memory-background");
+  expect(requests.at(-1)).toContain("green");
+  expect(requests).toHaveLength(6);
   for (const request of requests) {
     expect(request).toContain("blue");
     expect(request).not.toContain("orange");
   }
   expect(sources.join("\n")).not.toContain("orange");
   expect(await memory.zoom(2, 1)).toContain("orange");
+});
+
+test("a snapshot crossing closed intervals covers every other prepared leaf exactly once", () => {
+  const part = { start: 0, count: 16 };
+  const ids = Array.from({ length: part.count }, (_, i) => i);
+  for (const start of ids) {
+    for (let end = start + 1; end <= part.count; end++) {
+      const tasks = [{ start, count: end - start }];
+      if (end + 1 < part.count) tasks.push({ start: end + 1, count: 1 });
+      for (const limit of [start, end, part.count]) {
+        const parts = contextParts(part, tasks, limit);
+        const actual = parts.flatMap(({ start, count }) => ids.slice(start, start + count));
+        expect(actual).toEqual(
+          ids.filter((id) => id < limit && (id < start || id >= end) && id !== end + 1),
+        );
+      }
+    }
+  }
 });

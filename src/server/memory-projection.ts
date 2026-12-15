@@ -1,5 +1,5 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { decodeRuntimeNotice } from "./runtime-notices";
+import { decodeRuntimeNotice, MODEL_FAILURE_NOTICE } from "./runtime-notices";
 
 export type MemoryLeaf = {
   kind: "user" | "talk" | "tool" | "echo" | "note";
@@ -41,6 +41,7 @@ export function projectEntry(entry: EntryRecord): MemoryLeaf[] {
       for (const part of message.content)
         if (part.type === "toolCall")
           append("tool", `${part.name} ${JSON.stringify(part.arguments)}`, message.timestamp);
+      if (message.stopReason === "error") append("note", MODEL_FAILURE_NOTICE, message.timestamp);
     } else if (message.role === "toolResult") {
       append(
         "echo",

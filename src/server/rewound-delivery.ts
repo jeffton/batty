@@ -20,9 +20,11 @@ export async function wasRewound(tx: Tx, recipient: ConversationId, source: Assi
   const launch = typeof source === "string" ? Number(source.slice(prefix.length)) : source;
   if (!closedTasks.some(({ after, through }) => after < launch && launch <= through)) return false;
   if (typeof source === "string") return true;
-  const task = (await tx.task(source))!;
+  const task = await tx.task(source);
+  if (task?.conversationId !== recipient) return false;
+  if (task.kind === "batty.await-group" || task.kind === "batty.remote-join") return true;
   const input = task.input as Pick<DeliveryInput, "remoteAssignment" | "runId">;
-  return task.conversationId === recipient && !input.remoteAssignment && !input.runId;
+  return task.kind === "batty.delivery" && !input.remoteAssignment && !input.runId;
 }
 
 export async function appendRewoundDelivery(

@@ -66,6 +66,17 @@ function reportKey(target: AwaitTarget, parentId: ConversationId) {
     : localResultKey(target.assignmentId);
 }
 
+function resultSource(
+  target: AwaitTarget,
+  result: WorkerResult & { originRequestId?: string },
+  waiter: TaskId,
+) {
+  if (!("node" in target)) return target.assignmentId;
+  // A cached peer result without launch metadata belongs to the explicit
+  // await that requested it, not to whichever assignment is currently live.
+  return target.originRequestId ?? result.originRequestId ?? waiter;
+}
+
 function groupKey(parentId: ConversationId, owner: TaskId | undefined, targets: AwaitTarget[]) {
   return `await-group:${JSON.stringify([
     parentId,
@@ -185,11 +196,7 @@ export function createAwaitGroup(services: OrchestrationServices) {
               return result
                 ? [
                     {
-                      source:
-                        "node" in target
-                          ? (target.originRequestId ??
-                            ("originRequestId" in result ? result.originRequestId : undefined))
-                          : target.assignmentId,
+                      source: resultSource(target, result, task.id),
                       requestId: reportKey(target, parentId),
                       content: workerResultNotice(target.sessionId, target.assignmentId, result),
                     },

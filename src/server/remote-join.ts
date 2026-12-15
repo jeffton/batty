@@ -15,7 +15,7 @@ export function createRemoteJoin(services: OrchestrationServices) {
     initial: () => ({ phase: "wait" }),
     phases: {
       wait: async (task, runtime, ctx) => {
-        await services.remoteWorkers!.join(task.input, runtime.signal);
+        await services.remoteWorkers!.join(task.input, runtime.signal, task.id);
         await runtime.commit(async (tx) => {
           // The continuation was submitted durably by join(); retain its submission in the parent's assignment.
           const submission = await tx.submissionByRequest(

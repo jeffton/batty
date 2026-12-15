@@ -3,6 +3,7 @@ import type { Conversation, ConversationId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { NodeOutputs } from "../shared/node-api";
 import { RpcError } from "../shared/rpc";
+import type { AssignmentSource } from "./rewound-delivery";
 import { deliverRewoundResult } from "./orchestration-result";
 import { DeliveryRecord } from "./orchestration-history";
 
@@ -67,12 +68,12 @@ export async function submitRemoteResult(
   parent: Conversation,
   requestId: string,
   content: string,
-  originRequestId?: string,
+  source?: AssignmentSource,
 ) {
   await parent.commit(async (tx) => {
     if (
-      originRequestId &&
-      (await deliverRewoundResult(tx, parent.id, originRequestId, requestId, content))
+      source !== undefined &&
+      (await deliverRewoundResult(tx, parent.id, source, requestId, content))
     )
       return;
     if ((await tx.doc(DeliveryRecord, requestId, {})).join !== undefined) return;

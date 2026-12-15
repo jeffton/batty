@@ -212,6 +212,7 @@ export interface RemoteWorkerService {
   join(
     input: { node: string; session: string; assignmentId: string; parentId: ConversationId },
     signal: AbortSignal,
+    waiter: TaskId,
   ): Promise<void>;
   command(
     args: import("./orchestration-workers").WorkerCommand,

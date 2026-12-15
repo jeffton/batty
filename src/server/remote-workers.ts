@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import type { ConversationId, TaskId } from "@earendil-works/pi-durable";
 import type { RunningSubagent } from "../shared/types";
 import { RemoteAccess, type RemoteConnectionCredentials } from "./remote-access";
 import { ReverseConnections } from "./reverse-connections";
@@ -753,6 +753,7 @@ export class RemoteWorkers {
   async join(
     input: { node: string; session: string; assignmentId: string; parentId: ConversationId },
     signal: AbortSignal,
+    waiter?: TaskId,
   ) {
     const result = await this.waitForAssignment(input, signal);
     const parent = (await this.runtime.harness.conversation(input.parentId, context))!;
@@ -762,7 +763,7 @@ export class RemoteWorkers {
       parent,
       remoteResultKey(input.node, input.assignmentId, input.parentId),
       workerResultNotice(sessionId, input.assignmentId, result),
-      result.originRequestId,
+      result.originRequestId ?? waiter,
     );
   }
   private async deliver(worker: WorkerStatus, message: NodeMessage) {

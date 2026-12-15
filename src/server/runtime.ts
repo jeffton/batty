@@ -536,6 +536,7 @@ export class Runtime {
       runFailure: failureLabel
         ? `${failureLabel}${failure?.detail ? `: ${failure.detail}` : ""}`
         : null,
+      rewoundRanges: role === "assistant" ? this.memory.rewoundRanges() : undefined,
       failedTaskId:
         role === "assistant" &&
         failure?.reason === "model_error" &&

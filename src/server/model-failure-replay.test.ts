@@ -195,7 +195,13 @@ test("a failed delegation stays in history; only explicit Rewind closes the unan
   }
 }, 15000);
 
-test("Rewind splits a mixed await group by launch, including a held result and late files", async () => {
+test.each(["failure", "selection"] as const)(
+  "Rewind (%s) splits a mixed await group by launch, including a held result and late files",
+  mixedAwait,
+  15000,
+);
+
+async function mixedAwait(mode: "failure" | "selection") {
   vi.stubEnv("PI_OFFLINE", "1");
   const directory = await mkdtemp(join(storageRoot, "batty-mixed-rewind-"));
   const instance = await openInstance(directory, "local");
@@ -267,9 +273,16 @@ test("Rewind splits a mixed await group by launch, including a held result and l
       async () => (await runtime.orchestration.listRunning()).length === 2,
       "first result held",
     );
-    await turn("fail while awaiting");
-    const id = (await runtime.state()).failedTaskId!;
-    const rewind = () => runtime.memory.closeFailedTask(id, context);
+    await turn(mode === "failure" ? "fail while awaiting" : "another request while awaiting");
+    const state = await runtime.state();
+    const before = state.messages.filter((m) => m.role === "user")[1]!;
+    const rewind = () =>
+      mode === "failure"
+        ? runtime.memory.closeFailedTask(state.failedTaskId!, context)
+        : runtime.memory.rewind(
+            { before: Number(before.id), through: Number(state.historyCursor) },
+            context,
+          );
     const outcomes = await Promise.allSettled([rewind(), rewind()]);
     expect(outcomes.map((item) => item.status)).toEqual(["fulfilled", "rejected"]);
     expect(await runtime.orchestration.listRunning()).toHaveLength(2);
@@ -301,7 +314,7 @@ test("Rewind splits a mixed await group by launch, including a held result and l
     for (const history of mainRequests) {
       expect(history).toContain("earlier work acknowledged");
       expect(history).not.toMatch(
-        /held findings|late progress|late findings|origin\.txt|start two more|fail while awaiting/,
+        /held findings|late progress|late findings|origin\.txt|start two more|fail while awaiting|another request while awaiting/,
       );
     }
   } finally {
@@ -312,9 +325,14 @@ test("Rewind splits a mixed await group by launch, including a held result and l
     await rm(directory, { recursive: true, force: true });
     vi.unstubAllEnvs();
   }
-}, 15000);
+}
 
-test("closing an already archived task preserves adjoining context through a second rollover", async () => {
+test.each(["failure", "selection"] as const)(
+  "Rewind (%s) in an archive preserves adjoining context through a second rollover",
+  archiveRollover,
+);
+
+async function archiveRollover(mode: "failure" | "selection") {
   const f = await fixture();
   const sources: string[] = [];
   const state = await f.open({
@@ -345,8 +363,8 @@ test("closing an already archived task preserves adjoining context through a sec
     fauxAssistantMessage([], { stopReason: "error", errorMessage: "sample failure" });
   f.faux.setResponses([
     fauxAssistantMessage("blue reply"),
-    error,
-    error,
+    mode === "failure" ? error : fauxAssistantMessage("orange reply"),
+    mode === "failure" ? error : fauxAssistantMessage("other reply"),
     answer,
     answer,
     answer,
@@ -354,7 +372,10 @@ test("closing an already archived task preserves adjoining context through a sec
     answer,
   ]);
   const workerBefore = await harness.createConversation(
-    { ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "faux-1" } } },
+    {
+      ownership: { kind: "ownerless" },
+      agent: { model: { provider: "faux", modelId: "faux-1" } },
+    },
     context,
   );
   await input("blue reference");
@@ -366,8 +387,19 @@ test("closing an already archived task preserves adjoining context through a sec
     await workerBefore.submit({ type: "input", content: "earlier task" }, context)
   ).wait(context);
   expect(requests.pop()).toContain("orange");
-  const failure = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!;
-  await memory.closeFailedTask(failure.taskId, context);
+  if (mode === "failure") {
+    const failure = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!;
+    await memory.closeFailedTask(failure.taskId, context);
+  } else {
+    const history = (await main.entries({}, 100, undefined, context)).items;
+    const before = history.find(
+      (entry) =>
+        entry.model?.[0]?.role === "user" &&
+        typeof entry.model[0].content === "string" &&
+        entry.model[0].content.startsWith("orange"),
+    )!.id;
+    await memory.rewind({ before, through: history[0]!.id }, context);
+  }
   sources.length = 0;
   await input("independent question");
   const baseline = (await archive())!;
@@ -381,7 +413,10 @@ test("closing an already archived task preserves adjoining context through a sec
   await input("check");
   await memory.prepare();
   const worker = await harness.createConversation(
-    { ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "faux-1" } } },
+    {
+      ownership: { kind: "ownerless" },
+      agent: { model: { provider: "faux", modelId: "faux-1" } },
+    },
     context,
   );
   f.faux.setResponses([answer, answer]);
@@ -401,7 +436,7 @@ test("closing an already archived task preserves adjoining context through a sec
   }
   expect(sources.join("\n")).not.toContain("orange");
   expect(await memory.zoom(2, 1)).toContain("orange");
-});
+}
 
 test("an aborted attempt is a boundary only when the generation didn't continue", async () => {
   const f = await fixture();

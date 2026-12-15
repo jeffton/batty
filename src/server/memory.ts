@@ -42,7 +42,7 @@ import {
   captureMemorySnapshot,
   workerMemoryView,
 } from "./memory-snapshot";
-import { closeFailedTask } from "./close-failed-task";
+import { rewind, type RewindTarget } from "./rewind";
 import {
   Leaves,
   Generations,
@@ -318,7 +318,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
     child: (part: Part) => string | Promise<string>,
   ) {
     const retained = contextParts(part, index.closedTasks);
-    if (!retained.length) return "note: Failed task closed by the user; original in history.";
+    if (!retained.length) return "note: Rewound by the user; original in history.";
     if (part.count === 1) {
       const leaf = await leafAt(part.start, context);
       return isMemoryNoise(leaf) ? "" : `${leaf.kind}: ${leaf.text}`;
@@ -718,22 +718,25 @@ export function createMemory(config: MemoryConfig, models: Models) {
       }),
     report,
   });
+  const applyRewind = (target: RewindTarget, context: Context) =>
+    exclusive(async () => {
+      const closed = await rewind(
+        main,
+        target,
+        async (entry) => {
+          await syncTo(entry, context);
+          return countThrough({ count: index.count, leaf: leafAt }, entry, context);
+        },
+        context,
+      );
+      (index.closedTasks ??= []).push(...closed);
+    });
   return {
     extension: requests.extension,
     validateRequest: requests.validateRequest,
-    closeFailedTask: (taskId: number, context: Context) =>
-      exclusive(async () => {
-        const closed = await closeFailedTask(
-          main,
-          taskId,
-          async (entry) => {
-            await syncTo(entry, context);
-            return countThrough({ count: index.count, leaf: leafAt }, entry, context);
-          },
-          context,
-        );
-        (index.closedTasks ??= []).push(...closed);
-      }),
+    rewind: applyRewind,
+    closeFailedTask: (taskId: number, context: Context) => applyRewind({ taskId }, context),
+    rewoundRanges: () => index.closedTasks?.map(({ after, through }) => ({ after, through })),
     async bind(
       open: Harness,
       root: Conversation,

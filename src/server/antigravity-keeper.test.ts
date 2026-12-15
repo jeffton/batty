@@ -53,6 +53,25 @@ const mcp = (message) => fetch(mcpUrl, {
   headers: { "content-type": "application/json" },
   body: JSON.stringify({ jsonrpc: "2.0", ...message }),
 });
+const echo = (step) => update("user_message_chunk", { content: { type: "text", text: step } });
+let steps;
+async function raceInput() {
+  const call = () => mcp({ id: 8, method: "tools/call", params: { name: "fixture" } });
+  // A duplicate ID can only be rejected once the first HTTP handler has entered the bridge.
+  const calls = [call(), call()];
+  const duplicate = await Promise.race(calls);
+  assert.equal((await duplicate.json()).error.code, -32602);
+  assert.equal(readFileSync("../events.jsonl", "utf8"), "");
+  if (boundaryMode === "race-exit") process.exit(1);
+  if (boundaryMode === "race-stop") return require("node:fs").writeFileSync("../stop", "");
+  if (boundaryMode === "race-end") return reply(promptId, { stopReason: "end_turn" });
+  if (boundaryMode === "race-deadline")
+    return mcp({ method: "notifications/cancelled", params: { requestId: 8, reason: "context deadline exceeded" } });
+  echo(boundaryMode === "race-bad" ? steps[0].userMessage : steps[1].userMessage);
+  const response = (await Promise.all(calls)).find((res) => res !== duplicate);
+  text((await response.json()).result.content[0].text);
+  reply(promptId, { stopReason: "end_turn" });
+}
 async function useTool(id = 8) {
   const request = mcp({ id, method: "tools/call", params: {
     name: "fixture", arguments: { pid: process.pid },
@@ -97,7 +116,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       deadline = boundaryMode === "deadline";
       cancelWhen = deadline || params.prompt[0].text === "cancel" ? params.prompt[1].text : undefined;
       parallel = deadline || params.prompt[0].text === "parallel";
-      text(String(process.pid));
+      if (existsSync(".agents/agents/batty-mcp/steps.json")) {
+        steps = JSON.parse(readFileSync(".agents/agents/batty-mcp/steps.json", "utf8")).injectSteps;
+        assert.equal(steps.length, 2);
+        boundaryMode = steps[0].userMessage;
+        echo(boundaryMode);
+      } else text(String(process.pid));
       send({ id: "native", method: "session/request_permission", params: {
         sessionId, toolCall: { toolCallId: "native", name: "run_command" },
         options: [{ kind: "reject_once", optionId: "deny" }],
@@ -109,6 +133,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     case undefined:
       assert.equal(id, "native");
       assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "deny" } });
+      if (steps) return void raceInput().catch(() => process.exit(1));
       void useTool();
       if (parallel) void useTool(9);
   }
@@ -162,7 +187,10 @@ async function withKeeper(
   const request: KeeperRequest = {
     prompt: [
       { type: "text", text: mode },
-      { type: "text", text: join(directory, "fixture-cancel") },
+      {
+        type: "text",
+        text: mode.startsWith("race-") ? "ø".repeat(95_935) : join(directory, "fixture-cancel"),
+      },
     ],
     executable,
     modelId: "fixture-model",
@@ -202,6 +230,34 @@ async function withKeeper(
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+test.skipIf(process.platform === "win32")(
+  "holds early MCP calls until the last ACP input echo",
+  () =>
+    withKeeper("race-ok", async ({ events, reply, readReceipt }) => {
+      const next = await waitFor(async () => (await readReceipt()) ?? (await events())[0]);
+      expect(next).toMatchObject({ type: "tool", id: "1", name: "fixture" });
+      await reply("1", { result: { content: [{ type: "text", text: "executed once" }] } });
+      expect(await waitFor(readReceipt)).toMatchObject({ status: "done" });
+      expect(await events()).toEqual([
+        next,
+        { seq: 2, type: "text", delta: "executed once", kind: "message" },
+      ]);
+    }),
+);
+
+test.skipIf(process.platform === "win32").each([
+  ["race-bad", { status: "failed", error: "Antigravity changed an input step" }],
+  ["race-end", { status: "failed", error: "Antigravity received only 1 of 2 input steps" }],
+  ["race-exit", { status: "failed", error: expect.stringMatching(/ACP (exited|closed)/) }],
+  ["race-stop", { status: "stopped" }],
+  ["race-deadline", { status: "mcp-deadline" }],
+] as const)("never publishes a waiting tool after %s", (mode, expected) =>
+  withKeeper(mode, async ({ events, readReceipt }) => {
+    expect(await waitFor(readReceipt)).toMatchObject(expected);
+    expect(await events()).toEqual([]);
+  }),
+);
 
 test.skipIf(process.platform === "win32")(
   "holds the same ACP process and tool callback until a waiter writes the receipt",

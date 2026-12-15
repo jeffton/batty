@@ -100,11 +100,11 @@ async function runTurn(
     await bridge.close();
   }
 
-  let requireInput: () => void;
+  // MCP HTTP can outrun the last input echo on ACP stdout. Keep the stream timeout armed while waiting.
+  const inputReady = Promise.withResolvers<void>();
+  signal.addEventListener("abort", () => inputReady.resolve(), { once: true });
   const bridge = await startExternalMcpBridge(tools, async (name, args, toolSignal, deliver) => {
     const id = String(++toolId);
-    activeCalls.add(id);
-    clearTimeout(idle);
     const cancelTools = () => {
       checkStop();
       const reason = toolSignal.reason;
@@ -120,9 +120,12 @@ async function runTurn(
     };
     toolSignal.addEventListener("abort", cancelTools, { once: true });
     try {
+      await inputReady.promise;
       checkStop();
       signal.throwIfAborted();
-      requireInput();
+      toolSignal.throwIfAborted();
+      activeCalls.add(id);
+      clearTimeout(idle);
       emit({ type: "tool", id, name, args });
       const reply = await waitForReply(
         join(directory, keeperToolReplyName(id)),
@@ -157,10 +160,8 @@ async function runTurn(
       mcpServers: [bridge.mcpServer],
       signal,
       allowTool: ({ name }) => name !== undefined && permissions.has(name),
-      onSession: (_, verify) => {
-        requireInput = verify;
-        progress();
-      },
+      onSession: progress,
+      onInputReady: inputReady.resolve,
       onTool: progress,
       onText: (delta, kind) => {
         progress();

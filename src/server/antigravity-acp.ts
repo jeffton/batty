@@ -57,7 +57,8 @@ export type AntigravityTurnOptions = {
   mcpServers?: readonly AntigravityMcpServer[];
   signal?: AbortSignal;
   allowTool?: (tool: AntigravityToolActivity) => boolean;
-  onSession?: (sessionId: string, requireInput: () => void) => void | Promise<void>;
+  onSession?: (sessionId: string) => void | Promise<void>;
+  onInputReady?: () => void;
   onText?: (text: string, kind: "message" | "thought") => void;
   onTool?: (activity: AntigravityToolActivity) => void;
   onUsage?: (usage: AntigravityUsage) => void;
@@ -160,7 +161,7 @@ async function runInWorkspace(
       const { sessionId, update } = message.params as SessionUpdate;
       if (sessionId !== activeSession) return;
       if (update.sessionUpdate === "user_message_chunk" && input.steps.length) {
-        input.accept(update.content.text ?? "");
+        if (input.accept(update.content.text ?? "")) options.onInputReady?.();
         return;
       }
       if (
@@ -205,7 +206,7 @@ async function runInWorkspace(
       ? await resume(options.sessionId)
       : await transport.request<AntigravitySession>("session/new", workspace);
     const { sessionId } = session;
-    await options.onSession?.(sessionId, input.requireComplete);
+    await options.onSession?.(sessionId);
     signal?.throwIfAborted();
 
     if (options.modelId !== undefined)
@@ -214,6 +215,7 @@ async function runInWorkspace(
       );
     signal?.throwIfAborted();
     activeSession = sessionId;
+    if (!input.steps.length) options.onInputReady?.();
     const promptResult = await transport.request<Omit<AntigravityTurnResult, "sessionId">>(
       "session/prompt",
       { sessionId, prompt: input.blocks },

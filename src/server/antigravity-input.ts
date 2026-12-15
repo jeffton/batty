@@ -64,7 +64,7 @@ export function antigravityInput(prompt: readonly AntigravityPromptBlock[], sess
     steps,
     accept(text: string) {
       if (text !== steps[received]) throw new Error("Antigravity changed an input step");
-      received++;
+      return ++received === steps.length;
     },
     requireComplete() {
       if (received !== steps.length)

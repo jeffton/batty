@@ -39,7 +39,7 @@
           },
         ],
       });
-      const messages = [
+      const transcript = [
         user(1, "How does this work?"),
         reply(2, "The build passed."),
         user(3, "Show logs"),
@@ -64,6 +64,21 @@
         }),
         user(9, "Next question"),
       ];
+      const failure = new URLSearchParams(location.search).has("failure");
+      const messages = failure
+        ? [
+            ...transcript.slice(-3),
+            reply(10, "Scheduled notification", {
+              directDelivery: { kind: "cron", sessionId: "cron-1", runId: "run-1" },
+            }),
+            reply(11, "Worker result", { directDelivery: { kind: "system" } }),
+            reply(12, "", {
+              stopReason: "error",
+              errorMessage: "The provider rejected the request.",
+              blocks: [],
+            }),
+          ]
+        : transcript;
       const session = reactive({
         id: "main",
         sessionId: "1",
@@ -71,12 +86,13 @@
         pendingMessageCount: 0,
         messages,
         activeTools: [],
-        historyCursor: "9",
+        historyCursor: messages.at(-1).id,
+        runFailure: failure ? "Model request failed: The provider rejected the request." : null,
         rewoundRanges: [],
         hasMoreMessages: false,
       });
       document.querySelector("#advance").onclick = () => {
-        session.historyCursor = "10";
+        session.historyCursor = String(Number(session.historyCursor) + 1);
       };
       createApp({
         render: () =>

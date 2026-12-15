@@ -1,6 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
+import type { UserMessage } from "@earendil-works/pi-ai";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import { MemoryIndexDoc } from "./memory-documents";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -192,6 +195,94 @@ test("Rewind cannot target runtime inputs, interrupt a busy main or capture unse
   }
 }, 15000);
 
+test("existing error-shortcut ranges remain excluded after reopening without the shortcut", async () => {
+  vi.stubEnv("PI_OFFLINE", "1");
+  const directory = await mkdtemp(join(storageRoot, "batty-legacy-rewind-"));
+  let instance = await openInstance(directory, "legacy");
+  const submit = async (content: UserMessage["content"]) => {
+    const { main } = instance.runtime;
+    await (await main.submit({ type: "input", content }, context)).wait(context);
+    await main.waitForIdle(context);
+    return instance.runtime.state();
+  };
+  const image = {
+    type: "image" as const,
+    mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlXcAAAAASUVORK5CYII=",
+  };
+  try {
+    instance.faux.setResponses([
+      fauxAssistantMessage("retained answer"),
+      fauxAssistantMessage([], { stopReason: "error", errorMessage: "old provider error" }),
+    ]);
+    const { main, memory, harness } = instance.runtime;
+    const kept = await submit("retained input");
+    await memory.sync();
+    const start = memory.status().totalLeaves;
+    const failed = await submit([{ type: "text", text: "vermilion legacy diagram" }, image]);
+    await memory.sync();
+    const taskId = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!.taskId;
+    const range = {
+      after: Number(kept.messages.at(-1)!.id),
+      through: Number(failed.messages.at(-1)!.id),
+      start,
+      count: memory.status().totalLeaves - start,
+    };
+    // Persist the original shortcut's marker and index, without the removed endpoint.
+    await main.commit(async (tx) => {
+      (await tx.doc(MemoryIndexDoc, main.id)).closedTasks = [range];
+      await tx.appendEntry(main.id, {
+        kind: "batty.closed-task",
+        data: { taskId, ranges: [range] },
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice({
+              kind: "system",
+              text: "The failed exchange remains in history, outside active context.",
+              data: {
+                directDelivery: {
+                  text: "New topic. The failed exchange is saved in history, outside the active context.",
+                },
+              },
+            }),
+            timestamp: Date.now(),
+          },
+        ],
+      });
+      delete (await tx.doc(LiveDoc, main.id)).runFailure;
+    }, context);
+    await instance.close();
+    instance = await openInstance(directory, "legacy");
+    const { memory: active } = instance.runtime;
+    const restored = await instance.runtime.state();
+    expect(restored.rewoundRanges).toEqual([{ after: range.after, through: range.through }]);
+    expect(restored.messages.slice(0, -1)).toEqual(failed.messages);
+    expect(restored.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      blocks: [{ text: expect.stringContaining("New topic.") }],
+    });
+    const [found] = await active.search({ query: "vermilion" });
+    expect(await active.zoom(found!.id, 1)).toContain("vermilion legacy diagram");
+    expect(await active.prepare()).not.toContain("vermilion");
+    let prompt = "";
+    instance.faux.setResponses([
+      (request) => {
+        prompt = JSON.stringify(request.messages);
+        return fauxAssistantMessage("independent answer");
+      },
+    ]);
+    await submit("Independent question");
+    expect(prompt).toContain("retained answer");
+    expect(prompt).not.toMatch(/vermilion|old provider error/);
+    expect(prompt).not.toContain(image.data);
+  } finally {
+    await instance.close();
+    await rm(directory, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  }
+}, 15000);
+
 test("Rewind retains a completed attachment reply with its tool round and leaves subsequent errors visible", async () => {
   vi.stubEnv("PI_OFFLINE", "1");
   const directory = await mkdtemp(join(storageRoot, "batty-rewind-"));
@@ -226,7 +317,13 @@ test("Rewind retains a completed attachment reply with its tool round and leaves
       sentFiles: [{ name: "origin.txt" }],
     });
     const failed = await ask("later attempt");
-    expect(failed.failedTaskId).toBeTruthy();
+    expect(failed.runFailure).toContain("sample interruption");
+    expect(failed.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      stopReason: "error",
+      errorMessage: "sample interruption",
+    });
+    expect(nextRequest).toBe("");
     const through = Number(failed.historyCursor);
     for (const entry of failed.messages.filter(
       (m) => m.role === "assistant" && m.stopReason !== "stop",
@@ -238,7 +335,8 @@ test("Rewind retains a completed attachment reply with its tool round and leaves
     await memory.rewind({ after: Number(anchor.id), through }, context);
     const rewound = await runtime.state();
     expect(rewound.messages.slice(0, -1)).toEqual(failed.messages);
-    expect(rewound.failedTaskId).toBeNull();
+    expect(rewound.runFailure).toBeNull();
+    expect(nextRequest).toBe("");
     await ask("next subject");
     expect(nextRequest).toContain("preparing");
     expect(nextRequest).toContain("origin.txt");

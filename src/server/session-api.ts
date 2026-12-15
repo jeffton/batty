@@ -236,10 +236,6 @@ export function createSessionOperations(
     await runtime.memory.rewind({ after, through }, context);
     return { ok: true as const };
   });
-  add("main.closeFailedTask", async ({ taskId }) => {
-    await runtime.memory.closeFailedTask(taskId, context);
-    return { ok: true as const };
-  });
   add("main.stop", async () => {
     await runtime.tools.abortConversation(runtime.main.id);
     await runtime.main.abort(context);

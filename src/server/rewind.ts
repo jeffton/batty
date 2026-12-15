@@ -7,8 +7,7 @@ import { MemoryIndexDoc, SessionMemory, type ClosedTask } from "./memory-documen
 import { normalizeMessage } from "./pi-state";
 import { encodeRuntimeNotice } from "./runtime-notices";
 
-type Selection = OwnerInputs["main.rewind"];
-export type RewindTarget = Selection | OwnerInputs["main.closeFailedTask"];
+export type RewindSelection = OwnerInputs["main.rewind"];
 
 function invalidSelection(): never {
   throw new RpcError("BAD_INPUT", "Choose a completed reply with later conversation to rewind.");
@@ -16,7 +15,7 @@ function invalidSelection(): never {
 
 async function selectedExchange(
   main: Conversation,
-  { after, through }: Selection,
+  { after, through }: RewindSelection,
   previous: readonly ClosedTask[] | undefined,
   context: Context,
 ) {
@@ -68,59 +67,14 @@ async function selectedExchange(
   return ranges;
 }
 
-function noFailedTask(): never {
-  throw new RpcError("BAD_INPUT", "This is no longer the current failed task.");
-}
-
-async function failedExchange(main: Conversation, taskId: number, context: Context) {
-  const ranges: { after: number; through: number }[] = [];
-  const attempts = new Set<number>();
-  let through: number | undefined;
-  let cursor;
-  do {
-    const page = await main.entries({}, 100, cursor, context);
-    for (const entry of page.items) {
-      const assistant = entry.model?.find((message) => message.role === "assistant");
-      if (through === undefined && assistant?.stopReason === "error") {
-        if (entry.byTaskId !== taskId) noFailedTask();
-        through = entry.id;
-      }
-      if (
-        entry.kind === "batty.closed-task" ||
-        assistant?.stopReason === "stop" ||
-        assistant?.stopReason === "length" ||
-        (assistant?.stopReason === "aborted" && (!entry.byTaskId || !attempts.has(entry.byTaskId)))
-      ) {
-        if (!through) noFailedTask();
-        ranges.push({ after: entry.id, through });
-        return ranges;
-      }
-      if (!through) continue;
-      if (assistant && entry.byTaskId) attempts.add(entry.byTaskId);
-      // Passive notifications are already delivered and do not belong to a Pi run.
-      if (entry.model?.length && entry.kind.startsWith("batty.")) {
-        ranges.push({ after: entry.id, through });
-        through = entry.id - 1;
-      }
-    }
-    cursor = page.next;
-  } while (cursor);
-  if (!through) noFailedTask();
-  ranges.push({ after: 0, through });
-  return ranges;
-}
-
 export async function rewind(
   main: Conversation,
-  target: RewindTarget,
+  target: RewindSelection,
   previous: readonly ClosedTask[] | undefined,
   countThrough: (entry: number) => Promise<number>,
   context: Context,
 ): Promise<ClosedTask[]> {
-  const ranges =
-    "taskId" in target
-      ? await failedExchange(main, target.taskId, context)
-      : await selectedExchange(main, target, previous, context);
+  const ranges = await selectedExchange(main, target, previous, context);
   const closed: ClosedTask[] = [];
   for (const { after, through } of ranges) {
     // A worker can start between two passive notices without adding a memory leaf.
@@ -135,16 +89,11 @@ export async function rewind(
     if (live.run || inbox.items.length)
       throw new RpcError("BAD_INPUT", "Wait for the main conversation to finish before rewinding.");
     const index = await tx.doc(MemoryIndexDoc, main.id);
-    if ("taskId" in target) {
-      if (live.runFailure?.reason !== "model_error" || live.runFailure.taskId !== target.taskId)
-        noFailedTask();
-    } else {
-      if ((await tx.latestEntryId(main.id)) !== target.through)
-        throw new RpcError("BAD_INPUT", "The conversation changed. Review it before rewinding.");
-      // Keep even a previously summarized reply verbatim at the start of the active tail.
-      const session = await tx.doc(SessionMemory, main.id);
-      session.boundary = Math.min(session.boundary, target.after);
-    }
+    if ((await tx.latestEntryId(main.id)) !== target.through)
+      throw new RpcError("BAD_INPUT", "The conversation changed. Review it before rewinding.");
+    // Keep even a previously summarized reply verbatim at the start of the active tail.
+    const session = await tx.doc(SessionMemory, main.id);
+    session.boundary = Math.min(session.boundary, target.after);
     index.closedTasks = [...(index.closedTasks ?? []), ...closed];
     await tx.appendEntry(main.id, {
       kind: "batty.closed-task",

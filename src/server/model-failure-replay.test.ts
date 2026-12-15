@@ -8,7 +8,6 @@ import {
   fauxText,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { LiveDoc, type EntryId } from "@earendil-works/pi-durable";
 import { loadConfig } from "./config";
 import { fixture, cleanup } from "./memory-test-fixture";
 import { SessionMemory } from "./memory-documents";
@@ -41,7 +40,7 @@ test("a failed delegation stays in history; only explicit Rewind closes the unan
     defaultThinkingLevel: "off" as const,
     memoryModel: "faux/sample",
   };
-  const errorMessage = "Codex error: This content was flagged for possible cybersecurity risk.";
+  const errorMessage = "Simulated model response failure";
   const failure = (text: string) =>
     fauxAssistantMessage(text ? [fauxText(text)] : [], { stopReason: "error", errorMessage });
   const requests: string[] = [];
@@ -106,10 +105,11 @@ test("a failed delegation stays in history; only explicit Rewind closes the unan
   };
   try {
     await input("keep this reference");
+    const kept = (await runtime.state()).messages.at(-1)!;
     await input("check a sample file");
-    await vi.waitFor(async () => expect((await runtime.state()).failedTaskId).toBeTruthy());
-    const first = await runtime.state();
-    expect(first.runFailure).toContain(errorMessage);
+    await vi.waitFor(async () =>
+      expect((await runtime.state()).runFailure).toContain(errorMessage),
+    );
     await runtime.main.commit(
       (tx) =>
         tx.appendEntry(runtime.main.id, {
@@ -134,11 +134,11 @@ test("a failed delegation stays in history; only explicit Rewind closes the unan
     const operations = createSessionOperations(runtime, {
       transcriptImages: new TranscriptImages(join(directory, "previews")),
     });
-    const close = (taskId: number) =>
-      operations.get("main.closeFailedTask")!({ taskId }, { signal: new AbortController().signal });
     const before = requests.length;
-    await expect(close(first.failedTaskId!)).rejects.toThrow("no longer the current");
-    await close(failed.failedTaskId!);
+    await operations.get("main.rewind")!(
+      { after: Number(kept.id), through: Number(failed.historyCursor) },
+      { signal: new AbortController().signal },
+    );
     expect((await runtime.state()).runFailure).toBeNull();
     expect(requests).toHaveLength(before);
     await runtime.main.configure({ model: { provider: "faux", modelId: "other" } }, context);
@@ -170,14 +170,19 @@ test("a failed delegation stays in history; only explicit Rewind closes the unan
     expect(JSON.stringify(final.messages)).toContain("Rewind complete");
     expect(await runtime.memory.zoom(2, 1)).toContain("check a sample file");
     await input("launch a delayed worker");
-    const running = (await runtime.state()).failedTaskId!;
-    await runtime.memory.closeFailedTask(running, context);
+    const pending = await runtime.state();
+    expect(pending.runFailure).toContain(errorMessage);
+    const anchor = final.messages.at(-1)!;
+    await runtime.memory.rewind(
+      { after: Number(anchor.id), through: Number(pending.historyCursor) },
+      context,
+    );
     expect((await runtime.orchestration.listRunning()).length).toBe(1);
     const previous = requests.length;
     delayed.resolve();
     await vi.waitFor(async () => expect(await runtime.orchestration.listRunning()).toHaveLength(0));
     const after = await runtime.state();
-    expect(after.failedTaskId).toBeNull();
+    expect(after.runFailure).toBeNull();
     expect(after.messages.at(-1)).toMatchObject({
       role: "assistant",
       directDelivery: { kind: "system" },
@@ -195,13 +200,7 @@ test("a failed delegation stays in history; only explicit Rewind closes the unan
   }
 }, 15000);
 
-test.each(["failure", "selection"] as const)(
-  "Rewind (%s) splits a mixed await group by launch, including a held result and late files",
-  mixedAwait,
-  15000,
-);
-
-async function mixedAwait(mode: "failure" | "selection") {
+test("Rewind splits a mixed await group by launch, including a held result and late files", async () => {
   vi.stubEnv("PI_OFFLINE", "1");
   const directory = await mkdtemp(join(storageRoot, "batty-mixed-rewind-"));
   const instance = await openInstance(directory, "local");
@@ -273,16 +272,14 @@ async function mixedAwait(mode: "failure" | "selection") {
       async () => (await runtime.orchestration.listRunning()).length === 2,
       "first result held",
     );
-    await turn(mode === "failure" ? "fail while awaiting" : "another request while awaiting");
+    await turn("fail while awaiting");
     const state = await runtime.state();
     const reply = state.messages.find((m) => m.role === "assistant" && m.stopReason === "stop")!;
     const rewind = () =>
-      mode === "failure"
-        ? runtime.memory.closeFailedTask(state.failedTaskId!, context)
-        : runtime.memory.rewind(
-            { after: Number(reply.id), through: Number(state.historyCursor) },
-            context,
-          );
+      runtime.memory.rewind(
+        { after: Number(reply.id), through: Number(state.historyCursor) },
+        context,
+      );
     const outcomes = await Promise.allSettled([rewind(), rewind()]);
     expect(outcomes.map((item) => item.status)).toEqual(["fulfilled", "rejected"]);
     expect(await runtime.orchestration.listRunning()).toHaveLength(2);
@@ -314,7 +311,7 @@ async function mixedAwait(mode: "failure" | "selection") {
     for (const history of mainRequests) {
       expect(history).toContain("earlier work acknowledged");
       expect(history).not.toMatch(
-        /held findings|late progress|late findings|origin\.txt|start two more|fail while awaiting|another request while awaiting/,
+        /held findings|late progress|late findings|origin\.txt|start two more|fail while awaiting/,
       );
     }
   } finally {
@@ -325,14 +322,9 @@ async function mixedAwait(mode: "failure" | "selection") {
     await rm(directory, { recursive: true, force: true });
     vi.unstubAllEnvs();
   }
-}
+}, 15000);
 
-test.each(["failure", "selection"] as const)(
-  "Rewind (%s) in an archive preserves adjoining context through a second rollover",
-  archiveRollover,
-);
-
-async function archiveRollover(mode: "failure" | "selection") {
+test("Rewind in an archive preserves adjoining context through a second rollover", async () => {
   const f = await fixture();
   const sources: string[] = [];
   const state = await f.open({
@@ -359,12 +351,10 @@ async function archiveRollover(mode: "failure" | "selection") {
     requests.push(JSON.stringify(request.messages));
     return fauxAssistantMessage("done");
   };
-  const error = () =>
-    fauxAssistantMessage([], { stopReason: "error", errorMessage: "sample failure" });
   f.faux.setResponses([
     fauxAssistantMessage("blue reply"),
-    mode === "failure" ? error : fauxAssistantMessage("orange reply"),
-    mode === "failure" ? error : fauxAssistantMessage("other reply"),
+    fauxAssistantMessage("orange reply"),
+    fauxAssistantMessage("other reply"),
     answer,
     answer,
     answer,
@@ -387,24 +377,17 @@ async function archiveRollover(mode: "failure" | "selection") {
     await workerBefore.submit({ type: "input", content: "earlier task" }, context)
   ).wait(context);
   expect(requests.pop()).toContain("orange");
-  if (mode === "failure") {
-    const failure = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!;
-    await memory.closeFailedTask(failure.taskId, context);
-  } else {
-    const history = (await main.entries({}, 100, undefined, context)).items;
-    const after = history.findLast((entry) => entry.kind === "pi.assistant")!.id;
-    expect((await archive())!.boundary).toBeGreaterThan(after);
-    await memory.rewind({ after, through: history[0]!.id }, context);
-  }
+  const history = (await main.entries({}, 100, undefined, context)).items;
+  const after = history.findLast((entry) => entry.kind === "pi.assistant")!.id;
+  expect((await archive())!.boundary).toBeGreaterThan(after);
+  await memory.rewind({ after, through: history[0]!.id }, context);
   sources.length = 0;
   await input("independent question");
-  if (mode === "selection") {
-    expect(
-      JSON.parse(requests.at(-1)!).filter(
-        (message: { role: string }) => message.role === "assistant",
-      ),
-    ).toMatchObject([{ content: [{ text: "blue reply" }] }]);
-  }
+  expect(
+    JSON.parse(requests.at(-1)!).filter(
+      (message: { role: string }) => message.role === "assistant",
+    ),
+  ).toMatchObject([{ content: [{ text: "blue reply" }] }]);
   const baseline = (await archive())!;
   expect(baseline.view).not.toContain("orange");
   await input("green ".repeat(200));
@@ -439,48 +422,6 @@ async function archiveRollover(mode: "failure" | "selection") {
   }
   expect(sources.join("\n")).not.toContain("orange");
   expect(await memory.zoom(2, 1)).toContain("orange");
-}
-
-test("an aborted attempt is a boundary only when the generation didn't continue", async () => {
-  const f = await fixture();
-  const { main, memory, harness } = await f.open();
-  cleanup.push(async () => {
-    await memory.close();
-    await harness.close(context);
-  });
-  f.faux.setResponses([
-    fauxAssistantMessage("kept"),
-    fauxAssistantMessage([], { stopReason: "error", errorMessage: "failed retry" }),
-  ]);
-  for (const content of ["prior input", "retrying generation"]) {
-    await (await main.submit({ type: "input", content }, context)).wait(context);
-  }
-  const taskId = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!.taskId;
-  const page = await main.entries({}, 100, undefined, context);
-  const terminal = page.items.find(
-    (entry) => entry.byTaskId === taskId && entry.kind === "pi.assistant",
-  )!;
-  const attempted = {
-    ...terminal,
-    model: [fauxAssistantMessage("interrupted", { stopReason: "aborted" })],
-    id: (terminal.id - 1) as EntryId,
-  };
-  vi.spyOn(main, "entries").mockResolvedValueOnce({
-    ...page,
-    items: page.items.flatMap((entry) => (entry === terminal ? [entry, attempted] : [entry])),
-  });
-  await memory.closeFailedTask(taskId, context);
-  f.faux.setResponses([
-    (request) => {
-      const messages = JSON.stringify(request.messages);
-      expect(messages).not.toContain("retrying generation");
-      expect(messages).toContain("prior input");
-      return fauxAssistantMessage("done");
-    },
-  ]);
-  expect(
-    (await (await main.submit({ type: "input", content: "later" }, context)).wait(context)).status,
-  ).toBe("done");
 });
 
 test("a snapshot crossing closed intervals covers every other prepared leaf exactly once", () => {

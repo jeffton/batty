@@ -3,7 +3,7 @@ import { expect, test, vi } from "vite-plus/test";
 import RewindAction from "./RewindAction.vue";
 import { rewind } from "@/client/lib/api";
 import type { SessionState, UiMessage } from "@/shared/types";
-vi.mock("@/client/lib/api", () => ({ rewind: vi.fn(), closeFailedTask: vi.fn() }));
+vi.mock("@/client/lib/api", () => ({ rewind: vi.fn() }));
 const showPopover = vi.fn();
 const hidePopover = vi.fn();
 const user = (id: string) =>
@@ -63,6 +63,26 @@ test("only active completed replies with later active conversation; idle and cau
   expect(wrapper.vm.canSelect(messages[3]!)).toBe(false);
   wrapper.unmount();
 });
+test("generic rewind displays RPC errors and permits retry with the same anchor", async () => {
+  vi.mocked(rewind).mockReset();
+  vi.mocked(rewind).mockRejectedValueOnce(new Error("Cannot rewind"));
+  vi.mocked(rewind).mockResolvedValueOnce({ ok: true });
+  const { wrapper, messages } = setup({ runFailure: "Provider failed" });
+  wrapper.vm.select(messages[1]!);
+  await wrapper.vm.$nextTick();
+  const confirm = wrapper.findAll("button").find((button) => button.text() === "Rewind")!;
+  await confirm.trigger("click");
+  await flushPromises();
+  expect(wrapper.get('[role="alert"]').text()).toBe("Cannot rewind");
+  expect(rewind).toHaveBeenLastCalledWith(2, 5);
+  await confirm.trigger("click");
+  await flushPromises();
+  expect(rewind).toHaveBeenCalledTimes(2);
+  expect(rewind).toHaveBeenLastCalledWith(2, 5);
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  wrapper.unmount();
+});
+
 test("confirmation omits the reply preview, preserves the anchor and cancels on cursor change", async () => {
   vi.mocked(rewind).mockReset();
   vi.mocked(rewind).mockResolvedValue({ ok: true });

@@ -134,3 +134,38 @@ for (const width of [390, 1280]) {
     }
   });
 }
+
+test("the ordinary Rewind button works after a provider failure, without a failure shortcut", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 1000 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  try {
+    const rewinds: unknown[] = [];
+    await fixtureOperation(server, page, "main.rewind", (input) => {
+      rewinds.push(input);
+      return { value: { ok: true } };
+    });
+    await page.goto(`${url}?failure`);
+    const entry = (id: number) => page.locator(`[data-entry-key="message:${id}"]`);
+    expect(await page.locator(".transcript__run-failure").textContent()).toContain(
+      "The provider rejected the request.",
+    );
+    expect(await page.getByRole("button", { name: "Rewind", exact: true }).count()).toBe(0);
+    for (const id of [10, 11]) {
+      expect(await entry(id).count()).toBe(1);
+      const row = entry(id);
+      const details = row.getByRole("button", { name: "Show details" });
+      if (await details.count()) await details.click();
+      expect(await row.getByRole("button", { name: "Rewind to this reply" }).count()).toBe(0);
+    }
+    const lastReply = entry(8);
+    const rewindLast = await expandReply(lastReply, lastReply.getByAltText("Build chart"));
+    expect(await page.getByRole("button", { name: "Rewind to this reply" }).count()).toBe(1);
+    await rewindLast.click();
+    const dialog = page.getByRole("dialog", { name: "Rewind" });
+    await dialog.getByRole("button", { name: "Rewind", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    expect(rewinds).toEqual([{ after: 8, through: 12 }]);
+  } finally {
+    await page.close();
+  }
+});

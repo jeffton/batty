@@ -147,8 +147,11 @@ export function registerRemoteWorkerRecoveryTests() {
 
       expect((await submit(retainedInput)).status).toBe("done");
       await submit(failedInput);
-      const failedTask = (await origin.runtime.state()).failedTaskId;
-      expect(failedTask).toEqual(expect.any(Number));
+      const failed = await origin.runtime.state();
+      expect(failed.runFailure).toContain("Simulated origin failure");
+      const reply = failed.messages.find(
+        (message) => message.role === "assistant" && message.stopReason === "stop",
+      )!;
       await eventually(
         async () => peer.sessionStreams.some((stream) => stream.delivery && !stream.closed),
         "peer delivery stream before sleep",
@@ -167,8 +170,11 @@ export function registerRemoteWorkerRecoveryTests() {
         async () => origin.runtime.remotes.reverse.status(peer.id).state !== "connected",
         "sleeping peer disconnected",
       );
-      await origin.runtime.memory.closeFailedTask(failedTask!, context);
-      expect((await origin.runtime.state()).failedTaskId).toBeNull();
+      await origin.runtime.memory.rewind(
+        { after: Number(reply.id), through: Number(failed.historyCursor) },
+        context,
+      );
+      expect((await origin.runtime.state()).runFailure).toBeNull();
       expect(await arrivals()).toEqual([]);
       expect(await transcript(origin.runtime)).toContain(failedInput);
 

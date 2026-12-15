@@ -42,7 +42,7 @@ import {
   captureMemorySnapshot,
   workerMemoryView,
 } from "./memory-snapshot";
-import { rewind, type RewindTarget } from "./rewind";
+import { rewind, type RewindSelection } from "./rewind";
 import {
   Leaves,
   Generations,
@@ -718,7 +718,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
       }),
     report,
   });
-  const applyRewind = (target: RewindTarget, context: Context) =>
+  const applyRewind = (target: RewindSelection, context: Context) =>
     exclusive(async () => {
       const closed = await rewind(
         main,
@@ -736,7 +736,6 @@ export function createMemory(config: MemoryConfig, models: Models) {
     extension: requests.extension,
     validateRequest: requests.validateRequest,
     rewind: applyRewind,
-    closeFailedTask: (taskId: number, context: Context) => applyRewind({ taskId }, context),
     rewoundRanges: () => index.closedTasks?.map(({ after, through }) => ({ after, through })),
     async bind(
       open: Harness,

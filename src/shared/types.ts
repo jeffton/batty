@@ -361,7 +361,6 @@ export interface SessionState {
   isCompacting?: boolean;
   /** Null clears a previous failed run in incremental state events. */
   runFailure?: string | null;
-  failedTaskId?: number | null;
   rewoundRanges?: readonly { after: number; through: number }[];
   memoryPreparation?: { pending: number; totalLeaves: number; builtLeaves: number; error?: string };
   pendingMessageCount: number;

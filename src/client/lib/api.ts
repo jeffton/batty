@@ -416,9 +416,6 @@ export function stopMain() {
 export function rewind(after: number, through: number) {
   return value("main.rewind", { after, through });
 }
-export function closeFailedTask(taskId: number) {
-  return value("main.closeFailedTask", { taskId });
-}
 export function removeMainQueuedPrompt(kind: "steer" | "followUp", index: number) {
   return value("main.queue.remove", { kind, index });
 }

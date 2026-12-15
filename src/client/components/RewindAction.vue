@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { Rewind } from "@lucide/vue";
 import { computed, ref, useId, watch } from "vue";
 import BasePopover from "@/client/components/BasePopover.vue";
-import { closeFailedTask, rewind } from "@/client/lib/api";
+import { rewind } from "@/client/lib/api";
 import { sessionHistoryCursor } from "@/client/lib/session-stream";
 import { rewindableReplies } from "@/client/lib/rewind-reply";
 import type { SessionState, UiMessage } from "@/shared/types";
@@ -11,7 +10,6 @@ const props = defineProps<{ session?: SessionState; enabled: boolean }>();
 const popoverId = `rewind-${useId()}`;
 const popover = ref<InstanceType<typeof BasePopover>>();
 const pending = ref(false);
-const completed = ref(false);
 const error = ref("");
 const selected = ref<{
   message: UiMessage;
@@ -20,14 +18,6 @@ const selected = ref<{
   cursor: string;
   lastId?: string;
 } | null>(null);
-const taskId = computed(() =>
-  props.enabled &&
-  props.session?.runFailure &&
-  !props.session.isStreaming &&
-  !props.session.isCompacting
-    ? props.session.failedTaskId
-    : null,
-);
 const available = computed(() =>
   Boolean(
     props.enabled &&
@@ -64,15 +54,6 @@ function select(message: UiMessage): void {
   error.value = "";
   popover.value?.element?.showPopover();
 }
-function openFailure(): void {
-  clear();
-  error.value = "";
-}
-watch(taskId, () => {
-  if (!selected.value) popover.value?.hidePopover();
-  completed.value = false;
-  error.value = "";
-});
 watch(
   [
     () => sessionHistoryCursor(props.session),
@@ -90,16 +71,11 @@ watch(
 );
 async function confirm(): Promise<void> {
   const selection = selected.value;
-  const id = taskId.value;
-  if (pending.value || (selection ? !canSelect(selection.message) : id == null)) return;
+  if (pending.value || !selection || !canSelect(selection.message)) return;
   pending.value = true;
   error.value = "";
   try {
-    if (selection) await rewind(selection.after, selection.through);
-    else {
-      await closeFailedTask(id!);
-      if (taskId.value === id) completed.value = true;
-    }
+    await rewind(selection.after, selection.through);
     cancel();
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
@@ -112,16 +88,6 @@ defineExpose({ canSelect, select });
 
 <template>
   <div class="rewind-action">
-    <button
-      v-if="taskId != null && !completed"
-      class="chrome-button"
-      type="button"
-      aria-haspopup="dialog"
-      :popovertarget="popoverId"
-      @click="openFailure"
-    >
-      <Rewind :size="16" /> Rewind
-    </button>
     <BasePopover
       :id="popoverId"
       ref="popover"
@@ -136,13 +102,9 @@ defineExpose({ canSelect, select });
       "
     >
       <h2>Rewind</h2>
-      <p v-if="selected">
+      <p>
         This reply stays. Future requests skip the conversation after it. History and direct notices
         stay; nothing is undone. Active subagents keep working.
-      </p>
-      <p v-else>
-        New requests skip the failed exchange since the last completed answer. Nothing is deleted or
-        undone. Active subagents keep working and post results here.
       </p>
       <p v-if="error" class="rewind-dialog__error" role="alert">{{ error }}</p>
       <div class="rewind-dialog__buttons">
@@ -163,9 +125,6 @@ defineExpose({ canSelect, select });
 </template>
 
 <style scoped>
-.rewind-action:has(> button) {
-  margin-bottom: 0.8rem;
-}
 :global(.rewind-dialog) {
   display: none;
 }

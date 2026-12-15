@@ -91,6 +91,7 @@ export interface UiAssistantMessage {
   runTaskId?: string;
   directDelivery?: { kind: "system" } | ({ kind: "cron" } & CronResultSource);
   historicalPresentation?: true;
+  rewindNotice?: true;
   blocks: UiContentBlock[];
   model?: string;
   provider?: string;

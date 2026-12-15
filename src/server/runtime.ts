@@ -100,8 +100,10 @@ export function entryMessages(entries: readonly EntryRecord[]): UiMessage[] {
         const normalized = normalizeMessage(message as AgentMessage, index);
         if (!normalized) return [];
         normalized.id = index ? `${entry.id}:${index}` : String(entry.id);
-        if (normalized.role === "assistant" && entry.byTaskId !== undefined)
-          normalized.runTaskId = String(entry.byTaskId);
+        if (normalized.role === "assistant") {
+          if (entry.byTaskId !== undefined) normalized.runTaskId = String(entry.byTaskId);
+          if (entry.kind === "batty.closed-task") normalized.rewindNotice = true;
+        }
         return [normalized];
       });
     const data = entry.data as Record<string, unknown> | undefined;

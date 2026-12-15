@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import type { UserMessage } from "@earendil-works/pi-ai";
+import type { SessionState } from "@/shared/types";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { MemoryIndexDoc } from "./memory-documents";
 import {
@@ -18,6 +19,7 @@ import {
   withSelectedFiles,
 } from "./remote-workers.integration-fixtures";
 import { createSessionOperations } from "./session-api";
+import { observeSession } from "./session-observer";
 import { TranscriptImages } from "./transcript-images";
 import { publishSystemNotification } from "./system-notification";
 import { encodeRuntimeNotice } from "./runtime-notices";
@@ -26,6 +28,7 @@ test("a confirmed user-selected rewind changes future model context, never the m
   vi.stubEnv("PI_OFFLINE", "1");
   const directory = await mkdtemp(join(storageRoot, "batty-rewind-"));
   let instance = await openInstance(directory, "selected");
+  const stream = new AbortController();
   const calls: string[] = [];
   const answer = (reply: string) => (request: { messages: unknown[] }) => {
     calls.push(JSON.stringify(request.messages));
@@ -69,12 +72,49 @@ test("a confirmed user-selected rewind changes future model context, never the m
       );
     }
     expect((await instance.runtime.state()).rewoundRanges).toBeUndefined();
+    const open = Promise.withResolvers<void>();
+    const update = Promise.withResolvers<SessionState>();
+    observeSession(
+      instance.runtime,
+      instance.runtime.main.id,
+      new TranscriptImages(join(directory, "previews")),
+      later.historyCursor,
+      async (event) => {
+        if (event.type !== "reset") return;
+        open.resolve();
+        if (event.state.messages.length) update.resolve(event.state);
+      },
+      stream.signal,
+      (error) => {
+        open.reject(error);
+        update.reject(error);
+      },
+    );
+    await open.promise;
     await rewind(selected, later.historyCursor!);
+    const live = await update.promise;
+    stream.abort();
     const closed = await instance.runtime.state();
     expect(calls).toHaveLength(4);
     expect(closed.messages.slice(0, -1)).toEqual(later.messages);
-    expect(closed.messages.at(-1)).toMatchObject({ directDelivery: { kind: "system" } });
+    expect(closed.messages.at(-1)).toMatchObject({
+      directDelivery: { kind: "system" },
+      rewindNotice: true,
+    });
+    expect(live.messages).toEqual(closed.messages.slice(-1));
+    expect(live.rewoundRanges).toEqual(closed.rewoundRanges);
     expect(closed.rewoundRanges).toHaveLength(2);
+    expect(
+      closed.messages.find(
+        (message) =>
+          message.role === "assistant" &&
+          message.directDelivery &&
+          message.blocks.some(
+            (block) => block.type === "text" && block.text === "independent reminder",
+          ),
+      ),
+    ).toMatchObject({ directDelivery: { kind: "system" } });
+    expect(closed.messages.filter((m) => m.role === "assistant" && m.rewindNotice)).toHaveLength(1);
     await expect(rewind(selected, closed.historyCursor!)).rejects.toThrow(
       "Choose a completed reply",
     );
@@ -110,6 +150,7 @@ test("a confirmed user-selected rewind changes future model context, never the m
     );
     expect(await runtime.memory.zoom(original[0]!.id, 1)).toContain("vermilion invitation");
   } finally {
+    stream.abort();
     await instance.close();
     await rm(directory, { recursive: true, force: true });
     vi.unstubAllEnvs();
@@ -258,10 +299,15 @@ test("existing error-shortcut ranges remain excluded after reopening without the
     const restored = await instance.runtime.state();
     expect(restored.rewoundRanges).toEqual([{ after: range.after, through: range.through }]);
     expect(restored.messages.slice(0, -1)).toEqual(failed.messages);
-    expect(restored.messages.at(-1)).toMatchObject({
+    const receipt = restored.messages.at(-1);
+    expect(receipt).toMatchObject({
       role: "assistant",
+      rewindNotice: true,
       blocks: [{ text: expect.stringContaining("New topic.") }],
     });
+    const page = await instance.runtime.messages("main", undefined, 1);
+    expect(page.messages).toEqual([receipt]);
+    expect(page.nextBefore).toBe(receipt!.id);
     const [found] = await active.search({ query: "vermilion" });
     expect(await active.zoom(found!.id, 1)).toContain("vermilion legacy diagram");
     expect(await active.prepare()).not.toContain("vermilion");

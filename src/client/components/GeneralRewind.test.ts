@@ -3,19 +3,27 @@ import { expect, test, vi } from "vite-plus/test";
 import RewindAction from "./RewindAction.vue";
 import { rewind } from "@/client/lib/api";
 import type { SessionState, UiMessage } from "@/shared/types";
-
 vi.mock("@/client/lib/api", () => ({ rewind: vi.fn(), closeFailedTask: vi.fn() }));
 const showPopover = vi.fn();
 const hidePopover = vi.fn();
-const message = (id: string) =>
+const user = (id: string) =>
   ({
     id,
     role: "user",
     timestamp: 1,
     blocks: [{ type: "text", text: `Question ${id}` }],
   }) as UiMessage;
+const reply = (id: string) =>
+  ({
+    id,
+    role: "assistant",
+    timestamp: 1,
+    turnPhase: "final",
+    stopReason: "stop",
+    blocks: [{ type: "text", text: `Reply ${id}` }],
+  }) as UiMessage;
 function setup(changes: Partial<SessionState> = {}) {
-  const messages = [message("1"), message("3"), message("optimistic:4")];
+  const messages = [user("1"), reply("2"), user("3"), reply("4"), user("5")];
   const session = {
     id: "main",
     sessionId: "1",
@@ -39,9 +47,9 @@ function setup(changes: Partial<SessionState> = {}) {
   });
   return { wrapper, session, messages };
 }
-test("canonical and unrewound messages only; idle and caught up required", async () => {
-  const { wrapper, session, messages } = setup({ rewoundRanges: [{ after: 0, through: 1 }] });
-  expect(messages.map((m) => wrapper.vm.canSelect(m))).toEqual([false, true, false]);
+test("only active completed replies with later active conversation; idle and caught up required", async () => {
+  const { wrapper, session, messages } = setup({ rewoundRanges: [{ after: 1, through: 2 }] });
+  expect(messages.map((m) => wrapper.vm.canSelect(m))).toEqual([false, false, false, true, false]);
   for (const change of [
     { isStreaming: true },
     { pendingMessageCount: 1 },
@@ -49,24 +57,27 @@ test("canonical and unrewound messages only; idle and caught up required", async
     { hasMoreRecentMessages: true },
   ]) {
     await wrapper.setProps({ session: { ...session, ...change } });
-    expect(wrapper.vm.canSelect(messages[1]!)).toBe(false);
+    expect(wrapper.vm.canSelect(messages[3]!)).toBe(false);
   }
+  await wrapper.setProps({ session: { ...session, rewoundRanges: [{ after: 4, through: 5 }] } });
+  expect(wrapper.vm.canSelect(messages[3]!)).toBe(false);
   wrapper.unmount();
 });
-test("confirmation uses selected canonical id and frozen cursor; cursor change cancels", async () => {
+test("confirmation preserves reply and sends frozen inclusive through; cursor change cancels", async () => {
   vi.mocked(rewind).mockReset();
   vi.mocked(rewind).mockResolvedValue({ ok: true });
   const { wrapper, session, messages } = setup();
-  wrapper.vm.select(messages[0]!);
+  wrapper.vm.select(messages[1]!);
   await wrapper.vm.$nextTick();
-  expect(wrapper.text()).toContain("Question 1");
+  expect(wrapper.text()).toContain("Reply 2");
+  expect(wrapper.text()).toContain("This reply stays.");
   await wrapper
     .findAll("button")
     .find((button) => button.text() === "Rewind")!
     .trigger("click");
   await flushPromises();
-  expect(rewind).toHaveBeenCalledWith(1, 5);
-  wrapper.vm.select(messages[1]!);
+  expect(rewind).toHaveBeenCalledWith(2, 5);
+  wrapper.vm.select(messages[3]!);
   await wrapper.setProps({ session: { ...session, historyCursor: "6" } });
   await wrapper
     .findAll("button")

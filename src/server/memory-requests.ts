@@ -32,6 +32,7 @@ import {
   MemoryRecall,
   MemoryIndexDoc,
   SessionMemory,
+  type MemoryPacket,
   type MemorySnapshot,
   type ClosedTask,
   type WorkerMemoryPacket,
@@ -211,9 +212,10 @@ export function createMemoryRequests({
     await readThrough(maximum);
     return entries;
   }
-  function archiveLater(entries: EntryRecord[], input: number, boundary: number) {
+  function archiveLater(entries: EntryRecord[], input: number, packet: MemoryPacket) {
     if (closed || archiving) return;
-    const version = closedTasks()?.length;
+    const boundary = packet.tailBoundary ?? packet.boundary;
+    const version = packet.snapshot.closedTasks;
     const next = rolloverBoundary(entries, input, sessionTailBytes);
     if (next === undefined || next <= boundary) return;
     // No model inference on the request path. Keep the old tail/prefix until
@@ -409,7 +411,7 @@ export function createMemoryRequests({
               input.entry!,
               context,
             );
-            archiveLater(entries, input.entry!, packet.tailBoundary ?? packet.boundary);
+            archiveLater(entries, input.entry!, packet);
             const activeTail = await runTail(messages, input.entry!, context);
             const activeSystem = activeTail[0]?.role === "system" ? activeTail.slice(0, 1) : [];
             let historicalTail = sessionMessages(
@@ -471,7 +473,7 @@ export function createMemoryRequests({
                 );
                 tail = [...system, ...historicalTail, ...activeTail.slice(activeSystem.length)];
                 recalledTail = tail.slice(system.length);
-                archiveLater(retained, input.entry!, session.boundary);
+                archiveLater(retained, input.entry!, session);
               } else break;
             }
             if (!fits(packet.view))
@@ -581,7 +583,7 @@ export function createMemoryRequests({
       const session = await harness().snapshot(SessionMemory, main().id, BACKGROUND_CONTEXT);
       if (!session) return;
       const entries = await history(session.boundary, maximum, BACKGROUND_CONTEXT);
-      archiveLater(entries, maximum + 1, session.boundary);
+      archiveLater(entries, maximum + 1, session);
     },
     validateRequest(
       request: { messages: readonly Message[] },

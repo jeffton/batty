@@ -1,4 +1,5 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+import { SessionMemory } from "./memory-documents";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
@@ -18,6 +19,51 @@ import {
 } from "@earendil-works/pi-durable";
 import { createMemory } from "./memory";
 import { fixture, cleanup } from "./memory-test-fixture";
+
+test("a completion scan held across Rewind cannot archive the retained reply", async () => {
+  const f = await fixture();
+  const { main, memory, harness } = await f.open({ sessionTailBytes: 800 });
+  const scanned = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  cleanup.push(async () => {
+    resume.resolve();
+    await memory.close();
+    await harness.close(context);
+  });
+  const ask = async (content: string) => {
+    await (await main.submit({ type: "input", content }, context)).wait(context);
+    await main.waitForIdle(context);
+    return (await main.entries({}, 1, undefined, context)).items[0]!.id;
+  };
+  f.faux.setResponses([
+    fauxAssistantMessage("retained ".repeat(24)),
+    fauxAssistantMessage("obsolete ".repeat(100)),
+  ]);
+  const after = await ask("first");
+  const entries = main.entries.bind(main);
+  const spy = vi.spyOn(main, "entries").mockImplementation(async (...args) => {
+    const page = await entries(...args);
+    if (
+      args[0].minEntryId === 0 &&
+      page.items.at(-1)?.kind === "pi.assistant" &&
+      page.items.at(-1)!.id > after
+    ) {
+      scanned.resolve();
+      await resume.promise;
+    }
+    return page;
+  });
+  const through = await ask("second");
+  await scanned.promise;
+  spy.mockRestore();
+  await memory.rewind({ after, through }, context);
+  resume.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await memory.prepare();
+  expect((await harness.snapshot(SessionMemory, main.id, context))!.boundary).toBeLessThanOrEqual(
+    after,
+  );
+});
 
 test("oversized original history fails admission without dispatch or silent truncation", async () => {
   const models = createModels();

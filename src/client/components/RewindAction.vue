@@ -4,10 +4,10 @@ import { computed, ref, useId, watch } from "vue";
 import BasePopover from "@/client/components/BasePopover.vue";
 import { closeFailedTask, rewind } from "@/client/lib/api";
 import { sessionHistoryCursor } from "@/client/lib/session-stream";
+import { rewindableReplies } from "@/client/lib/rewind-reply";
 import type { SessionState, UiMessage } from "@/shared/types";
 
 const props = defineProps<{ session?: SessionState; enabled: boolean }>();
-const emit = defineEmits<{ selection: [id: string | null] }>();
 const popoverId = `rewind-${useId()}`;
 const popover = ref<InstanceType<typeof BasePopover>>();
 const pending = ref(false);
@@ -15,7 +15,7 @@ const completed = ref(false);
 const error = ref("");
 const selected = ref<{
   message: UiMessage;
-  before: number;
+  after: number;
   through: number;
   cursor: string;
   lastId?: string;
@@ -38,20 +38,12 @@ const available = computed(() =>
     !props.session.hasMoreRecentMessages,
   ),
 );
+const eligibleReply = computed(() => rewindableReplies(props.session, props.enabled));
 function canSelect(message: UiMessage): boolean {
-  if (!available.value || message.role !== "user" || !/^[1-9]\d*$/.test(message.id)) return false;
-  const id = Number(message.id);
-  const cursor = sessionHistoryCursor(props.session);
-  return (
-    Number.isSafeInteger(id) &&
-    !!cursor &&
-    id <= Number(cursor.split(":")[0]) &&
-    !(props.session?.rewoundRanges ?? []).some((range) => range.after < id && id <= range.through)
-  );
+  return eligibleReply.value(message);
 }
 function clear(): void {
   selected.value = null;
-  emit("selection", null);
 }
 function cancel(): void {
   popover.value?.hidePopover();
@@ -64,12 +56,11 @@ function select(message: UiMessage): void {
   if (!Number.isSafeInteger(through)) return;
   selected.value = {
     message,
-    before: Number(message.id),
+    after: Number(message.id),
     through,
     cursor,
     lastId: props.session?.messages.at(-1)?.id,
   };
-  emit("selection", message.id);
   error.value = "";
   popover.value?.element?.showPopover();
 }
@@ -83,17 +74,22 @@ watch(taskId, () => {
   error.value = "";
 });
 watch(
-  [() => sessionHistoryCursor(props.session), () => props.session?.messages.at(-1)?.id, available],
-  ([cursor, lastId, ready]) => {
+  [
+    () => sessionHistoryCursor(props.session),
+    () => props.session?.messages.at(-1)?.id,
+    available,
+    () => (selected.value ? canSelect(selected.value.message) : true),
+  ],
+  ([cursor, lastId, ready, eligible]) => {
     if (
       selected.value &&
-      (cursor !== selected.value.cursor || lastId !== selected.value.lastId || !ready)
+      (cursor !== selected.value.cursor || lastId !== selected.value.lastId || !ready || !eligible)
     )
       cancel();
   },
 );
 const preview = computed(() =>
-  selected.value?.message.role === "user"
+  selected.value?.message.role === "assistant"
     ? selected.value.message.blocks
         .map((block) => {
           if (block.type === "text") return block.text;
@@ -101,6 +97,11 @@ const preview = computed(() =>
           if (block.type === "attachment") return block.file.name;
           return "";
         })
+        .concat(
+          selected.value.message.sentFiles?.map((file) => file.name) ?? [],
+          selected.value.message.sites?.map((site) => site.name) ?? [],
+          selected.value.message.fileChanges?.map((file) => file.path) ?? [],
+        )
         .filter(Boolean)
         .join("\n") || "Attachment"
     : "",
@@ -112,7 +113,7 @@ async function confirm(): Promise<void> {
   pending.value = true;
   error.value = "";
   try {
-    if (selection) await rewind(selection.before, selection.through);
+    if (selection) await rewind(selection.after, selection.through);
     else {
       await closeFailedTask(id!);
       if (taskId.value === id) completed.value = true;
@@ -155,8 +156,8 @@ defineExpose({ canSelect, select });
       <h2>Rewind</h2>
       <div v-if="selected" class="rewind-dialog__preview">{{ preview }}</div>
       <p v-if="selected">
-        Future requests skip this message and the conversation that follows. History and
-        notifications stay; nothing is undone. Active subagents keep working.
+        This reply stays. Future requests skip the conversation after it. History and direct notices
+        stay; nothing is undone. Active subagents keep working.
       </p>
       <p v-else>
         New requests skip the failed exchange since the last completed answer. Nothing is deleted or

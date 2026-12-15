@@ -1,3 +1,4 @@
+import type { UiMessage } from "@/shared/types";
 import { BATTY_RUNTIME_NOTICE_CUSTOM_TYPE } from "@/server/runtime-notices";
 import { easyModeMessage } from "@/client/lib/easy-mode";
 import { hasMessageAttachments, type TranscriptMessageView } from "@/client/lib/transcript";
@@ -10,6 +11,7 @@ import {
 interface DetailsToggle {
   sectionKey: string;
   expanded: boolean;
+  rewind?: boolean;
 }
 
 export type TranscriptDisplayEntry =
@@ -116,6 +118,10 @@ function hidesExpandableDetails(
   );
 }
 
+function entryId(entry: TranscriptMessageView | undefined): string {
+  return entry?.message.id ?? "";
+}
+
 function detailsToggle(section: TranscriptSection, expanded: boolean): DetailsToggle {
   return {
     sectionKey: section.key,
@@ -149,6 +155,7 @@ export function buildTranscriptDisplayEntries(
     alwaysShowDetails?: boolean;
     openDetailsSectionKey?: string | null;
     isStreaming?: boolean;
+    canRewindReply?: (message: UiMessage) => boolean;
   } = {},
 ): TranscriptDisplayResult {
   const deliveryDetails = (entry: TranscriptMessageView): TranscriptMessageView | undefined => {
@@ -176,6 +183,15 @@ export function buildTranscriptDisplayEntries(
           kind: "message" as const,
           entry,
           showTimestamp: false,
+          ...(options.canRewindReply?.(entry.message)
+            ? {
+                detailsToggle: {
+                  sectionKey: `reply:${entry.message.id}`,
+                  expanded: options.openDetailsSectionKey === `reply:${entry.message.id}`,
+                  rewind: true,
+                },
+              }
+            : {}),
         }));
       }),
     };
@@ -222,7 +238,13 @@ export function buildTranscriptDisplayEntries(
       resumedAbortIds.has(entry.message.id) ? undefined : collapsedMessage(entry),
     );
     const lastReplyIndex = collapsedEntries.findLastIndex(hasAssistantReply);
-    const isExpanded = isRunning || section.key === options.openDetailsSectionKey;
+    const selectedReply = sectionEntries.find(
+      (entry) =>
+        `reply:${entry.message.id}` === options.openDetailsSectionKey &&
+        options.canRewindReply?.(entry.message),
+    );
+    const isExpanded =
+      isRunning || section.key === options.openDetailsSectionKey || Boolean(selectedReply);
     const items = sectionEntries.map((entry, index) => {
       const collapsed = collapsedEntries[index];
       return {
@@ -241,8 +263,17 @@ export function buildTranscriptDisplayEntries(
     }
 
     items.forEach((item, index) => {
-      const toggle =
-        canToggle && index === lastReplyIndex ? detailsToggle(section, isExpanded) : undefined;
+      const replyKey = `reply:${entryId(item.visibleEntry)}`;
+      const rewindable = item.visibleEntry && options.canRewindReply?.(item.visibleEntry.message);
+      const toggle = rewindable
+        ? {
+            sectionKey: replyKey,
+            expanded: options.openDetailsSectionKey === replyKey,
+            rewind: true,
+          }
+        : canToggle && index === lastReplyIndex
+          ? detailsToggle(section, isExpanded)
+          : undefined;
 
       if (item.visibleEntry) {
         displayEntries.push({

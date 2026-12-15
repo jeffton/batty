@@ -31,7 +31,6 @@ const emit = defineEmits<{
 }>();
 
 const rewindAction = ref<InstanceType<typeof RewindAction>>();
-const selectedId = ref<string | null>(null);
 function canRewind(message: UiMessage): boolean {
   return rewindAction.value?.canSelect(message) ?? false;
 }
@@ -76,13 +75,7 @@ defineExpose({
 
 <template>
   <div class="transcript-shell">
-    <div
-      ref="transcript"
-      class="transcript"
-      :class="{ 'transcript--main': props.session && !props.session.isSubagentSession }"
-      tabindex="0"
-      aria-label="Session transcript"
-    >
+    <div ref="transcript" class="transcript" tabindex="0" aria-label="Session transcript">
       <div ref="transcriptTop" class="transcript__top" aria-hidden="true" />
       <Virtualizer
         v-if="props.historyEntries.length > 0"
@@ -103,15 +96,28 @@ defineExpose({
               :tool-states-by-call-id="displayEntry.entry.toolStatesByCallId"
               :show-timestamp="displayEntry.showTimestamp"
               :allow-session-popovers="props.allowSessionPopovers"
-              :can-rewind="canRewind(displayEntry.entry.message)"
-              :rewind-selected="selectedId === displayEntry.entry.message.id"
-              @rewind="selectRewind(displayEntry.entry.message)"
             >
               <template v-if="displayEntry.detailsToggle" #assistant-actions>
                 <TranscriptDetailsButton
                   :expanded="displayEntry.detailsToggle.expanded"
                   @toggle="emit('toggleDetails', displayEntry.detailsToggle.sectionKey)"
                 />
+              </template>
+              <template
+                v-if="
+                  displayEntry.detailsToggle?.expanded &&
+                  displayEntry.detailsToggle.rewind &&
+                  canRewind(displayEntry.entry.message)
+                "
+                #reply-extra
+              >
+                <button
+                  type="button"
+                  class="chrome-button transcript__rewind"
+                  @click="selectRewind(displayEntry.entry.message)"
+                >
+                  Rewind to this reply
+                </button>
               </template>
             </ChatMessage>
             <div v-else class="transcript__details-actions">
@@ -137,15 +143,28 @@ defineExpose({
             :tool-states-by-call-id="displayEntry.entry.toolStatesByCallId"
             :show-timestamp="displayEntry.showTimestamp"
             :allow-session-popovers="props.allowSessionPopovers"
-            :can-rewind="canRewind(displayEntry.entry.message)"
-            :rewind-selected="selectedId === displayEntry.entry.message.id"
-            @rewind="selectRewind(displayEntry.entry.message)"
           >
             <template v-if="displayEntry.detailsToggle" #assistant-actions>
               <TranscriptDetailsButton
                 :expanded="displayEntry.detailsToggle.expanded"
                 @toggle="emit('toggleDetails', displayEntry.detailsToggle.sectionKey)"
               />
+            </template>
+            <template
+              v-if="
+                displayEntry.detailsToggle?.expanded &&
+                displayEntry.detailsToggle.rewind &&
+                canRewind(displayEntry.entry.message)
+              "
+              #reply-extra
+            >
+              <button
+                type="button"
+                class="chrome-button transcript__rewind"
+                @click="selectRewind(displayEntry.entry.message)"
+              >
+                Rewind to this reply
+              </button>
             </template>
           </ChatMessage>
           <div v-else class="transcript__details-actions">
@@ -162,7 +181,6 @@ defineExpose({
           ref="rewindAction"
           :session="props.session"
           :enabled="Boolean(props.allowRewind)"
-          @selection="selectedId = $event"
         />
         <div ref="transcriptBottom" class="transcript__bottom" aria-hidden="true" />
       </div>
@@ -198,15 +216,10 @@ defineExpose({
   background: var(--color-bg-app);
 }
 
-/* Keep the action slot stable while a main turn temporarily disables Rewind. */
-.transcript--main :deep(.message--user) {
-  width: fit-content;
-  max-width: 100%;
-}
-
-.transcript--main :deep(.message--user > .message__body) {
-  min-height: 28px;
-  padding-right: 44px;
+.transcript__rewind {
+  display: block;
+  min-height: 44px;
+  margin-top: 0.6rem;
 }
 
 .transcript__run-failure {

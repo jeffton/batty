@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Cog, FileDiff, PanelRightOpen, Rewind } from "@lucide/vue";
+import { Cog, FileDiff, PanelRightOpen } from "@lucide/vue";
 import { computed, useId } from "vue";
 import { marked } from "marked";
 import { useCopyFeedback } from "@/client/lib/copy-feedback";
@@ -40,8 +40,6 @@ const props = withDefaults(
     toolStatesByCallId?: Map<string, ToolDisplayState>;
     showTimestamp?: boolean;
     allowSessionPopovers?: boolean;
-    canRewind?: boolean;
-    rewindSelected?: boolean;
   }>(),
   {
     toolStatesByCallId: () => new Map(),
@@ -49,8 +47,6 @@ const props = withDefaults(
     allowSessionPopovers: true,
   },
 );
-
-const emit = defineEmits<{ rewind: [] }>();
 
 const emojiOnly = computed(() => {
   if (props.message.role !== "user" && props.message.role !== "assistant") return false;
@@ -317,13 +313,7 @@ async function copyAssistantMarkdown(): Promise<void> {
     {{ messageTimestampLabel }}
   </div>
 
-  <article
-    :class="[
-      'message',
-      `message--${props.message.role}`,
-      { 'message--selected': props.rewindSelected },
-    ]"
-  >
+  <article :class="['message', `message--${props.message.role}`]">
     <div v-if="props.message.role === 'bashExecution'" class="message__body">
       <CodeBlock :code="`$ ${props.message.command}\n${props.message.output}`" language="bash" />
     </div>
@@ -521,6 +511,7 @@ async function copyAssistantMarkdown(): Promise<void> {
               :files="fileChanges"
             />
           </div>
+          <slot v-if="segmentIndex === replySegmentIndex" name="reply-extra" />
         </div>
       </template>
 
@@ -552,6 +543,7 @@ async function copyAssistantMarkdown(): Promise<void> {
           :popover-id="diffPopoverId"
           :files="fileChanges"
         />
+        <slot name="reply-extra" />
       </div>
 
       <template v-if="showAssistantErrorBubble && assistantErrorText">
@@ -570,16 +562,6 @@ async function copyAssistantMarkdown(): Promise<void> {
     </div>
 
     <div v-else class="message__body">
-      <button
-        v-if="props.canRewind"
-        class="message__rewind"
-        type="button"
-        aria-label="Rewind from this message"
-        title="Rewind from this message"
-        @click="emit('rewind')"
-      >
-        <Rewind :size="22" />
-      </button>
       <template
         v-for="(block, index) in props.message.blocks"
         :key="`${props.message.id}-${index}`"
@@ -691,33 +673,6 @@ async function copyAssistantMarkdown(): Promise<void> {
   display: grid;
   gap: 0.45rem;
   min-width: 0;
-}
-
-.message--selected::before {
-  outline: 2px solid var(--color-info);
-  outline-offset: -2px;
-}
-
-.message__rewind {
-  position: absolute;
-  top: -0.5rem;
-  right: 0;
-  z-index: 2;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .message__rewind:hover {
-    background: var(--color-bg-elevated);
-    color: var(--color-text);
-  }
 }
 
 .message--user::before {

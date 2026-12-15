@@ -8,62 +8,74 @@
     <div id="app" style="height: 100dvh; display: flex"></div>
     <script type="module">
       import { createApp, h, reactive } from "vue";
-      import ChatTranscript from "./ChatTranscript.vue";
+      import SessionTranscriptView from "./SessionTranscriptView.vue";
       import "../styles.css";
-      const message = (id, text) => ({
-        id,
+      const user = (id, text) => ({
+        id: String(id),
         timestamp: Date.now(),
         role: "user",
         blocks: [{ type: "text", text }],
       });
-      const first = message("1", "How does this work?");
-      const reply = {
-        id: "2",
+      const reply = (id, text, extras = {}) => ({
+        id: String(id),
         timestamp: Date.now(),
         role: "assistant",
         turnPhase: "final",
-        blocks: [{ type: "text", text: "The build passed." }],
-      };
-      const second = message("3", "Yes 😄");
-      const attachment = {
-        id: "4",
-        timestamp: Date.now(),
-        role: "user",
-        blocks: [
+        stopReason: "stop",
+        blocks: [{ type: "text", text }],
+        ...extras,
+      });
+      const attachment = reply(6, "", {
+        blocks: [],
+        sentFiles: [
           {
-            type: "image",
-            name: "screenshot.png",
-            mimeType: "image/png",
-            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aN8AAAAASUVORK5CYII=",
+            id: "file-1",
+            name: "report.txt",
+            downloadUrl: "/report.txt",
+            mimeType: "text/plain",
+            kind: "file",
+            size: 15,
           },
         ],
-      };
-      const entry = (message) => ({
-        kind: "message",
-        entry: { message, toolStatesByCallId: new Map() },
       });
+      const messages = [
+        user(1, "How does this work?"),
+        reply(2, "The build passed."),
+        user(3, "Show logs"),
+        reply(4, "Tests passed.", {
+          blocks: [
+            { type: "thinking", thinking: "Working through logs." },
+            { type: "text", text: "Tests passed." },
+          ],
+        }),
+        user(5, "Give me the file"),
+        attachment,
+        user(7, "Yes 😄"),
+        reply(8, "All done."),
+        user(9, "Thanks"),
+        reply(10, "You're welcome."),
+        user(11, "Next question"),
+      ];
       const session = reactive({
         id: "main",
         sessionId: "1",
         isStreaming: false,
         pendingMessageCount: 0,
-        messages: [first, reply, second, attachment],
-        historyCursor: "5",
+        messages,
+        activeTools: [],
+        historyCursor: "11",
         rewoundRanges: [],
+        hasMoreMessages: false,
       });
       document.querySelector("#advance").onclick = () => {
-        session.historyCursor = "6";
+        session.historyCursor = "12";
       };
       createApp({
         render: () =>
-          h(ChatTranscript, {
-            historyEntries: [entry(first)],
-            tailEntries: [entry(reply), entry(second), entry(attachment)],
-            keptHistoryIndexes: [0],
-            isStreaming: false,
+          h(SessionTranscriptView, {
             session,
             allowRewind: true,
-            isPinnedToBottom: true,
+            loadOlderMessages: async () => {},
             style: { width: "100%" },
           }),
       }).mount("#app");

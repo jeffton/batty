@@ -8,7 +8,7 @@ import {
   fauxText,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { LiveDoc } from "@earendil-works/pi-durable";
+import { LiveDoc, type EntryId } from "@earendil-works/pi-durable";
 import { loadConfig } from "./config";
 import { fixture, cleanup } from "./memory-test-fixture";
 import { SessionMemory } from "./memory-documents";
@@ -269,6 +269,48 @@ test("closing an already archived task preserves adjoining context through a sec
   }
   expect(sources.join("\n")).not.toContain("orange");
   expect(await memory.zoom(2, 1)).toContain("orange");
+});
+
+test("an aborted attempt is a boundary only when the generation didn't continue", async () => {
+  const f = await fixture();
+  const { main, memory, harness } = await f.open();
+  cleanup.push(async () => {
+    await memory.close();
+    await harness.close(context);
+  });
+  f.faux.setResponses([
+    fauxAssistantMessage("kept"),
+    fauxAssistantMessage([], { stopReason: "error", errorMessage: "failed retry" }),
+  ]);
+  for (const content of ["prior input", "retrying generation"]) {
+    await (await main.submit({ type: "input", content }, context)).wait(context);
+  }
+  const taskId = (await harness.snapshot(LiveDoc, main.id, context))!.runFailure!.taskId;
+  const page = await main.entries({}, 100, undefined, context);
+  const terminal = page.items.find(
+    (entry) => entry.byTaskId === taskId && entry.kind === "pi.assistant",
+  )!;
+  const attempted = {
+    ...terminal,
+    model: [fauxAssistantMessage("interrupted", { stopReason: "aborted" })],
+    id: (terminal.id - 1) as EntryId,
+  };
+  vi.spyOn(main, "entries").mockResolvedValueOnce({
+    ...page,
+    items: page.items.flatMap((entry) => (entry === terminal ? [entry, attempted] : [entry])),
+  });
+  await memory.closeFailedTask(taskId, context);
+  f.faux.setResponses([
+    (request) => {
+      const messages = JSON.stringify(request.messages);
+      expect(messages).not.toContain("retrying generation");
+      expect(messages).toContain("prior input");
+      return fauxAssistantMessage("done");
+    },
+  ]);
+  expect(
+    (await (await main.submit({ type: "input", content: "later" }, context)).wait(context)).status,
+  ).toBe("done");
 });
 
 test("a snapshot crossing closed intervals covers every other prepared leaf exactly once", () => {

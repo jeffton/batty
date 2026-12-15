@@ -12,6 +12,7 @@ function noFailedTask(): never {
 async function failedExchange(main: Conversation, taskId: number, context: Context) {
   const ranges: { after: number; through: number }[] = [];
   const calls = new Set<number>();
+  const attempts = new Set<number>();
   let through: number | undefined;
   let cursor;
   do {
@@ -26,13 +27,14 @@ async function failedExchange(main: Conversation, taskId: number, context: Conte
         entry.kind === "batty.closed-task" ||
         assistant?.stopReason === "stop" ||
         assistant?.stopReason === "length" ||
-        assistant?.stopReason === "aborted"
+        (assistant?.stopReason === "aborted" && (!entry.byTaskId || !attempts.has(entry.byTaskId)))
       ) {
         if (!through) noFailedTask();
         ranges.push({ after: entry.id, through });
         return { ranges, calls };
       }
       if (!through) continue;
+      if (assistant && entry.byTaskId) attempts.add(entry.byTaskId);
       if (entry.byTaskId && entry.kind === "pi.tool-result") calls.add(entry.byTaskId);
       // Passive notifications are already delivered and do not belong to a Pi run.
       if (entry.model?.length && entry.kind.startsWith("batty.")) {

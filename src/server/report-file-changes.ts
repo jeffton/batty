@@ -2,7 +2,8 @@ import { setImmediate } from "node:timers/promises";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import type { AgentTurnFileChange } from "@/shared/types";
-import { isAnswer, messageDiffs } from "./agent-turn-file-changes";
+import { isAnswer, messageChanges, type DurableFileChange } from "./agent-turn-file-changes";
+import { filePatches } from "./file-diff";
 
 export interface ReportRange {
   childId: number;
@@ -46,14 +47,15 @@ async function reportEvents(db: SqliteDatabase, reports: ReportRange[]) {
 }
 
 export async function readReportFileChanges(db: SqliteDatabase, reports: ReportRange[]) {
-  const result = new Map<string, AgentTurnFileChange[]>();
+  const pending: DurableFileChange[] = [];
+  const ranges = new Map<string, [number, number]>();
   // The delivery's first entry uniquely identifies the assignment. Its reports
   // are successive snapshots, even when submitted to the parent out of order.
   for (const group of Map.groupBy(reports, (report) => report.minEntryId).values()) {
     group.sort((a, b) => a.maxEntryId - b.maxEntryId);
     const events = await reportEvents(db, group);
     const mutations: EntryRecord[] = [];
-    let changes: AgentTurnFileChange[] = [];
+    let range: [number, number] | undefined;
     for (const { childId, maxEntryId, messageId } of group) {
       const ids: number[] = [];
       while (events.length && events.at(-1)!.id <= maxEntryId) {
@@ -61,7 +63,7 @@ export async function readReportFileChanges(db: SqliteDatabase, reports: ReportR
         if (answer) {
           ids.length = 0;
           mutations.length = 0;
-          changes = [];
+          range = undefined;
         } else ids.push(id);
       }
       for (let i = 0; i < ids.length; i += PAGE) {
@@ -76,10 +78,17 @@ export async function readReportFileChanges(db: SqliteDatabase, reports: ReportR
         for (const row of rows) mutations.push(JSON.parse(row.record) as EntryRecord);
         await setImmediate();
       }
-      if (ids.length) changes = messageDiffs(mutations);
-      if (changes.length) result.set(messageId, changes);
+      if (ids.length) {
+        const start = pending.length;
+        for (const change of messageChanges(mutations)) pending.push(change);
+        range = start < pending.length ? [start, pending.length] : undefined;
+      }
+      if (range) ranges.set(messageId, range);
     }
     await setImmediate();
   }
+  const patches = await filePatches(pending);
+  const result = new Map<string, AgentTurnFileChange[]>();
+  for (const [id, range] of ranges) result.set(id, patches.slice(...range));
   return result;
 }

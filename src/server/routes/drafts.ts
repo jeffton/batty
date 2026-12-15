@@ -6,11 +6,16 @@ import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { runWorker } from "../run-worker";
+import type { DraftWrite } from "./draft-writer";
 
 const uuidV4 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const stagingPrefix = ".draft-put-";
-const chunkBytes = 128 * 1024;
+const writerUrl = new URL(
+  import.meta.url.endsWith(".ts") ? "./draft-writer.ts" : "./draft-writer.mjs",
+  import.meta.url,
+);
 
 interface DraftFile {
   name: string;
@@ -18,7 +23,7 @@ interface DraftFile {
   lastModified: number;
 }
 
-interface Draft {
+export interface Draft {
   id: string;
   text: string;
   createdAt: number;
@@ -152,8 +157,6 @@ export async function registerDraftRoutes(app: FastifyInstance, root: string, sc
   });
   db.exec(`
     PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = FULL;
-    PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, metadata TEXT) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS draft_chunks (
       id TEXT NOT NULL,
@@ -163,57 +166,24 @@ export async function registerDraftRoutes(app: FastifyInstance, root: string, sc
       PRIMARY KEY (id, file_index, chunk_index)
     ) WITHOUT ROWID;
   `);
-  const listDb = new DatabaseSync(databasePath, { readOnly: true });
-  app.addHook("onClose", async () => listDb.close());
-  const list = listDb.prepare("SELECT metadata FROM drafts WHERE metadata IS NOT NULL");
+  const list = db.prepare("SELECT metadata FROM drafts WHERE metadata IS NOT NULL");
   const findDraft = "SELECT metadata FROM drafts WHERE id = ? AND metadata IS NOT NULL";
-  const insert = db.prepare(
-    "INSERT INTO drafts (id, metadata) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
-  );
-  const insertChunk = db.prepare("INSERT INTO draft_chunks VALUES (?, ?, ?, ?)");
-  const tombstone = db.prepare(
-    "INSERT INTO drafts (id, metadata) VALUES (?, NULL) ON CONFLICT(id) DO UPDATE SET metadata = NULL",
-  );
-  const removeChunks = db.prepare("DELETE FROM draft_chunks WHERE id = ?");
 
-  // A dedicated write connection serializes commits. The list and downloads
-  // read committed snapshots while staging and chunk copying yield to the loop.
+  // Once admitted, writes survive client disconnects and finish in request order.
   let pendingWrite = Promise.resolve();
-  function transaction(operation: () => void | Promise<void>) {
-    const write = pendingWrite.then(async () => {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        await operation();
-        db.exec("COMMIT");
-      } catch (error) {
-        if (db.isTransaction) db.exec("ROLLBACK");
-        throw error;
-      }
-    });
+  function transaction(operation: DraftWrite) {
+    const write = pendingWrite.then(() =>
+      runWorker<void>(
+        writerUrl,
+        { workerData: { databasePath, operation } },
+        new AbortController().signal,
+      ),
+    );
     pendingWrite = write.then(
       () => undefined,
       () => undefined,
     );
     return write;
-  }
-
-  function publish(draft: Draft, staging: string) {
-    return transaction(async () => {
-      if (insert.run(draft.id, JSON.stringify(draft)).changes === 0) return;
-      const buffer = Buffer.allocUnsafe(chunkBytes);
-      for (let i = 0; i < draft.files.length; i++) {
-        const file = await fs.open(path.join(staging, String(i)), "r");
-        try {
-          for (let j = 0; ; j++) {
-            const { bytesRead } = await file.read(buffer);
-            if (bytesRead === 0) break;
-            insertChunk.run(draft.id, i, j, buffer.subarray(0, bytesRead));
-          }
-        } finally {
-          await file.close();
-        }
-      }
-    });
   }
 
   async function requireScope(request: FastifyRequest) {
@@ -246,7 +216,7 @@ export async function registerDraftRoutes(app: FastifyInstance, root: string, sc
           }
           throw error;
         });
-        await publish(draft, staging);
+        await transaction({ kind: "publish", draft, staging });
       } finally {
         await fs.rm(staging, { force: true, recursive: true });
       }
@@ -260,10 +230,7 @@ export async function registerDraftRoutes(app: FastifyInstance, root: string, sc
     async (request, reply) => {
       const { id } = request.params;
       if (!uuidV4.test(id)) throw badRequest("Invalid draft ID");
-      await transaction(() => {
-        tombstone.run(id);
-        removeChunks.run(id);
-      });
+      await transaction({ kind: "delete", id });
       return reply.code(204).send();
     },
   );

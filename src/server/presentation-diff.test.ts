@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { expect, test, vi } from "vite-plus/test";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -6,7 +7,7 @@ import { messageDiffs } from "./agent-turn-file-changes";
 import { openDiffContentSqliteDatabase } from "./diff-content-sqlite";
 import { createHistoryIndex } from "./history-index";
 
-test("parallel mutation results form a diff in mutation order, not tool result order", () => {
+test("parallel mutation results form a diff in mutation order, not tool result order", async () => {
   const mutation = (order: number, before: string, after: string) =>
     ({
       model: [
@@ -20,10 +21,30 @@ test("parallel mutation results form a diff in mutation order, not tool result o
         },
       ],
     }) as unknown as EntryRecord;
-  const result = messageDiffs([mutation(20, "middle", "last"), mutation(10, "first", "middle")]);
+  const result = await messageDiffs([
+    mutation(20, "middle", "last"),
+    mutation(10, "first", "middle"),
+  ]);
   expect(result).toHaveLength(1);
   expect(result[0]!.patch).toContain("-first\n+last");
   expect(result[0]!.patch).not.toContain("middle");
+});
+
+test("a full rewrite yields to the server and can be cancelled during patch generation", async () => {
+  const csv = (tag: string) => Array.from({ length: 1_000 }, (_, i) => `${tag},${i}\n`).join("");
+  const change = { path: "data.csv", before: csv("old"), after: csv("new") };
+  const entry = {
+    model: [{ role: "toolResult", details: { battyFileChanges: [change] } }],
+  } as unknown as EntryRecord;
+  const controller = new AbortController();
+  const result = messageDiffs([entry], controller.signal);
+  await setImmediate();
+  controller.abort(new Error("cancel turn"));
+  await expect(result).rejects.toThrow("cancel turn");
+
+  const [file] = await messageDiffs([entry]);
+  expect(file?.patch).toContain("-old,999\n+new,0\n");
+  expect(file?.patch.endsWith("+new,999\n")).toBe(true);
 });
 
 test("out-of-order report snapshots share one sparse, paged pass per assignment", async () => {
@@ -72,11 +93,13 @@ test("out-of-order report snapshots share one sparse, paged pass per assignment"
     const snapshots = await index.reportFileChanges([
       report(421),
       report(419),
+      report(400),
       report(422),
       report(423),
       report(424, 424),
     ]);
     const patch = (id: string) => snapshots.get(id)?.[0]?.patch;
+    expect(patch("400")).toEqual(patch("419"));
     expect(patch("419")).toContain("-" + text("a") + "+" + text("b"));
     expect(patch("421")).toContain("-" + text("a") + "+" + text("c"));
     expect(patch("422")).toBeUndefined();

@@ -147,6 +147,8 @@ export default defineConfig({
       "cron-cli": "src/server/cron-cli.ts",
       "stop-service": "src/server/stop-service.ts",
       "check-legacy-codemode": "src/server/check-legacy-codemode.ts",
+      "file-diff-worker": "src/server/file-diff-worker.ts",
+      "draft-writer": "src/server/routes/draft-writer.ts",
       "verify-browser-isolation": "scripts/verify-browser-isolation.ts",
       "close-browsers": "scripts/close-browsers.ts",
     },

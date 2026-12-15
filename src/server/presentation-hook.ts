@@ -20,8 +20,9 @@ export function presentationHook(services: OrchestrationServices) {
             : undefined;
         const first = submission?.entry ?? run?.first;
         if (first !== undefined) {
-          const fileChanges = await readTurnFileChanges((cursor) =>
-            api.entries({ minEntryId: first }, 200, cursor, ctx),
+          const fileChanges = await readTurnFileChanges(
+            (cursor) => api.entries({ minEntryId: first }, 200, cursor, ctx),
+            ctx.abortSignal,
           );
           if (fileChanges.length)
             message.battyPresentation = { ...message.battyPresentation, fileChanges };

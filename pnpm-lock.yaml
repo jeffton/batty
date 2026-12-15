@@ -206,7 +206,7 @@ overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.4.2000
 
 patchedDependencies:
-  '@earendil-works/pi-coding-agent@1.10.0': 592ab738d240795ae97ec1333e015434d4b663ac58f66f55015e0ffac21462fc
+  '@earendil-works/pi-coding-agent@1.10.0': 78790c7caf97fed98e9275e52d90289d48cf4694053d53bcb9dad1492ef87ab5
   '@earendil-works/pi-durable@1.10.0': d6075bf84e30dfca23a92e9b21a6476dd0e541f3f1f4498690faa94682b40b1a
 
 importers:
@@ -227,7 +227,7 @@ importers:
         version: 1.10.0
       '@earendil-works/pi-coding-agent':
         specifier: 1.10.0
-        version: 1.10.0(patch_hash=592ab738d240795ae97ec1333e015434d4b663ac58f66f55015e0ffac21462fc)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.2)
+        version: 1.10.0(patch_hash=78790c7caf97fed98e9275e52d90289d48cf4694053d53bcb9dad1492ef87ab5)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.2)
       '@earendil-works/pi-durable':
         specifier: 1.10.0
         version: 1.10.0(patch_hash=d6075bf84e30dfca23a92e9b21a6476dd0e541f3f1f4498690faa94682b40b1a)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
@@ -5805,7 +5805,7 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.10.0(patch_hash=592ab738d240795ae97ec1333e015434d4b663ac58f66f55015e0ffac21462fc)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.2)':
+  '@earendil-works/pi-coding-agent@1.10.0(patch_hash=78790c7caf97fed98e9275e52d90289d48cf4694053d53bcb9dad1492ef87ab5)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.2)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
       '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)

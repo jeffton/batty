@@ -15,6 +15,9 @@ test("snapshot operations preserve native @ paths and serialize parallel same-fi
       before: null,
       after: "first\n",
     });
+    await expect(
+      run("edit", { path: "a.txt", edits: [{ oldText: "missing", newText: "ignored" }] }),
+    ).rejects.toThrow("Could not find the exact text");
     const results = await Promise.all([
       run("edit", { path: "a.txt", edits: [{ oldText: "first", newText: "second" }] }),
       run("edit", { path: "a.txt", edits: [{ oldText: "second", newText: "third" }] }),

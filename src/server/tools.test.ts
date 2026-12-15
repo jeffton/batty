@@ -526,6 +526,21 @@ describe("durable tool bridge", () => {
     expect(uncaught.details.calls[0].error).toContain("ENOENT");
   });
 
+  it("streams explicit ranges through native path resolution, preserving bytes and line counts", async () => {
+    const { directory, tools, api } = await fixture();
+    const selected = ["ø".repeat(34_000), ...Array(2_000).fill("é")].join("\r\n");
+    await fs.writeFile(path.join(directory, "range.txt"), `skip\n${selected}\nremaining\n`);
+    const read = tools.extension.tools!.find((tool) => tool.name === "read")!;
+    const range = { path: "@range.txt", offset: 2 };
+    const limited = await read.execute(range, api, BACKGROUND_CONTEXT);
+    expect(limited.output?.[0]).toMatchObject({ text: expect.stringContaining("exceeds") });
+    const full = await read.execute({ ...range, limit: 2_001 }, api, BACKGROUND_CONTEXT);
+    expect(full.output?.[0]).toEqual({
+      type: "text",
+      text: `${selected}\n\n[2 more lines in file. Use offset=2003 to continue.]`,
+    });
+  });
+
   it("retains explicit read limits and executes registered tools in QuickJS with persistent store", async () => {
     const { directory, tools, register, api, run } = await fixture();
     await fs.writeFile(path.join(directory, "large.txt"), "x".repeat(60_000));

@@ -147,6 +147,27 @@ it("round-trips metadata and ordered files across runtime restart, without overw
   ).toBe(404);
 });
 
+it("rolls a failed chunk write back and accepts the next draft transaction", async () => {
+  const root = await createRoot();
+  const app = await fixture(root);
+  using db = new DatabaseSync(path.join(root, "drafts.sqlite"));
+  db.exec(`CREATE TRIGGER fail_second_file BEFORE INSERT ON draft_chunks
+    WHEN NEW.file_index = 1 BEGIN SELECT RAISE(FAIL, 'second file failed'); END`);
+  const body = draftForm("retry", [0, 0]);
+  body.append("file", new Blob(["first"]), "a.txt");
+  body.append("file", new Blob(["second"]), "b.txt");
+  const url = route(randomUUID());
+  const put = { method: "PUT" as const, url, ...(await formPayload(body)) };
+  const failed = await app.inject(put);
+  expect(failed.statusCode).toBe(500);
+  expect(failed.json().message).toContain("second file failed");
+  expect(db.prepare("SELECT id FROM drafts").all()).toEqual([]);
+  expect(db.prepare("SELECT id FROM draft_chunks").all()).toEqual([]);
+  db.exec("DROP TRIGGER fail_second_file");
+  expect((await app.inject(put)).statusCode).toBe(204);
+  expect((await app.inject({ url: `${url}/files/1`, headers: authorized })).payload).toBe("second");
+});
+
 it("makes deletion durable and remove-wins before creation, after creation, and during concurrent requests", async () => {
   const root = await createRoot();
   const app = await fixture(root);

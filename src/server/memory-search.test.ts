@@ -125,6 +125,25 @@ test("legacy FTS backfill preserves recall across gaps, cutoffs and conversation
   }
 });
 
+test("search and recall fold composed and decomposed Latin accents in mixed-script history", async () => {
+  const db = await openNodeSqliteDatabase(":memory:");
+  try {
+    const search = await createMemorySearch(db);
+    await search.append(1, 0, [
+      leaf("Ångström cafe\u0301 ελληνικά"),
+      leaf("한국어 ANGSTROM cafeteria"),
+      leaf("Café unrelated report"),
+    ]);
+    expect(
+      (await search.search(1, { query: "a\u030angstro\u0308m CAFÉ ελληνικά" })).map(({ id }) => id),
+    ).toEqual([0]);
+    const recalled = await search.recall(1, "ANGSTROM CAFE ελληνικά", [], 20, new Set());
+    expect(recalled.text.match(/^\d+\+1\|/gm)?.[0]).toBe("0+1|");
+  } finally {
+    await db.close();
+  }
+});
+
 test("memory lifecycle indexes original history and exposes search to workers in every workspace", async () => {
   const dir = await mkdtemp(join(tmpdir(), "batty-search-runtime-"));
   const db = await openNodeSqliteDatabase(join(dir, "runtime.sqlite"));

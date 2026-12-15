@@ -1,9 +1,9 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
 import type { Cursor, EntryRecord, Page } from "@earendil-works/pi-durable";
-import type { AgentTurnFileChange } from "@/shared/types";
+import { filePatches } from "./file-diff";
 
-export interface DurableFileChange extends AgentTurnFileChange {
+export interface DurableFileChange {
+  path: string;
   order?: number;
   before: string | null;
   after: string;
@@ -18,21 +18,21 @@ function mutationsOf(entry: EntryRecord) {
   );
 }
 
-export function messageDiffs(entries: readonly EntryRecord[]) {
+export function messageChanges(entries: readonly EntryRecord[]) {
   const mutations = entries.flatMap(mutationsOf);
   mutations.sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
   const changes = new Map<string, DurableFileChange>();
-  for (const change of mutations) {
-    const first = changes.get(change.path);
-    changes.set(change.path, { ...change, before: first ? first.before : change.before });
+  for (const { path, before, after } of mutations) {
+    const first = changes.get(path);
+    changes.set(path, { path, before: first ? first.before : before, after });
   }
   return [...changes.values()]
     .filter((change) => change.before !== change.after)
-    .sort((left, right) => left.path.localeCompare(right.path))
-    .map(({ path, before, after }) => ({
-      path,
-      patch: generateUnifiedPatch(path, before ?? "", after),
-    }));
+    .sort((left, right) => left.path.localeCompare(right.path));
+}
+
+export function messageDiffs(entries: readonly EntryRecord[], signal?: AbortSignal) {
+  return filePatches(messageChanges(entries), signal);
 }
 
 export function isAnswer(message: AssistantMessage) {
@@ -46,6 +46,7 @@ export function isAnswer(message: AssistantMessage) {
 
 export async function readTurnFileChanges(
   pageBefore: (cursor?: Cursor) => Promise<Page<EntryRecord, Cursor>>,
+  signal?: AbortSignal,
 ) {
   const entries: EntryRecord[] = [];
   let cursor;
@@ -58,5 +59,5 @@ export async function readTurnFileChanges(
     entries.push(...current.filter((entry) => mutationsOf(entry).length));
     cursor = boundary < 0 ? page.next : undefined;
   } while (cursor);
-  return messageDiffs(entries.reverse());
+  return messageDiffs(entries.reverse(), signal);
 }

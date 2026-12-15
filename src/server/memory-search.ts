@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import { isMemoryNoise, type MemoryLeaf } from "./memory";
 
@@ -6,12 +7,16 @@ type Hit = { id: number; date: string; kind: MemoryLeaf["kind"]; snippet: string
 type RankedHit = Hit & { rowid: number };
 const recallKinds: MemoryLeaf["kind"][] = ["user", "talk", "note"];
 const recallKindFilter = `kind IN (${recallKinds.map((kind) => `'${kind}'`).join(", ")})`;
-const words = (text: string) =>
-  text
-    .toLowerCase()
-    // unicode61 folds Latin diacritics, not arbitrary marks in other scripts.
-    .replace(/\p{Script=Latin}\p{M}*/gu, (part) => part.normalize("NFD").replace(/\p{M}/gu, ""))
-    .match(/[\p{L}\p{N}_]+/gu) ?? [];
+function words(text: string) {
+  const lower = text.toLowerCase();
+  // unicode61 folds Latin diacritics, not arbitrary marks in other scripts.
+  const folded = /\P{ASCII}/u.test(lower)
+    ? lower.replace(/\p{Script=Latin}\p{M}+|(?=\P{ASCII})\p{Script=Latin}/gu, (part) =>
+        part.normalize("NFD").replace(/\p{M}/gu, ""),
+      )
+    : lower;
+  return folded.match(/[\p{L}\p{N}_]+/gu) ?? [];
+}
 const quote = (term: string) => `"${term}"`;
 
 // A disposable read index of immutable original projections, never summaries.
@@ -302,14 +307,16 @@ export async function createMemorySearch(db: SqliteDatabase) {
             score + (groups.get(term)!.some((word) => text.has(word)) ? weights.get(term)! : 0),
           0,
         );
-      const candidatesWithScores = rows.map((row) => {
+      const candidatesWithScores = [];
+      for (const row of rows) {
         const text = new Set(words(row.snippet));
-        return {
+        candidatesWithScores.push({
           row,
           current: coverage(text, currentTerms),
           context: coverage(text, contextTerms),
-        };
-      });
+        });
+        await setImmediate();
+      }
       // Matching several current words beats an isolated rare word. Context
       // cannot replace current-topic hits, but retains two slots for follow-ups.
       const currentRanked = candidatesWithScores

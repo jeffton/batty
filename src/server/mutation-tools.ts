@@ -3,10 +3,10 @@ import { constants } from "node:fs";
 import {
   createEditToolDefinition,
   createWriteToolDefinition,
-  generateUnifiedPatch,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { DurableFileChange } from "./agent-turn-file-changes";
+import { prepareFileEdit } from "./file-diff";
 
 /** Capture inside native tool operations, while Pi holds its per-file mutation queue. */
 export function createMutationTool(cwd: string, name: "write" | "edit"): ToolDefinition<any> {
@@ -25,7 +25,6 @@ export function createMutationTool(cwd: string, name: "write" | "edit"): ToolDef
       order: performance.timeOrigin + performance.now(),
       before,
       after: content,
-      patch: generateUnifiedPatch(absolutePath, before ?? "", content),
     };
   };
   const definition =
@@ -41,6 +40,7 @@ export function createMutationTool(cwd: string, name: "write" | "edit"): ToolDef
       : createEditToolDefinition(cwd, {
           operations: {
             writeFile,
+            prepareEdit: prepareFileEdit,
             readFile: async (absolutePath) => {
               const buffer = await fs.readFile(absolutePath);
               before = buffer.toString("utf8");

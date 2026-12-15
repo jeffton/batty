@@ -38,7 +38,12 @@
         user(8, "Question before the retained reply"),
         reply(9, "A useful answer with [a link](https://example.com)"),
         user(10, "Question before rewind"),
-        reply(11, "A useful answer with [a link](https://example.com)"),
+        reply(11, "", {
+          blocks: [
+            { type: "toolCall", id: "fixture-tool", name: "read", arguments: { path: "note.txt" } },
+            { type: "text", text: "A useful answer with [a link](https://example.com)" },
+          ],
+        }),
         user(12, "The following identical sentence is ordinary text, not a marker."),
         reply(13, "Rewind complete. The conversation stays in chat history.", {
           rewindNotice: true,
@@ -63,6 +68,7 @@
             },
           ],
         }),
+        reply("19:2", "", { blocks: [], sentFiles: [file] }),
         reply(20, "Direct cron", {
           directDelivery: { kind: "cron", sessionId: "cron-1", runId: "run-1" },
           sentFiles: [file],

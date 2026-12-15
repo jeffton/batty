@@ -252,6 +252,7 @@ defineExpose({
 }
 
 .transcript__item--rewound {
+  --rewind-outline-style: dashed;
   opacity: 0.78;
 }
 

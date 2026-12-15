@@ -697,6 +697,29 @@ async function copyAssistantMarkdown(): Promise<void> {
   color: var(--color-error);
 }
 
+.message--user::before,
+.message__segment--bubble::before,
+.message__system-bubble,
+.message--bashExecution :deep(.code-block),
+.message :deep(.tool-call) {
+  outline: 1px var(--rewind-outline-style, none)
+    var(--rewind-outline-color, var(--color-text-muted));
+  outline-offset: -1px;
+}
+
+.message--user::before {
+  --rewind-outline-color: var(--color-link);
+}
+
+.message__segment--error::before {
+  --rewind-outline-color: var(--color-error);
+}
+
+.message__system-bubble,
+.message :deep(.tool-call) {
+  --rewind-outline-color: var(--color-info);
+}
+
 .message__text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

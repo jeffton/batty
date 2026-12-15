@@ -664,8 +664,6 @@ async function copyAssistantMarkdown(): Promise<void> {
   border-radius: 0.5rem 0 0 0.5rem;
   color: var(--color-user-text);
   margin-left: auto;
-  width: fit-content;
-  max-width: 100%;
   font-family:
     "JetBrains Mono", "SFMono-Regular", ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 0.92em;
@@ -720,10 +718,6 @@ async function copyAssistantMarkdown(): Promise<void> {
     background: var(--color-bg-elevated);
     color: var(--color-text);
   }
-}
-.message--user .message__body {
-  min-height: 28px;
-  padding-right: 44px;
 }
 
 .message--user::before {

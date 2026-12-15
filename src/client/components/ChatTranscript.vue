@@ -2,10 +2,9 @@
 import { ArrowDown } from "@lucide/vue";
 import { Virtualizer } from "virtua/vue";
 import { ref } from "vue";
-import type { UiMessage } from "@/shared/types";
 import ChatMessage from "@/client/components/ChatMessage.vue";
 import RewindAction from "@/client/components/RewindAction.vue";
-import type { SessionState } from "@/shared/types";
+import type { SessionState, UiMessage } from "@/shared/types";
 import TranscriptDetailsButton from "@/client/components/TranscriptDetailsButton.vue";
 import type { TranscriptDisplayEntry } from "@/client/lib/transcript-display";
 
@@ -77,7 +76,13 @@ defineExpose({
 
 <template>
   <div class="transcript-shell">
-    <div ref="transcript" class="transcript" tabindex="0" aria-label="Session transcript">
+    <div
+      ref="transcript"
+      class="transcript"
+      :class="{ 'transcript--main': props.session && !props.session.isSubagentSession }"
+      tabindex="0"
+      aria-label="Session transcript"
+    >
       <div ref="transcriptTop" class="transcript__top" aria-hidden="true" />
       <Virtualizer
         v-if="props.historyEntries.length > 0"
@@ -191,6 +196,17 @@ defineExpose({
   overflow-anchor: none;
   padding: 0.6rem calc(var(--safe-area-right) + 0.8rem) 0.2rem calc(var(--safe-area-left) + 0.8rem);
   background: var(--color-bg-app);
+}
+
+/* Keep the action slot stable while a main turn temporarily disables Rewind. */
+.transcript--main :deep(.message--user) {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.transcript--main :deep(.message--user > .message__body) {
+  min-height: 28px;
+  padding-right: 44px;
 }
 
 .transcript__run-failure {

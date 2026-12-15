@@ -700,7 +700,7 @@ watch(
     :is-streaming="Boolean(props.session?.isStreaming)"
     :run-failure="props.session?.runFailure"
     :session="props.session"
-    :allow-rewind="props.allowRewind"
+    :allow-rewind="props.allowRewind && props.optimisticMessages.length === 0"
     :is-pinned-to-bottom="isTranscriptPinnedToBottom"
     @jump-to-latest="jumpToLatest"
     :allow-session-popovers="props.allowSessionPopovers"

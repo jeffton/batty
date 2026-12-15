@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <button id="advance" hidden>Advance</button>
+    <div id="app" style="height: 100dvh; display: flex"></div>
+    <script type="module">
+      import { createApp, h, reactive } from "vue";
+      import ChatTranscript from "./ChatTranscript.vue";
+      import "../styles.css";
+      const message = (id, text) => ({
+        id,
+        timestamp: Date.now(),
+        role: "user",
+        blocks: [{ type: "text", text }],
+      });
+      const first = message("1", "How does this work?");
+      const reply = {
+        id: "2",
+        timestamp: Date.now(),
+        role: "assistant",
+        turnPhase: "final",
+        blocks: [{ type: "text", text: "The build passed." }],
+      };
+      const second = message("3", "Yes 😄");
+      const attachment = {
+        id: "4",
+        timestamp: Date.now(),
+        role: "user",
+        blocks: [
+          {
+            type: "image",
+            name: "screenshot.png",
+            mimeType: "image/png",
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aN8AAAAASUVORK5CYII=",
+          },
+        ],
+      };
+      const entry = (message) => ({
+        kind: "message",
+        entry: { message, toolStatesByCallId: new Map() },
+      });
+      const session = reactive({
+        id: "main",
+        sessionId: "1",
+        isStreaming: false,
+        pendingMessageCount: 0,
+        messages: [first, reply, second, attachment],
+        historyCursor: "5",
+        rewoundRanges: [],
+      });
+      document.querySelector("#advance").onclick = () => {
+        session.historyCursor = "6";
+      };
+      createApp({
+        render: () =>
+          h(ChatTranscript, {
+            historyEntries: [entry(first)],
+            tailEntries: [entry(reply), entry(second), entry(attachment)],
+            keptHistoryIndexes: [0],
+            isStreaming: false,
+            session,
+            allowRewind: true,
+            isPinnedToBottom: true,
+            style: { width: "100%" },
+          }),
+      }).mount("#app");
+    </script>
+  </body>
+</html>

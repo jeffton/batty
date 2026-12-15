@@ -33,7 +33,7 @@ for (const width of [390, 1280]) {
     });
     try {
       await page.goto(url);
-      await page.getByRole("button", { name: "Rewind" }).click();
+      await page.getByRole("button", { name: "Rewind", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Rewind" });
       await dialog.waitFor({ state: "visible" });
       const bounds = await dialog.boundingBox();

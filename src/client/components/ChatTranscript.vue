@@ -2,6 +2,7 @@
 import { ArrowDown } from "@lucide/vue";
 import { Virtualizer } from "virtua/vue";
 import { ref } from "vue";
+import type { UiMessage } from "@/shared/types";
 import ChatMessage from "@/client/components/ChatMessage.vue";
 import RewindAction from "@/client/components/RewindAction.vue";
 import type { SessionState } from "@/shared/types";
@@ -29,6 +30,15 @@ const emit = defineEmits<{
   jumpToLatest: [];
   toggleDetails: [sectionKey: string];
 }>();
+
+const rewindAction = ref<InstanceType<typeof RewindAction>>();
+const selectedId = ref<string | null>(null);
+function canRewind(message: UiMessage): boolean {
+  return rewindAction.value?.canSelect(message) ?? false;
+}
+function selectRewind(message: UiMessage): void {
+  rewindAction.value?.select(message);
+}
 
 const transcript = ref<HTMLElement | null>(null);
 const transcriptTop = ref<HTMLElement | null>(null);
@@ -88,6 +98,9 @@ defineExpose({
               :tool-states-by-call-id="displayEntry.entry.toolStatesByCallId"
               :show-timestamp="displayEntry.showTimestamp"
               :allow-session-popovers="props.allowSessionPopovers"
+              :can-rewind="canRewind(displayEntry.entry.message)"
+              :rewind-selected="selectedId === displayEntry.entry.message.id"
+              @rewind="selectRewind(displayEntry.entry.message)"
             >
               <template v-if="displayEntry.detailsToggle" #assistant-actions>
                 <TranscriptDetailsButton
@@ -119,6 +132,9 @@ defineExpose({
             :tool-states-by-call-id="displayEntry.entry.toolStatesByCallId"
             :show-timestamp="displayEntry.showTimestamp"
             :allow-session-popovers="props.allowSessionPopovers"
+            :can-rewind="canRewind(displayEntry.entry.message)"
+            :rewind-selected="selectedId === displayEntry.entry.message.id"
+            @rewind="selectRewind(displayEntry.entry.message)"
           >
             <template v-if="displayEntry.detailsToggle" #assistant-actions>
               <TranscriptDetailsButton
@@ -137,7 +153,12 @@ defineExpose({
         <p v-if="props.runFailure" class="transcript__run-failure" role="alert">
           {{ props.runFailure }}
         </p>
-        <RewindAction :session="props.session" :enabled="Boolean(props.allowRewind)" />
+        <RewindAction
+          ref="rewindAction"
+          :session="props.session"
+          :enabled="Boolean(props.allowRewind)"
+          @selection="selectedId = $event"
+        />
         <div ref="transcriptBottom" class="transcript__bottom" aria-hidden="true" />
       </div>
     </div>

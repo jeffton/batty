@@ -13,6 +13,8 @@ function session(changes: Partial<SessionState> = {}): SessionState {
     runFailure: "Model failed",
     failedTaskId: 42,
     isStreaming: false,
+    messages: [],
+    pendingMessageCount: 0,
     ...changes,
   } as SessionState;
 }
@@ -34,10 +36,10 @@ test("only an eligible idle main failure offers rewind", async () => {
     { isCompacting: true },
   ]) {
     await wrapper.setProps({ session: session(changes) });
-    expect(wrapper.find("button").exists()).toBe(false);
+    expect(wrapper.find(".rewind-action > button").exists()).toBe(false);
   }
   await wrapper.setProps({ session: session(), enabled: false });
-  expect(wrapper.find("button").exists()).toBe(false);
+  expect(wrapper.find(".rewind-action > button").exists()).toBe(false);
   wrapper.unmount();
 });
 
@@ -67,6 +69,6 @@ test("confirmation describes rewind and approval calls the API; errors remain vi
   await wrapper.findAll("button")[2]!.trigger("click");
   await flushPromises();
   expect(closeFailedTask).toHaveBeenCalledTimes(2);
-  expect(wrapper.find("button").exists()).toBe(false);
+  expect(wrapper.find(".rewind-action > button").exists()).toBe(false);
   wrapper.unmount();
 });

@@ -413,6 +413,9 @@ export async function submitMainPrompt(
 export function stopMain() {
   return value("main.stop", {});
 }
+export function rewind(before: number, through: number) {
+  return value("main.rewind", { before, through });
+}
 export function closeFailedTask(taskId: number) {
   return value("main.closeFailedTask", { taskId });
 }

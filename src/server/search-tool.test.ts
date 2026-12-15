@@ -107,9 +107,10 @@ it.skipIf(process.platform === "win32")(
       directory,
       "tar",
       `#!${process.execPath}
-      process.on("SIGTERM", () => {});
-      require("node:fs").writeFileSync(${JSON.stringify(path.join(directory, "tar"))}, String(process.pid));
-      setTimeout(() => process.exit(1), 3000);
+      const gzip = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 3000)"], { stdio: "inherit" });
+      const fs = require("node:fs");
+      fs.writeFileSync(${JSON.stringify(path.join(directory, "tar"))}, String(process.pid));
+      fs.writeFileSync(${JSON.stringify(path.join(directory, "gzip"))}, String(gzip.pid));
     `,
     );
     vi.stubEnv("PATH", bin);
@@ -125,6 +126,7 @@ it.skipIf(process.platform === "win32")(
     } as ExtensionToolContext);
     await expect(pending).rejects.toThrow("grep timed out after 0.5s");
     await expectReaped(directory, "tar");
+    await expectReaped(directory, "gzip");
     await expect.poll(() => fs.readdir(bin)).toEqual(["tar"]);
   },
 );

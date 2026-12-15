@@ -138,17 +138,18 @@ index 7d8993d1c25db8e367ac701cb932fde793bff4c7..ace779fdd9042323fa6c5ded08d55453
  //# sourceMappingURL=tools-manager.d.ts.map
 \ No newline at end of file
 diff --git a/dist/utils/tools-manager.js b/dist/utils/tools-manager.js
-index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea0cd03071 100644
+index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375468954ba 100644
 --- a/dist/utils/tools-manager.js
 +++ b/dist/utils/tools-manager.js
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
 -import { spawnSync } from "child_process";
-+import { execFile, spawn } from "child_process";
-+import { promisify } from "node:util";
++import { spawn } from "child_process";
++import { once } from "node:events";
++import { killProcessTree } from "./shell.js";
  import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "fs";
  import { arch, platform } from "os";
  import { join } from "path";
-@@ -48,19 +49,16 @@ const TOOLS = {
+@@ -48,19 +50,16 @@ const TOOLS = {
      },
  };
  // Check if a command exists in PATH by trying to run it
@@ -175,7 +176,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
      const config = TOOLS[tool];
      if (!config)
          return null;
-@@ -72,7 +70,8 @@ export function getToolPath(tool) {
+@@ -72,7 +71,8 @@ export function getToolPath(tool) {
      // Check system PATH - if found, just return the command name (it's in PATH)
      const systemBinaryNames = config.systemBinaryNames ?? [config.binaryName];
      for (const systemBinaryName of systemBinaryNames) {
@@ -185,7 +186,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
              return systemBinaryName;
          }
      }
-@@ -84,10 +83,11 @@ export function getToolPath(tool) {
+@@ -84,10 +84,11 @@ export function getToolPath(tool) {
  // shared egress IPs such as corporate proxies and CI runners. The web
  // endpoint answers with a redirect to the tagged release at no quota cost
  // and lives on the same origin as the binary download itself.
@@ -198,7 +199,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
      }, { timeoutMs: NETWORK_TIMEOUT_MS });
      // Only the status and headers matter here. Discard the body so the
      // connection can be reused.
-@@ -108,16 +108,17 @@ export async function getLatestVersion(repo) {
+@@ -108,16 +109,17 @@ export async function getLatestVersion(repo) {
      return decodeURIComponent(tag).replace(/^v/, "");
  }
  // Download a file from URL
@@ -219,7 +220,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
  }
  function findBinaryRecursively(rootDir, binaryFileName) {
      const stack = [rootDir];
-@@ -138,29 +139,27 @@ function findBinaryRecursively(rootDir, binaryFileName) {
+@@ -138,29 +140,32 @@ function findBinaryRecursively(rootDir, binaryFileName) {
      }
      return null;
  }
@@ -230,23 +231,28 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
 -    const stderr = result.stderr?.toString().trim();
 -    if (stderr) {
 -        return stderr;
-+const exec = promisify(execFile);
 +async function runExtractionCommand(command, args, signal) {
 +    signal?.throwIfAborted();
-+    const extraction = exec(command, args, { killSignal: "SIGKILL" });
-+    // Node's execFile forwards signal to spawn without forwarding killSignal.
-+    const abort = () => extraction.child.kill("SIGKILL");
++    // GNU tar runs gzip as a child; stop the whole extraction group.
++    const group = platform() !== "win32";
++    const child = spawn(command, args, { detached: group, stdio: ["ignore", "pipe", "pipe"] });
++    const abort = () => group && child.pid ? killProcessTree(child.pid) : child.kill("SIGKILL");
 +    signal?.addEventListener("abort", abort, { once: true });
++    let stdout = "";
++    let stderr = "";
++    child.stdout.on("data", (chunk) => { stdout += chunk; });
++    child.stderr.on("data", (chunk) => { stderr += chunk; });
 +    try {
-+        await extraction;
-+        return null;
++        const [code] = await once(child, "close");
++        signal?.throwIfAborted();
++        return code === 0 ? null : `${command}: ${stderr.trim() || stdout.trim() || "exit status " + code}`;
      }
 -    const stdout = result.stdout?.toString().trim();
 -    if (stdout) {
 -        return stdout;
 +    catch (error) {
 +        signal?.throwIfAborted();
-+        return `${command}: ${error.stderr?.trim() || error.stdout?.trim() || error.message}`;
++        return `${command}: ${error.message}`;
      }
 -    return `exit status ${result.status ?? "unknown"}`;
 -}
@@ -266,7 +272,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
      if (failure) {
          throw new Error(`Failed to extract ${assetName}: ${failure}`);
      }
-@@ -175,17 +174,17 @@ function getWindowsTarCommand() {
+@@ -175,17 +180,17 @@ function getWindowsTarCommand() {
      }
      return "tar.exe";
  }
@@ -287,7 +293,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
              "-NoLogo",
              "-NoProfile",
              "-NonInteractive",
-@@ -195,17 +194,17 @@ function extractZipArchive(archivePath, extractDir, assetName) {
+@@ -195,17 +200,17 @@ function extractZipArchive(archivePath, extractDir, assetName) {
              script,
              archivePath,
              extractDir,
@@ -308,7 +314,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
          if (!tarFailure)
              return;
          failures.push(tarFailure);
-@@ -213,7 +212,7 @@ function extractZipArchive(archivePath, extractDir, assetName) {
+@@ -213,7 +218,7 @@ function extractZipArchive(archivePath, extractDir, assetName) {
      throw new Error(`Failed to extract ${assetName}: ${failures.join("; ")}`);
  }
  // Download and install a tool
@@ -317,7 +323,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
      const config = TOOLS[tool];
      if (!config)
          throw new Error(`Unknown tool: ${tool}`);
-@@ -224,30 +223,31 @@ async function downloadTool(tool) {
+@@ -224,30 +229,31 @@ async function downloadTool(tool) {
          throw new Error(`Unsupported platform: ${plat}/${architecture}`);
      }
      // fd is pinned on darwin/x64, so skip the version lookup there.
@@ -355,7 +361,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
          // Find the binary in extracted files. Some archives contain files directly
          // at root, others nest under a versioned subdirectory.
          const binaryFileName = config.binaryName + binaryExt;
-@@ -270,7 +270,6 @@ async function downloadTool(tool) {
+@@ -270,7 +276,6 @@ async function downloadTool(tool) {
      }
      finally {
          // Cleanup
@@ -363,7 +369,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
          rmSync(extractDir, { recursive: true, force: true });
      }
      return binaryPath;
-@@ -286,8 +285,9 @@ const TERMUX_PACKAGES = {
+@@ -286,8 +291,9 @@ const TERMUX_PACKAGES = {
   * Returns the tool path, or undefined if unavailable.
   * Reads the agent dir: do not call it while modules load, before main() has applied --agent-dir.
   */
@@ -375,7 +381,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..847c3d34710e8cec0a63554f9a8146ea
      if (existingPath) {
          return existingPath;
      }
-@@ -316,7 +316,7 @@ export async function ensureTool(tool, onStatus) {
+@@ -316,7 +322,7 @@ export async function ensureTool(tool, onStatus) {
      // Tool not found - download it
      onStatus?.({ type: "info", message: `${config.name} not found. Downloading...` });
      try {

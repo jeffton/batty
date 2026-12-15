@@ -162,6 +162,7 @@ async function runTurn(
       allowTool: ({ name }) => name !== undefined && permissions.has(name),
       onSession: progress,
       onInputReady: inputReady.resolve,
+      onInputError: abortTurn,
       onTool: progress,
       onText: (delta, kind) => {
         progress();

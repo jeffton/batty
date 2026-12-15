@@ -59,6 +59,7 @@ export type AntigravityTurnOptions = {
   allowTool?: (tool: AntigravityToolActivity) => boolean;
   onSession?: (sessionId: string) => void | Promise<void>;
   onInputReady?: () => void;
+  onInputError?: (error: unknown) => void;
   onText?: (text: string, kind: "message" | "thought") => void;
   onTool?: (activity: AntigravityToolActivity) => void;
   onUsage?: (usage: AntigravityUsage) => void;
@@ -161,7 +162,12 @@ async function runInWorkspace(
       const { sessionId, update } = message.params as SessionUpdate;
       if (sessionId !== activeSession) return;
       if (update.sessionUpdate === "user_message_chunk" && input.steps.length) {
-        if (input.accept(update.content.text ?? "")) options.onInputReady?.();
+        try {
+          if (input.accept(update.content.text ?? "")) options.onInputReady?.();
+        } catch (error) {
+          options.onInputError?.(error);
+          throw error;
+        }
         return;
       }
       if (

@@ -67,6 +67,11 @@ async function raceInput() {
   if (boundaryMode === "race-end") return reply(promptId, { stopReason: "end_turn" });
   if (boundaryMode === "race-deadline")
     return mcp({ method: "notifications/cancelled", params: { requestId: 8, reason: "context deadline exceeded" } });
+  if (boundaryMode === "race-duplicate") {
+    const update = { sessionUpdate: "user_message_chunk", content: { type: "text", text: steps[1].userMessage } };
+    const line = JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+    return process.stdout.write((line + "\\n").repeat(2));
+  }
   echo(boundaryMode === "race-bad" ? steps[0].userMessage : steps[1].userMessage);
   const response = (await Promise.all(calls)).find((res) => res !== duplicate);
   text((await response.json()).result.content[0].text);
@@ -119,8 +124,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       if (existsSync(".agents/agents/batty-mcp/steps.json")) {
         steps = JSON.parse(readFileSync(".agents/agents/batty-mcp/steps.json", "utf8")).injectSteps;
         assert.equal(steps.length, 2);
-        boundaryMode = steps[0].userMessage;
-        echo(boundaryMode);
+        boundaryMode = steps[0].userMessage.trimEnd();
+        echo(steps[0].userMessage);
       } else text(String(process.pid));
       send({ id: "native", method: "session/request_permission", params: {
         sessionId, toolCall: { toolCallId: "native", name: "run_command" },
@@ -186,11 +191,8 @@ async function withKeeper(
   const exit = once(child, "exit");
   const request: KeeperRequest = {
     prompt: [
-      { type: "text", text: mode },
-      {
-        type: "text",
-        text: mode.startsWith("race-") ? "ø".repeat(95_935) : join(directory, "fixture-cancel"),
-      },
+      { type: "text", text: mode.startsWith("race-") ? mode.padEnd(191_870) : mode },
+      { type: "text", text: join(directory, "fixture-cancel") },
     ],
     executable,
     modelId: "fixture-model",
@@ -248,6 +250,7 @@ test.skipIf(process.platform === "win32")(
 
 test.skipIf(process.platform === "win32").each([
   ["race-bad", { status: "failed", error: "Antigravity changed an input step" }],
+  ["race-duplicate", { status: "failed", error: "Antigravity changed an input step" }],
   ["race-end", { status: "failed", error: "Antigravity received only 1 of 2 input steps" }],
   ["race-exit", { status: "failed", error: expect.stringMatching(/ACP (exited|closed)/) }],
   ["race-stop", { status: "stopped" }],

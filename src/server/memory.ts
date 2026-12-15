@@ -723,6 +723,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
       const closed = await rewind(
         main,
         target,
+        index.closedTasks,
         async (entry) => {
           await syncTo(entry, context);
           return countThrough({ count: index.count, leaf: leafAt }, entry, context);

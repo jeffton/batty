@@ -275,12 +275,12 @@ async function mixedAwait(mode: "failure" | "selection") {
     );
     await turn(mode === "failure" ? "fail while awaiting" : "another request while awaiting");
     const state = await runtime.state();
-    const before = state.messages.filter((m) => m.role === "user")[1]!;
+    const reply = state.messages.find((m) => m.role === "assistant" && m.stopReason === "stop")!;
     const rewind = () =>
       mode === "failure"
         ? runtime.memory.closeFailedTask(state.failedTaskId!, context)
         : runtime.memory.rewind(
-            { before: Number(before.id), through: Number(state.historyCursor) },
+            { after: Number(reply.id), through: Number(state.historyCursor) },
             context,
           );
     const outcomes = await Promise.allSettled([rewind(), rewind()]);
@@ -392,16 +392,19 @@ async function archiveRollover(mode: "failure" | "selection") {
     await memory.closeFailedTask(failure.taskId, context);
   } else {
     const history = (await main.entries({}, 100, undefined, context)).items;
-    const before = history.find(
-      (entry) =>
-        entry.model?.[0]?.role === "user" &&
-        typeof entry.model[0].content === "string" &&
-        entry.model[0].content.startsWith("orange"),
-    )!.id;
-    await memory.rewind({ before, through: history[0]!.id }, context);
+    const after = history.findLast((entry) => entry.kind === "pi.assistant")!.id;
+    expect((await archive())!.boundary).toBeGreaterThan(after);
+    await memory.rewind({ after, through: history[0]!.id }, context);
   }
   sources.length = 0;
   await input("independent question");
+  if (mode === "selection") {
+    expect(
+      JSON.parse(requests.at(-1)!).filter(
+        (message: { role: string }) => message.role === "assistant",
+      ),
+    ).toMatchObject([{ content: [{ text: "blue reply" }] }]);
+  }
   const baseline = (await archive())!;
   expect(baseline.view).not.toContain("orange");
   await input("green ".repeat(200));

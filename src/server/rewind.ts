@@ -2,58 +2,69 @@ import type { Context } from "@earendil-works/chord/context";
 import { InboxDoc, LiveDoc, type Conversation, type EntryId } from "@earendil-works/pi-durable";
 import type { OwnerInputs } from "@/shared/owner-api";
 import { RpcError } from "@/shared/rpc";
-import { MemoryIndexDoc, type ClosedTask } from "./memory-documents";
-import { decodeRuntimeNotice, encodeRuntimeNotice } from "./runtime-notices";
+import { isRewindReply } from "@/shared/rewind";
+import { MemoryIndexDoc, SessionMemory, type ClosedTask } from "./memory-documents";
+import { normalizeMessage } from "./pi-state";
+import { encodeRuntimeNotice } from "./runtime-notices";
 
 type Selection = OwnerInputs["main.rewind"];
 export type RewindTarget = Selection | OwnerInputs["main.closeFailedTask"];
 
 function invalidSelection(): never {
-  throw new RpcError("BAD_INPUT", "Choose a user message in the current conversation.");
+  throw new RpcError("BAD_INPUT", "Choose a completed reply with later conversation to rewind.");
 }
 
 async function selectedExchange(
   main: Conversation,
-  { before, through }: Selection,
+  { after, through }: Selection,
+  previous: readonly ClosedTask[] | undefined,
   context: Context,
 ) {
+  const hidden = (id: number) => previous?.some((range) => range.after < id && id <= range.through);
   if (
-    !Number.isSafeInteger(before) ||
+    !Number.isSafeInteger(after) ||
     !Number.isSafeInteger(through) ||
-    before < 1 ||
-    through < before
+    after < 1 ||
+    through <= after ||
+    hidden(after)
   )
     invalidSelection();
+
   const ranges = [];
-  let after = before - 1;
+  let start = after;
+  let later = false;
   let cursor;
   do {
     const page = await main.entries(
-      { order: "ascending", minEntryId: before as EntryId, maxEntryId: through as EntryId },
+      { order: "ascending", minEntryId: after as EntryId, maxEntryId: through as EntryId },
       100,
       cursor,
       context,
     );
     if (!cursor) {
       const entry = page.items[0];
-      const input = entry?.model?.[0];
-      if (
-        entry?.id !== before ||
-        entry.kind !== "pi.user" ||
-        input?.role !== "user" ||
-        decodeRuntimeNotice(input.content)
-      )
+      const message = entry?.model?.[0];
+      if (entry?.id !== after || entry.kind !== "pi.assistant" || message?.role !== "assistant")
         invalidSelection();
+      const reply = normalizeMessage(message, 0);
+      if (!reply || !isRewindReply(reply)) invalidSelection();
     }
-    for (const notice of page.items) {
-      if (notice.kind !== "batty.cron-result" && notice.kind !== "batty.system-notification")
-        continue;
-      ranges.push({ after, through: notice.id - 1 });
-      after = notice.id;
+    for (const entry of page.items) {
+      if (entry.kind === "batty.cron-result" || entry.kind === "batty.system-notification") {
+        ranges.push({ after: start, through: entry.id - 1 });
+        start = entry.id;
+      } else if (
+        entry.id > after &&
+        (entry.kind === "pi.user" || entry.kind === "pi.assistant") &&
+        !hidden(entry.id)
+      ) {
+        later = true;
+      }
     }
     cursor = page.next;
   } while (cursor);
-  ranges.push({ after, through });
+  if (!later) invalidSelection();
+  ranges.push({ after: start, through });
   return ranges;
 }
 
@@ -102,13 +113,14 @@ async function failedExchange(main: Conversation, taskId: number, context: Conte
 export async function rewind(
   main: Conversation,
   target: RewindTarget,
+  previous: readonly ClosedTask[] | undefined,
   countThrough: (entry: number) => Promise<number>,
   context: Context,
 ): Promise<ClosedTask[]> {
   const ranges =
     "taskId" in target
       ? await failedExchange(main, target.taskId, context)
-      : await selectedExchange(main, target, context);
+      : await selectedExchange(main, target, previous, context);
   const closed: ClosedTask[] = [];
   for (const { after, through } of ranges) {
     // A worker can start between two passive notices without adding a memory leaf.
@@ -129,12 +141,9 @@ export async function rewind(
     } else {
       if ((await tx.latestEntryId(main.id)) !== target.through)
         throw new RpcError("BAD_INPUT", "The conversation changed. Review it before rewinding.");
-      if (
-        index.closedTasks?.some(
-          ({ after, through }) => after < target.before && target.before <= through,
-        )
-      )
-        invalidSelection();
+      // Keep even a previously summarized reply verbatim at the start of the active tail.
+      const session = await tx.doc(SessionMemory, main.id);
+      session.boundary = Math.min(session.boundary, target.after);
     }
     index.closedTasks = [...(index.closedTasks ?? []), ...closed];
     await tx.appendEntry(main.id, {
@@ -145,10 +154,10 @@ export async function rewind(
           role: "user",
           content: encodeRuntimeNotice({
             kind: "system",
-            text: "[Batty: the user chose Rewind. The selected exchange remains in history, outside active context. Its active subagents continue and deliver directly to the user. Do not retry or retrieve the exchange without an explicit user request. All provider refusals stand.]",
+            text: "[Batty: the user chose Rewind. The rewound portion remains in history, outside active context. Its active subagents continue and deliver directly to the user. Do not retry or retrieve that portion without an explicit user request. All provider refusals stand.]",
             data: {
               directDelivery: {
-                text: "Rewind complete. The selected messages stay in chat history.",
+                text: "Rewind complete. The conversation stays in chat history.",
               },
             },
           }),

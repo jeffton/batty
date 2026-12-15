@@ -34,7 +34,7 @@ export interface OwnerInputs {
     files: { name: string; type: string; size: number }[];
   };
   "main.stop": Record<string, never>;
-  "main.rewind": { before: number; through: number };
+  "main.rewind": { after: number; through: number };
   "main.closeFailedTask": { taskId: number };
   "main.queue.remove": { kind?: string; index: number };
   "workspace.list": Record<string, never>;

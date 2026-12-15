@@ -30,6 +30,7 @@ import {
   Packets,
   WorkerMemory,
   MemoryRecall,
+  MemoryIndexDoc,
   SessionMemory,
   type MemorySnapshot,
   type ClosedTask,
@@ -183,28 +184,36 @@ export function createMemoryRequests({
   let archiving: Promise<void> | undefined;
   let closed = false;
   async function history(boundary: number, maximum: number, context: Context) {
+    // An archived anchor can be far behind the latest input. Skip excluded
+    // ranges in storage rather than loading their tool output and images.
     const entries: EntryRecord[] = [];
-    let cursor;
-    do {
-      const page = await main().entries(
-        { minEntryId: boundary as EntryId, maxEntryId: maximum as EntryId },
-        500,
-        cursor,
-        context,
-      );
-      entries.push(...page.items);
-      cursor = page.next;
-    } while (cursor);
-    const closed = closedTasks();
-    entries.reverse();
-    return closed
-      ? entries.filter(
-          (entry) => !closed.some((task) => task.after < entry.id && entry.id <= task.through),
-        )
-      : entries;
+    let start = boundary;
+    async function readThrough(end: number) {
+      if (end < start) return;
+      let cursor;
+      do {
+        const page = await main().entries(
+          { order: "ascending", minEntryId: start as EntryId, maxEntryId: end as EntryId },
+          500,
+          cursor,
+          context,
+        );
+        entries.push(...page.items);
+        cursor = page.next;
+      } while (cursor);
+    }
+    for (const range of closedTasks()?.toSorted((a, b) => a.after - b.after) ?? []) {
+      if (range.after >= maximum) break;
+      if (range.through < start) continue;
+      await readThrough(range.after);
+      start = range.through + 1;
+    }
+    await readThrough(maximum);
+    return entries;
   }
   function archiveLater(entries: EntryRecord[], input: number, boundary: number) {
     if (closed || archiving) return;
+    const version = closedTasks()?.length;
     const next = rolloverBoundary(entries, input, sessionTailBytes);
     if (next === undefined || next <= boundary) return;
     // No model inference on the request path. Keep the old tail/prefix until
@@ -214,7 +223,11 @@ export function createMemoryRequests({
       if (closed) return;
       await main().commit(async (tx) => {
         const session = await tx.doc(SessionMemory, main().id);
-        if (next > session.boundary) Object.assign(session, prepared, { boundary: next });
+        if (
+          session.boundary === boundary &&
+          (await tx.doc(MemoryIndexDoc, main().id)).closedTasks?.length === version
+        )
+          Object.assign(session, prepared, { boundary: next });
       }, BACKGROUND_CONTEXT);
     })()
       .catch((error) => {

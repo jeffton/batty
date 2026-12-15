@@ -232,8 +232,8 @@ export function createSessionOperations(
     },
     { body: true },
   );
-  add("main.rewind", async ({ before, through }) => {
-    await runtime.memory.rewind({ before, through }, context);
+  add("main.rewind", async ({ after, through }) => {
+    await runtime.memory.rewind({ after, through }, context);
     return { ok: true as const };
   });
   add("main.closeFailedTask", async ({ taskId }) => {

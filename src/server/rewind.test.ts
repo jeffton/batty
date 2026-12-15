@@ -1,9 +1,19 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
 import { context } from "./runtime";
-import { openInstance, storageRoot } from "./remote-workers.integration-fixtures";
+import {
+  openInstance,
+  storageRoot,
+  importedRef,
+  withSelectedFiles,
+} from "./remote-workers.integration-fixtures";
 import { createSessionOperations } from "./session-api";
 import { TranscriptImages } from "./transcript-images";
 import { publishSystemNotification } from "./system-notification";
@@ -24,11 +34,11 @@ test("a confirmed user-selected rewind changes future model context, never the m
     await main.waitForIdle(context);
     return instance.runtime.state();
   };
-  const rewind = (before: number, through: string) =>
+  const rewind = (after: number, through: string) =>
     createSessionOperations(instance.runtime, {
       transcriptImages: new TranscriptImages(join(directory, "previews")),
     }).get("main.rewind")!(
-      { before, through: Number(through) },
+      { after, through: Number(through) },
       { signal: new AbortController().signal },
     );
   try {
@@ -38,21 +48,23 @@ test("a confirmed user-selected rewind changes future model context, never the m
       answer("I can’t help with this request."),
       answer("remaining draft"),
     ]);
-    await submit("first reference");
+    const first = await submit("first reference");
     const prior = await submit("second reference");
-    const earlier = Number(prior.messages.at(-2)!.id);
+    const earlier = Number(first.messages.at(-1)!.id);
     const refusal = await submit("review the vermilion invitation");
     expect(refusal.runFailure).toBeNull();
     expect(refusal.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
-    const selected = Number(refusal.messages.at(-2)!.id);
+    const selected = Number(prior.messages.at(-1)!.id);
     await publishSystemNotification(instance.runtime.main, "reminder", "independent reminder");
     const later = await submit("follow the discarded thread");
     expect(calls.at(-1)).toContain("vermilion");
     expect(calls.at(-1)).toContain("I can’t help");
     await expect(rewind(selected, refusal.historyCursor!)).rejects.toThrow("conversation changed");
-    await expect(rewind(Number(later.messages.at(-1)!.id), later.historyCursor!)).rejects.toThrow(
-      "Choose a user message",
-    );
+    for (const message of later.messages.slice(-3)) {
+      await expect(rewind(Number(message.id), later.historyCursor!)).rejects.toThrow(
+        "Choose a completed reply",
+      );
+    }
     expect((await instance.runtime.state()).rewoundRanges).toBeUndefined();
     await rewind(selected, later.historyCursor!);
     const closed = await instance.runtime.state();
@@ -60,7 +72,9 @@ test("a confirmed user-selected rewind changes future model context, never the m
     expect(closed.messages.slice(0, -1)).toEqual(later.messages);
     expect(closed.messages.at(-1)).toMatchObject({ directDelivery: { kind: "system" } });
     expect(closed.rewoundRanges).toHaveLength(2);
-    await expect(rewind(selected, closed.historyCursor!)).rejects.toThrow("Choose a user message");
+    await expect(rewind(selected, closed.historyCursor!)).rejects.toThrow(
+      "Choose a completed reply",
+    );
     const original = await instance.runtime.memory.search({ query: "vermilion" });
     expect(await instance.runtime.memory.zoom(original[0]!.id, 1)).toContain(
       "vermilion invitation",
@@ -80,6 +94,9 @@ test("a confirmed user-selected rewind changes future model context, never the m
     expect(calls.at(-1)).toContain("independent reminder");
     expect(calls.at(-1)).not.toMatch(
       /vermilion|I can’t help|discarded thread|remaining draft|model request failed/,
+    );
+    await expect(rewind(Number(refusal.messages.at(-1)!.id), next.historyCursor!)).rejects.toThrow(
+      "Choose a completed reply",
     );
     await rewind(earlier, next.historyCursor!);
     await submit("fresh subject");
@@ -125,12 +142,12 @@ test("Rewind cannot target runtime inputs, interrupt a busy main or capture unse
     await expect(
       memory.rewind(
         {
-          before: Number(notification.messages[0]!.id),
+          after: Number(notification.messages[0]!.id),
           through: Number(notification.historyCursor),
         },
         context,
       ),
-    ).rejects.toThrow("Choose a user message");
+    ).rejects.toThrow("Choose a completed reply");
     const active = await main.submit({ type: "input", content: "in progress" }, context);
     await started.promise;
     const queued = await main.submit(
@@ -144,7 +161,7 @@ test("Rewind cannot target runtime inputs, interrupt a busy main or capture unse
     const state = await runtime.state();
     expect(state.pendingMessageCount).toBe(2);
     const target = {
-      before: Number(state.messages.at(-1)!.id),
+      after: Number(notification.messages.at(-1)!.id),
       through: Number(state.historyCursor),
     };
     await expect(memory.rewind(target, context)).rejects.toThrow("Wait for the main conversation");
@@ -154,18 +171,82 @@ test("Rewind cannot target runtime inputs, interrupt a busy main or capture unse
     await expect(memory.rewind(target, context)).rejects.toThrow("conversation changed");
     const finished = await runtime.state();
     expect(finished.rewoundRanges).toBeUndefined();
-    const last = finished.messages.findLast((message) => message.role === "user")!;
-    expect(last.blocks).toMatchObject([{ text: "second follow-up" }]);
+    const kept = finished.messages.find(
+      (message) =>
+        message.role === "assistant" &&
+        message.blocks.some((block) => block.type === "text" && block.text === "working"),
+    )!;
     await memory.rewind(
-      { before: Number(last.id), through: Number(finished.historyCursor) },
+      { after: Number(kept.id), through: Number(finished.historyCursor) },
       context,
     );
     await (await main.submit({ type: "input", content: "continue here" }, context)).wait(context);
     expect(afterRewind).toContain("in progress");
-    expect(afterRewind).toContain("first follow-up");
-    expect(afterRewind).not.toMatch(/second follow-up|queued answer/);
+    expect(afterRewind).toContain("working");
+    expect(afterRewind).not.toMatch(/first follow-up|second follow-up|queued answer/);
   } finally {
     resume.resolve();
+    await instance.close();
+    await rm(directory, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  }
+}, 15000);
+
+test("Rewind retains a completed attachment reply with its tool round and leaves subsequent errors visible", async () => {
+  vi.stubEnv("PI_OFFLINE", "1");
+  const directory = await mkdtemp(join(storageRoot, "batty-rewind-"));
+  const instance = await openInstance(directory, "attachments");
+  const { runtime, faux } = instance;
+  const { main, memory } = runtime;
+  let nextRequest = "";
+  const ask = async (content: string) => {
+    await (await main.submit({ type: "input", content }, context)).wait(context);
+    await main.waitForIdle(context);
+    return runtime.state();
+  };
+  try {
+    faux.setResponses([
+      fauxAssistantMessage(
+        [fauxText("preparing"), fauxToolCall("import_files", { paths: ["origin.txt"] })],
+        { stopReason: "toolUse" },
+      ),
+      (request) =>
+        fauxAssistantMessage([withSelectedFiles("", importedRef(request, "origin.txt"))]),
+      fauxAssistantMessage([], { stopReason: "error", errorMessage: "sample interruption" }),
+      (request) => {
+        nextRequest = JSON.stringify(request.messages);
+        return fauxAssistantMessage("continue");
+      },
+    ]);
+    const issued = await ask("make a file");
+    const anchor = issued.messages.at(-1)!;
+    expect(anchor).toMatchObject({
+      role: "assistant",
+      stopReason: "stop",
+      sentFiles: [{ name: "origin.txt" }],
+    });
+    const failed = await ask("later attempt");
+    expect(failed.failedTaskId).toBeTruthy();
+    const through = Number(failed.historyCursor);
+    for (const entry of failed.messages.filter(
+      (m) => m.role === "assistant" && m.stopReason !== "stop",
+    )) {
+      await expect(memory.rewind({ after: Number(entry.id), through }, context)).rejects.toThrow(
+        "Choose a completed reply",
+      );
+    }
+    await memory.rewind({ after: Number(anchor.id), through }, context);
+    const rewound = await runtime.state();
+    expect(rewound.messages.slice(0, -1)).toEqual(failed.messages);
+    expect(rewound.failedTaskId).toBeNull();
+    await ask("next subject");
+    expect(nextRequest).toContain("preparing");
+    expect(nextRequest).toContain("origin.txt");
+    expect(nextRequest).toContain("deliveredAttachments");
+    expect(nextRequest).not.toMatch(
+      /later attempt|sample interruption|preceding model request failed/,
+    );
+  } finally {
     await instance.close();
     await rm(directory, { recursive: true, force: true });
     vi.unstubAllEnvs();

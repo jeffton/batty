@@ -1,3 +1,8 @@
+import {
+  awaitWithContext,
+  BACKGROUND_CONTEXT,
+  withAbortSignal,
+} from "@earendil-works/chord/context";
 import type { Browser } from "patchright";
 import { runWorker } from "./run-worker";
 import type { WebParserJob } from "./web-parser";
@@ -184,12 +189,15 @@ function createConcurrencyLimiter(limit: number) {
   };
 }
 
+const withPageSlot = createConcurrencyLimiter(
+  EXTRACTION_CONCURRENCY + BROWSER_FALLBACK_CONCURRENCY,
+);
 const withBrowserFallbackSlot = createConcurrencyLimiter(BROWSER_FALLBACK_CONCURRENCY);
 const withExtractionSlot = createConcurrencyLimiter(EXTRACTION_CONCURRENCY);
 
-type ParserResult<J extends WebParserJob> = J["kind"] extends "brave"
+type ParserResult<J extends WebParserJob> = J extends { kind: "brave" }
   ? WebSearchResultItem[]
-  : J["kind"] extends "html"
+  : J extends { kind: "html" }
     ? string | null
     : string;
 
@@ -221,86 +229,112 @@ function parse<J extends WebParserJob>(job: J, signal: AbortSignal): Promise<Par
   });
 }
 
-async function fetchPageViaBrowser(url: string, signal: AbortSignal): Promise<string> {
-  return withBrowserFallbackSlot(signal, async () => {
-    for (let attempt = 0; ; attempt++) {
-      let browser: Browser | undefined;
-      let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
-      const close = () => void context?.close().catch(() => {});
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]);
-      try {
-        browser = await getSharedBrowser();
-        deadline.throwIfAborted();
-        context = await browser.newContext({
-          userAgent: DEFAULT_USER_AGENT,
-          locale: "en-US",
-          extraHTTPHeaders: {
-            Accept: DEFAULT_ACCEPT,
-            "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
-          },
-        });
-        deadline.throwIfAborted();
-        deadline.addEventListener("abort", close, { once: true });
+async function renderPage(
+  url: string,
+  deadline: AbortSignal,
+): Promise<string | Extract<WebParserJob, { kind: "html" | "text" }>> {
+  for (let attempt = 0; ; attempt++) {
+    let browser: Browser | undefined;
+    let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
+    const close = () => void context?.close().catch(() => {});
+    try {
+      deadline.throwIfAborted();
+      browser = await getSharedBrowser();
+      deadline.throwIfAborted();
+      context = await browser.newContext({
+        userAgent: DEFAULT_USER_AGENT,
+        locale: "en-US",
+        extraHTTPHeaders: {
+          Accept: DEFAULT_ACCEPT,
+          "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
+        },
+      });
+      deadline.throwIfAborted();
+      deadline.addEventListener("abort", close, { once: true });
 
-        const page = await context.newPage();
-        page.setDefaultNavigationTimeout(PAGE_FETCH_TIMEOUT_MS);
-        page.setDefaultTimeout(PAGE_FETCH_TIMEOUT_MS);
+      const page = await context.newPage();
+      page.setDefaultNavigationTimeout(PAGE_FETCH_TIMEOUT_MS);
+      page.setDefaultTimeout(PAGE_FETCH_TIMEOUT_MS);
 
-        await page.route("**/*", async (route) => {
-          const resourceType = route.request().resourceType();
-          if (resourceType === "image" || resourceType === "media" || resourceType === "font") {
-            await route.abort();
-            return;
-          }
-
-          await route.continue();
-        });
-
-        const response = await page.goto(url, { waitUntil: "domcontentloaded" });
-        const contentType = response?.headers()["content-type"];
-
-        if (isPdfContentType(contentType)) {
-          return "Error: PDF text extraction is unavailable through the browser fallback";
+      await page.route("**/*", async (route) => {
+        const resourceType = route.request().resourceType();
+        if (resourceType === "image" || resourceType === "media" || resourceType === "font") {
+          await route.abort();
+          return;
         }
-        if (!isTextContentType(contentType)) return formatUnsupportedContentType(contentType);
-        await page
-          .waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS })
-          .catch(() => {});
-        await page.waitForTimeout(250);
-        const html = isHtmlContentType(contentType);
-        const body = await page.evaluate(
-          ({ html, limit }) => {
-            const value = html ? document.documentElement.outerHTML : document.body.textContent;
-            return value.length > limit || new TextEncoder().encode(value).length > limit
-              ? null
-              : value;
-          },
-          { html, limit: MAX_PAGE_BYTES },
-        );
-        if (body === null) throw new Error(PAGE_TOO_LARGE);
-        if (!html) return body;
-        const content = await parse(
-          { kind: "html", data: body, maxBytes: MAX_PAGE_BYTES, url: page.url() },
-          deadline,
-        );
-        if (content === null) throw new Error("Unusable rendered content");
-        return content;
-      } catch (error) {
-        deadline.throwIfAborted();
-        if (attempt === 0 && ((browser && !browser.isConnected()) || isClosedBrowserError(error))) {
-          if (browser) await discardSharedBrowser(browser);
-          continue;
-        }
-        throw error;
-      } finally {
-        deadline.removeEventListener("abort", close);
-        await context?.close().catch(() => {});
+
+        await route.continue();
+      });
+
+      const response = await page.goto(url, { waitUntil: "domcontentloaded" });
+      const contentType = response?.headers()["content-type"];
+
+      if (isPdfContentType(contentType)) {
+        return "Error: PDF text extraction is unavailable through the browser fallback";
       }
+      if (!response || !isTextContentType(contentType))
+        return formatUnsupportedContentType(contentType);
+      if (!isHtmlContentType(contentType)) {
+        await response.finished();
+        const size = await page.evaluate(
+          () =>
+            (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming)
+              .decodedBodySize,
+        );
+        if (size > MAX_PAGE_BYTES) throw new Error(PAGE_TOO_LARGE);
+        if (!size) {
+          if (response.headers()["content-length"] === "0") return "";
+          throw new Error("Cannot determine rendered response size");
+        }
+        const data = await response.body();
+        if (data.byteLength > MAX_PAGE_BYTES) throw new Error(PAGE_TOO_LARGE);
+        return { kind: "text", data: new Uint8Array(data) };
+      }
+      await page
+        .waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS })
+        .catch(() => {});
+      await page.waitForTimeout(250);
+      const body = await page.evaluate((limit) => {
+        const value = document.documentElement.outerHTML;
+        return value.length > limit || new TextEncoder().encode(value).length > limit
+          ? null
+          : value;
+      }, MAX_PAGE_BYTES);
+      if (body === null) throw new Error(PAGE_TOO_LARGE);
+      return { kind: "html", data: body, maxBytes: MAX_PAGE_BYTES, url: page.url() };
+    } catch (error) {
+      deadline.throwIfAborted();
+      if (attempt === 0 && ((browser && !browser.isConnected()) || isClosedBrowserError(error))) {
+        if (browser) await discardSharedBrowser(browser);
+        continue;
+      }
+      throw error;
+    } finally {
+      deadline.removeEventListener("abort", close);
+      await context?.close().catch(() => {});
     }
-  });
+  }
 }
 
-async function fetchPageContent(url: string, signal: AbortSignal): Promise<string> {
+async function fetchPageViaBrowser(url: string, signal: AbortSignal): Promise<string> {
+  const job = await withBrowserFallbackSlot(signal, () => {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]);
+    return awaitWithContext(
+      renderPage(url, deadline),
+      withAbortSignal(deadline, BACKGROUND_CONTEXT),
+    );
+  });
+  if (typeof job === "string") return job;
+  const content = await parse(job, signal);
+  if (content === null) throw new Error("Unusable rendered content");
+  return content;
+}
+
+function fetchPageContent(url: string, signal: AbortSignal) {
+  return withPageSlot(signal, () => loadPage(url, signal));
+}
+
+async function loadPage(url: string, signal: AbortSignal): Promise<string> {
   let browserReason: string;
   try {
     const response = await fetch(url, {
@@ -445,7 +479,9 @@ export async function runWebSearch(
   const country = (options.country?.trim() || "US").toUpperCase();
   const freshness = options.freshness?.trim() || undefined;
   const includeContent = Boolean(options.includeContent);
-  const results = await fetchBraveResults(apiKey, query, count, country, signal, freshness);
+  const results = await withPageSlot(signal, () =>
+    fetchBraveResults(apiKey, query, count, country, signal, freshness),
+  );
 
   if (includeContent) {
     await Promise.all(

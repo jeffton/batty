@@ -151,6 +151,41 @@ test("rejects oversized Brave responses and retains good siblings in includeCont
   }
 });
 
+test("cancels a full enrichment batch without starting queued downloads", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  const started = Promise.withResolvers<void>();
+  let inFlight = 0;
+  try {
+    await serve(
+      (request, response) => {
+        response.setHeader("Content-Type", "text/plain");
+        if (request.url === "/next") {
+          response.end("next page");
+          return;
+        }
+        response.write("started");
+        if (++inFlight === 4) started.resolve();
+      },
+      async (base) => {
+        const controller = new AbortController();
+        const results = Array.from({ length: 20 }, (_, i) => ({ url: base + "/" + i }));
+        mock.mockResolvedValueOnce(Response.json({ web: { results } }));
+        const pending = runWebSearch(
+          { apiKey: "fixture", action: "search", query: "many", count: 20, includeContent: true },
+          controller.signal,
+        );
+        await started.promise;
+        controller.abort(new Error("stop search"));
+        await expect(pending).rejects.toThrow("stop search");
+        expect(await content(base + "/next")).toBe("next page");
+        expect(mock).toHaveBeenCalledTimes(6);
+      },
+    );
+  } finally {
+    mock.mockRestore();
+  }
+});
+
 test("aborts in-flight web requests, including their response streams", async () => {
   const { promise, resolve } = Promise.withResolvers<void>();
   const { promise: disconnected, resolve: disconnect } = Promise.withResolvers<void>();
@@ -198,12 +233,18 @@ test("a pathological article cannot occupy the main thread and cancellation reap
   );
 });
 
-test("bounds script-expanded HTML in Chromium before extraction", async () => {
+test("bounds rendered HTML and preserves bounded raw XML in Chromium", async () => {
+  const xml = '<?xml version="1.0"?><foo><bar>Test data</bar></foo>';
   try {
     await serve(
       (request, response) => {
         if (request.headers["sec-fetch-dest"] !== "document") {
           response.writeHead(403).end();
+          return;
+        }
+        if (request.url === "/feed.xml") {
+          response.writeHead(200, { "content-type": "application/xml" });
+          response.end(xml);
           return;
         }
         response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -213,6 +254,7 @@ test("bounds script-expanded HTML in Chromium before extraction", async () => {
         expect(await content(base)).toContain(
           "Browser fallback failed: Page exceeds the 5 MiB size limit",
         );
+        expect(await content(base + "/feed.xml")).toBe(xml);
       },
     );
   } finally {

@@ -1,5 +1,9 @@
 # Dependency patches
 
+## pi-coding-agent 1.10.0: cancellable file search
+
+Batty supplies the deadline in [search-tool.ts](../src/server/search-tool.ts). The SDK patch makes PATH probes asynchronous and cancellable, covers the gap before ripgrep starts, and force-stops the search process on abort, including after a result-limit stop. Remove it when upstream cancellation covers those cases. The bundled interactive CLI is not used by Batty.
+
 ## pi-durable 1.10.0: external agent turns
 
 Antigravity sends ordered text, usage and tool events through one `applyEvent` protocol. `Harness.open` dispatches matching model references to a host-owned whole-turn runner inside `pi.generation`. The generation checkpoints the external event cursor with each live text update or native tool receipt. On restart the runner reconnects to its original helper; it does not resend the prompt. Pi owns inbox admission, tool replay policy, terminal answers, worker joins and hook delivery. If the helper is lost or an unsafe tool has an unknown outcome, the generation stops with a visible interruption. This is not a Pi AI provider or a replacement for the scheduler. Retire this patch when Pi Durable has an equivalent external-turn hook.

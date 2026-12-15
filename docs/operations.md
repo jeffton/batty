@@ -292,6 +292,10 @@ Batty-owned tools use snake_case. MCP names retain the `mcp__` prefix. For file 
 
 This is a breaking change without aliases. Instructions and scripts must use the new names. Persisted calls retain their original names: unfinished calls or codemode scripts using renamed tools cannot resume under this release. Completed results and artifacts remain stored, but name-specific UI rendering uses the new names.
 
+## File search deadlines
+
+`find` and `grep` accept an optional positive `timeout` in seconds (default 30). The workspace's Batty process applies it to each search, including direct calls, codemode and Antigravity. Remote workers use their own installation. On timeout Batty stops `fd` or `rg` and returns a tool error, not partial matches. Normal result and byte limits still return marked, truncated results. A longer search inside codemode also needs to fit the script's `timeout_ms`.
+
 ## Image reads in codemode
 
 `tools.read` returns a string: file text or an image's text note. Image blocks are forwarded automatically to the model, even when the script ignores the return value or fails after the read completes. Image bytes do not enter the script. `text(await tools.read(...))` prints only the note; `await tools.read(...)` alone displays the image.

@@ -44,6 +44,7 @@ import { WebSearchOutputSchema } from "./tool-schemas";
 import { isPiShellToolName } from "../shared/pi-tools";
 import { persistentBashOperations } from "./durable-bash";
 import { createBattyReadTool } from "./read-tool";
+import { withSearchTimeout } from "./search-tool";
 import { cancelPersistentBashJobs } from "./durable-bash-cancel";
 import { createBashAbortWatcher } from "./tools-abort-watcher";
 
@@ -170,8 +171,8 @@ export async function createTools(config: AppConfig) {
             }),
           "safe",
         ),
-    unscoped("find", (cwd) => createFindToolDefinition(cwd), "safe"),
-    unscoped("grep", (cwd) => createGrepToolDefinition(cwd), "safe"),
+    unscoped("find", (cwd) => withSearchTimeout(createFindToolDefinition(cwd)), "safe"),
+    unscoped("grep", (cwd) => withSearchTimeout(createGrepToolDefinition(cwd)), "safe"),
   ];
   const scoped = (
     name: string,

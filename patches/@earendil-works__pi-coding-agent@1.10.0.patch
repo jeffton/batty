@@ -1,0 +1,196 @@
+diff --git a/dist/core/tools/find.js b/dist/core/tools/find.js
+index d398498027db4bbffc6f990148b2e21cd01b82fc..52ea46b7413d7dea154171e30f930e942a37de46 100644
+--- a/dist/core/tools/find.js
++++ b/dist/core/tools/find.js
+@@ -57,7 +57,7 @@ export function createFindToolDefinition(cwd, options) {
+                     fn();
+                 };
+                 const onAbort = () => {
+-                    stopChild?.();
++                    stopChild?.("SIGKILL");
+                     settle(() => reject(new Error("Operation aborted")));
+                 };
+                 signal?.addEventListener("abort", onAbort, { once: true });
+@@ -121,7 +121,7 @@ export function createFindToolDefinition(cwd, options) {
+                             return;
+                         }
+                         // Default implementation uses fd.
+-                        const fdPath = await ensureTool("fd");
++                        const fdPath = await ensureTool("fd", undefined, signal);
+                         if (signal?.aborted) {
+                             settle(() => reject(new Error("Operation aborted")));
+                             return;
+@@ -136,7 +136,7 @@ export function createFindToolDefinition(cwd, options) {
+                         // .gitignore rules stop at nested repo boundaries:
+                         // https://github.com/earendil-works/pi/issues/5960
+                         let insideGitRepo = false;
+-                        for (let current = searchPath;;) {
++                        for (let current = searchPath; !signal?.aborted;) {
+                             if (await pathExists(path.join(current, ".git"))) {
+                                 insideGitRepo = true;
+                                 break;
+@@ -209,9 +209,9 @@ export function createFindToolDefinition(cwd, options) {
+                         // Byte size of all results within the limit, each counted with a trailing newline.
+                         let outputBytes = 0;
+                         let resultLimitReached = false;
+-                        stopChild = () => {
+-                            if (!child.killed) {
+-                                child.kill();
++                        stopChild = (killSignal) => {
++                            if (!child.killed || killSignal) {
++                                child.kill(killSignal);
+                             }
+                         };
+                         const cleanup = () => {
+diff --git a/dist/core/tools/grep.js b/dist/core/tools/grep.js
+index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..270a2678f267431b5e22b5f918b8dd1d1053cb15 100644
+--- a/dist/core/tools/grep.js
++++ b/dist/core/tools/grep.js
+@@ -50,15 +50,24 @@ export function createGrepToolDefinition(cwd, options) {
+                     return;
+                 }
+                 let settled = false;
++                let child;
++                const onAbort = () => {
++                    child?.kill("SIGKILL");
++                    settle(() => reject(new Error("Operation aborted")));
++                };
++                signal?.addEventListener("abort", onAbort, { once: true });
+                 const settle = (fn) => {
+                     if (!settled) {
+                         settled = true;
++                        signal?.removeEventListener("abort", onAbort);
+                         fn();
+                     }
+                 };
+                 (async () => {
+                     try {
+-                        const rgPath = await ensureTool("rg");
++                        const rgPath = await ensureTool("rg", undefined, signal);
++                        if (signal?.aborted)
++                            return;
+                         if (!rgPath) {
+                             settle(() => reject(new Error("ripgrep (rg) is not available and could not be downloaded")));
+                             return;
+@@ -102,7 +111,9 @@ export function createGrepToolDefinition(cwd, options) {
+                         // It searches "." because rg canonicalizes its cwd: with an absolute path, a symlinked
+                         // searchPath (macOS /tmp) would no longer lie under the glob root.
+                         args.push("--", pattern, isDirectory ? "." : searchPath);
+-                        const child = spawn(rgPath, args, {
++                        if (signal?.aborted)
++                            return;
++                        child = spawn(rgPath, args, {
+                             cwd: isDirectory ? searchPath : undefined,
+                             stdio: ["ignore", "pipe", "pipe"],
+                         });
+@@ -111,12 +122,10 @@ export function createGrepToolDefinition(cwd, options) {
+                         let matchCount = 0;
+                         let matchLimitReached = false;
+                         let linesTruncated = false;
+-                        let aborted = false;
+                         let killedDueToLimit = false;
+                         const outputLines = [];
+                         const cleanup = () => {
+                             rl.close();
+-                            signal?.removeEventListener("abort", onAbort);
+                         };
+                         const stopChild = (dueToLimit = false) => {
+                             if (!child.killed) {
+@@ -124,11 +133,6 @@ export function createGrepToolDefinition(cwd, options) {
+                                 child.kill();
+                             }
+                         };
+-                        const onAbort = () => {
+-                            aborted = true;
+-                            stopChild();
+-                        };
+-                        signal?.addEventListener("abort", onAbort, { once: true });
+                         child.stderr?.on("data", (chunk) => {
+                             stderr += chunk.toString();
+                         });
+@@ -209,7 +213,7 @@ export function createGrepToolDefinition(cwd, options) {
+                         });
+                         child.on("close", (code) => {
+                             cleanup();
+-                            if (aborted) {
++                            if (signal?.aborted) {
+                                 settle(() => reject(new Error("Operation aborted")));
+                                 return;
+                             }
+diff --git a/dist/utils/tools-manager.d.ts b/dist/utils/tools-manager.d.ts
+index 7d8993d1c25db8e367ac701cb932fde793bff4c7..dd6a5820171d094111daba7711b25ad51964aa2b 100644
+--- a/dist/utils/tools-manager.d.ts
++++ b/dist/utils/tools-manager.d.ts
+@@ -1,4 +1,4 @@
+-export declare function getToolPath(tool: "fd" | "rg"): string | null;
++export declare function getToolPath(tool: "fd" | "rg", signal?: AbortSignal): Promise<string | null>;
+ export declare function getLatestVersion(repo: string): Promise<string>;
+ export interface ToolStatus {
+     type: "info" | "warning";
+@@ -10,5 +10,5 @@ export interface ToolStatus {
+  * Returns the tool path, or undefined if unavailable.
+  * Reads the agent dir: do not call it while modules load, before main() has applied --agent-dir.
+  */
+-export declare function ensureTool(tool: "fd" | "rg", onStatus?: (status: ToolStatus) => void): Promise<string | undefined>;
++export declare function ensureTool(tool: "fd" | "rg", onStatus?: (status: ToolStatus) => void, signal?: AbortSignal): Promise<string | undefined>;
+ //# sourceMappingURL=tools-manager.d.ts.map
+\ No newline at end of file
+diff --git a/dist/utils/tools-manager.js b/dist/utils/tools-manager.js
+index cb4deb5ccf9f321c65c130c405f2145585f32fcd..d33277d574b9f0f894aa64ffc9213738969548e6 100644
+--- a/dist/utils/tools-manager.js
++++ b/dist/utils/tools-manager.js
+@@ -1,4 +1,4 @@
+-import { spawnSync } from "child_process";
++import { spawn, spawnSync } from "child_process";
+ import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "fs";
+ import { arch, platform } from "os";
+ import { join } from "path";
+@@ -48,19 +48,16 @@ const TOOLS = {
+     },
+ };
+ // Check if a command exists in PATH by trying to run it
+-function commandExists(cmd) {
+-    try {
+-        const result = spawnSync(cmd, ["--version"], { stdio: "pipe" });
+-        // Check for ENOENT error (command not found)
+-        return result.error === undefined || result.error === null;
+-    }
+-    catch {
+-        return false;
+-    }
++function commandExists(cmd, signal) {
++    return new Promise((resolve) => {
++        const child = spawn(cmd, ["--version"], { stdio: "ignore", signal, killSignal: "SIGKILL" });
++        child.once("error", () => resolve(false));
++        child.once("close", () => resolve(true));
++    });
+ }
+ // Get the path to a tool (system-wide or in our tools dir).
+ // Reads the agent dir: do not call it while modules load, before main() has applied --agent-dir.
+-export function getToolPath(tool) {
++export async function getToolPath(tool, signal) {
+     const config = TOOLS[tool];
+     if (!config)
+         return null;
+@@ -72,7 +69,8 @@ export function getToolPath(tool) {
+     // Check system PATH - if found, just return the command name (it's in PATH)
+     const systemBinaryNames = config.systemBinaryNames ?? [config.binaryName];
+     for (const systemBinaryName of systemBinaryNames) {
+-        if (commandExists(systemBinaryName)) {
++        signal?.throwIfAborted();
++        if (await commandExists(systemBinaryName, signal)) {
+             return systemBinaryName;
+         }
+     }
+@@ -286,8 +284,9 @@ const TERMUX_PACKAGES = {
+  * Returns the tool path, or undefined if unavailable.
+  * Reads the agent dir: do not call it while modules load, before main() has applied --agent-dir.
+  */
+-export async function ensureTool(tool, onStatus) {
+-    const existingPath = getToolPath(tool);
++export async function ensureTool(tool, onStatus, signal) {
++    const existingPath = await getToolPath(tool, signal);
++    signal?.throwIfAborted();
+     if (existingPath) {
+         return existingPath;
+     }

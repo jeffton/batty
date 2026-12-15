@@ -139,8 +139,8 @@ for (const { width, colorScheme } of viewports) {
         for (const { line, pattern, contrast } of [topEdge, rightEdge]) {
           expect(contrast).toBeGreaterThan(20);
           const lengths = pattern.match(/0+|1+/g)!.map((part) => part.length);
-          expect(lengths).toContain(8);
-          expect(lengths).toContain(4);
+          expect(lengths).toContain(6);
+          expect(lengths).toContain(3);
           const after = await streaks(hovered, line);
           expect(after.contrast).toBeGreaterThan(20);
           expect(after.pattern).toBe(pattern);

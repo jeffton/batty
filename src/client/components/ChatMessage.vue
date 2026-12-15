@@ -709,7 +709,7 @@ async function copyAssistantMarkdown(): Promise<void> {
 .message__system-bubble::after,
 .message--bashExecution::after,
 .message :deep(.tool-call::after) {
-  --rewind-dash: var(--rewind-ink, var(--color-text-muted)) 0 8px, transparent 8px 12px;
+  --rewind-dash: var(--rewind-ink, var(--color-text-muted)) 0 6px, transparent 6px 9px;
   --rewind-horizontal: repeating-linear-gradient(
     var(--rewind-direction, to right),
     var(--rewind-dash)

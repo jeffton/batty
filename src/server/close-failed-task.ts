@@ -75,13 +75,15 @@ export async function closeFailedTask(
       noFailedTask();
     const registry = await tx.doc(OrchestrationDoc);
     // Nested calls (e.g. Code Mode) contribute only their outer tool result to main.
+    const earliestCall = Array.from(calls).reduce((first, id) => Math.min(first, id), Infinity);
     for (const id of [...Object.keys(registry.calls).map(Number), ...pendingRemote]) {
+      if (id < earliestCall) continue;
       let taskId: number | undefined = id;
       while (taskId !== undefined) {
         if (calls.has(taskId))
           throw new RpcError(
             "BAD_INPUT",
-            "A subagent from this exchange still has a result pending.",
+            "A subagent from this exchange has no confirmed result yet.",
           );
         taskId = (await tx.task(taskId as TaskId))?.owner;
       }

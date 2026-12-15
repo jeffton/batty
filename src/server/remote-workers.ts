@@ -283,10 +283,7 @@ export class RemoteWorkers {
         assignment.grantId !== this.access.getConnection(assignment.node)?.grantId
       )
         continue;
-      const worker =
-        assignment.session &&
-        this.workers.get(remoteSessionId(assignment.node, assignment.session));
-      if (assignment.pendingResult ?? (!worker || !this.terminalDelivered(worker)))
+      if (assignment.pendingResult !== false)
         calls.push(Number(assignment.requestId.slice(prefix.length)));
     }
     return calls;

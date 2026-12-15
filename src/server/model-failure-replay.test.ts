@@ -165,7 +165,7 @@ test("a failed delegation stays in history; only an explicit new topic closes th
     await input("launch a delayed worker");
     const running = (await runtime.state()).failedTaskId!;
     await expect(runtime.memory.closeFailedTask(running, context)).rejects.toThrow(
-      "result pending",
+      "no confirmed result",
     );
     delayed.resolve();
     await vi.waitFor(async () => {

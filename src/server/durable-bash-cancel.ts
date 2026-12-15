@@ -46,34 +46,3 @@ export async function cancelPersistentBashJob(jobsDir: string, identity: string)
     await delay(20);
   }
 }
-
-/** Explicit user stop, separate from service shutdown/reload. */
-export async function cancelPersistentBashJobs(
-  jobsDir: string,
-  conversationId: number,
-): Promise<void> {
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = await fs.readdir(jobsDir, { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-  await Promise.all(
-    entries
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-      .map(async (entry) => {
-        let intent: { identity: string };
-        try {
-          intent = JSON.parse(
-            await fs.readFile(path.join(jobsDir, entry.name, "intent.json"), "utf8"),
-          );
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-          throw error;
-        }
-        if (intent.identity.startsWith(`${conversationId}-`))
-          await cancelPersistentBashJob(jobsDir, intent.identity);
-      }),
-  );
-}

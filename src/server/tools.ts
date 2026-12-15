@@ -14,8 +14,10 @@ import {
   defineExtension,
   hook,
   GenerationTask,
+  ToolTask,
   defineTool,
   section,
+  type Conversation,
   type ToolRegistration,
   type ToolExecutionApi,
   type Harness,
@@ -45,8 +47,7 @@ import { isPiShellToolName } from "../shared/pi-tools";
 import { persistentBashOperations } from "./durable-bash";
 import { createBattyReadTool } from "./read-tool";
 import { withSearchTimeout } from "./search-tool";
-import { cancelPersistentBashJobs } from "./durable-bash-cancel";
-import { createBashAbortWatcher } from "./tools-abort-watcher";
+import { cancelPersistentBashJob } from "./durable-bash-cancel";
 
 type BridgedTool = Pick<
   ToolDefinition<any>,
@@ -71,7 +72,21 @@ export async function createTools(config: AppConfig) {
   let harness: Harness;
   const guidelines = new Set<string>();
   const jobsDir = path.join(stateDirPath(config.battyDir), "jobs");
-  const abortWatcher = createBashAbortWatcher(jobsDir);
+  const failedStops = new Map<string, unknown>();
+  let stopping: { mainId: number; done: Promise<void> } | undefined;
+
+  async function stopMain(main: Conversation, ctx: Context) {
+    const retry = [...failedStops.keys()];
+    await main.abort(ctx);
+    for (const identity of retry) {
+      await cancelPersistentBashJob(jobsDir, identity);
+      failedStops.delete(identity);
+    }
+    if (failedStops.size)
+      throw new AggregateError(failedStops.values(), "Failed to stop a main shell", {
+        cause: failedStops.values().next().value,
+      });
+  }
 
   const bridge = (
     name: string,
@@ -227,6 +242,20 @@ export async function createTools(config: AppConfig) {
     name: "batty-tools",
     tools: local,
     hooks: [
+      hook(ToolTask, {
+        afterTool: async (call, result, api) => {
+          if (call.name === "bash" && result.diagnostics?.some(({ code }) => code === "aborted")) {
+            const identity = `${api.conversationId}-${api.taskId}-${call.id}`;
+            try {
+              await cancelPersistentBashJob(jobsDir, identity);
+            } catch (error) {
+              if (api.conversationId === stopping?.mainId) failedStops.set(identity, error);
+              throw error;
+            }
+          }
+          return undefined;
+        },
+      }),
       hook(GenerationTask, {
         beforeRequest: (request) => ({
           messages: request.messages.map((message) =>
@@ -272,19 +301,22 @@ export async function createTools(config: AppConfig) {
     browserService,
     bindHarness(value: Harness) {
       harness = value;
-      abortWatcher.bind(value);
     },
     install(registry: Registry, extra: ToolRegistration[] = []) {
       mcp.publishTo((connected) => {
         registry.install({ ...extension, tools: [...local, ...extra, ...connected] });
       });
     },
-    async abortConversation(conversationId: number) {
-      await cancelPersistentBashJobs(jobsDir, conversationId);
-      await browserService.closeSession(String(conversationId));
+    stopMain(main: Conversation, ctx: Context) {
+      stopping ??= {
+        mainId: main.id,
+        done: stopMain(main, ctx).finally(() => {
+          stopping = undefined;
+        }),
+      };
+      return stopping.done;
     },
     async close() {
-      await abortWatcher.close();
       await codemode.close();
       await mcp.dispose();
       await browserService.dispose();

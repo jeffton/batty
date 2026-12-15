@@ -237,8 +237,7 @@ export function createSessionOperations(
     return { ok: true as const };
   });
   add("main.stop", async () => {
-    await runtime.tools.abortConversation(runtime.main.id);
-    await runtime.main.abort(context);
+    await runtime.tools.stopMain(runtime.main, context);
     return { ok: true as const };
   });
   add("main.queue.remove", async ({ index }) => {

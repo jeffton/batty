@@ -5,11 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { persistentBashOperations } from "./durable-bash";
-import {
-  bashJobKey,
-  cancelPersistentBashJob,
-  cancelPersistentBashJobs,
-} from "./durable-bash-cancel";
+import { bashJobKey, cancelPersistentBashJob } from "./durable-bash-cancel";
 
 async function until(file: string) {
   for (let i = 0; i < 200; i++) {
@@ -41,7 +37,7 @@ test("cancel before bash launch leaves no claim and produces terminal exit 130",
 }, 5000);
 
 test.skipIf(process.platform === "win32")(
-  "conversation cancellation handshakes through a pending supervisor startup",
+  "job cancellation handshakes through a pending supervisor startup",
   async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-cancel-starting-"));
     try {
@@ -51,7 +47,7 @@ test.skipIf(process.platform === "win32")(
         { onData: () => {} },
       );
       await until(path.join(root, bashJobKey("7-8-call"), "intent.json"));
-      await cancelPersistentBashJobs(root, 7);
+      await cancelPersistentBashJob(root, "7-8-call");
       expect((await job).exitCode).toBe(130);
       await expect(fs.access(path.join(root, "marker"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {

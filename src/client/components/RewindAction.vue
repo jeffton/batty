@@ -88,24 +88,6 @@ watch(
       cancel();
   },
 );
-const preview = computed(() =>
-  selected.value?.message.role === "assistant"
-    ? selected.value.message.blocks
-        .map((block) => {
-          if (block.type === "text") return block.text;
-          if (block.type === "image") return block.name ?? "Image attachment";
-          if (block.type === "attachment") return block.file.name;
-          return "";
-        })
-        .concat(
-          selected.value.message.sentFiles?.map((file) => file.name) ?? [],
-          selected.value.message.sites?.map((site) => site.name) ?? [],
-          selected.value.message.fileChanges?.map((file) => file.path) ?? [],
-        )
-        .filter(Boolean)
-        .join("\n") || "Attachment"
-    : "",
-);
 async function confirm(): Promise<void> {
   const selection = selected.value;
   const id = taskId.value;
@@ -154,7 +136,6 @@ defineExpose({ canSelect, select });
       "
     >
       <h2>Rewind</h2>
-      <div v-if="selected" class="rewind-dialog__preview">{{ preview }}</div>
       <p v-if="selected">
         This reply stays. Future requests skip the conversation after it. History and direct notices
         stay; nothing is undone. Active subagents keep working.
@@ -204,16 +185,6 @@ defineExpose({ canSelect, select });
 }
 .rewind-dialog p {
   margin: 0 0 0.8rem;
-}
-.rewind-dialog__preview {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 10rem;
-  overflow: auto;
-  padding: 0.6rem;
-  margin-bottom: 0.8rem;
-  background: var(--color-user-bg);
-  border-radius: 0.5rem;
 }
 .rewind-dialog__buttons {
   display: flex;

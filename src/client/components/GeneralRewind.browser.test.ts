@@ -83,7 +83,7 @@ for (const width of [390, 1280]) {
       expect(await page.locator(".message--user button").count()).toBe(0);
       await plain.click();
       await dialog.waitFor({ state: "visible" });
-      expect(await dialog.textContent()).toContain("The build passed.");
+      expect(await dialog.textContent()).not.toContain("The build passed.");
       expect(await dialog.textContent()).toContain("This reply stays.");
       const box = (await dialog.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
@@ -102,7 +102,7 @@ for (const width of [390, 1280]) {
       if (screenshots) await logs.screenshot({ path: `${screenshots}/reply-${width}-logs.png` });
       await rewindLogs.click();
       await dialog.waitFor({ state: "visible" });
-      expect(await dialog.textContent()).toContain("Tests passed.");
+      expect(await dialog.textContent()).not.toContain("Tests passed.");
       await dialog.getByRole("button", { name: "Rewind", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       expect(rewinds).toEqual([{ after: 4, through: 9 }]);
@@ -121,7 +121,7 @@ for (const width of [390, 1280]) {
       }
       await rewindFile.click();
       await dialog.waitFor({ state: "visible" });
-      expect(await dialog.textContent()).toContain("report.txt");
+      expect(await dialog.textContent()).not.toContain("report.txt");
       await page.locator("#advance").evaluate((button: HTMLButtonElement) => button.click());
       await dialog.waitFor({ state: "hidden" });
 

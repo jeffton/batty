@@ -63,14 +63,17 @@ test("only active completed replies with later active conversation; idle and cau
   expect(wrapper.vm.canSelect(messages[3]!)).toBe(false);
   wrapper.unmount();
 });
-test("confirmation preserves reply and sends frozen inclusive through; cursor change cancels", async () => {
+test("confirmation omits the reply preview, preserves the anchor and cancels on cursor change", async () => {
   vi.mocked(rewind).mockReset();
   vi.mocked(rewind).mockResolvedValue({ ok: true });
   const { wrapper, session, messages } = setup();
   wrapper.vm.select(messages[1]!);
   await wrapper.vm.$nextTick();
-  expect(wrapper.text()).toContain("Reply 2");
-  expect(wrapper.text()).toContain("This reply stays.");
+  expect(wrapper.text()).not.toContain("Reply 2");
+  expect(wrapper.text()).toContain(
+    "This reply stays. Future requests skip the conversation after it.",
+  );
+  expect(wrapper.text()).toContain("History and direct notices stay");
   await wrapper
     .findAll("button")
     .find((button) => button.text() === "Rewind")!

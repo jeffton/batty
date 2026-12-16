@@ -714,10 +714,10 @@ export class RemoteWorkers {
     );
     const text = (result.output as Array<{ text: string }>).map((part) => part.text).join("\n");
     if (result.isError) throw new Error(text);
-    if (!result.details?.assignmentId || !result.details.originRequestId)
+    if (!result.details?.assignmentId)
       throw new RpcError("FORBIDDEN", "Worker assignment belongs to another origin");
     const origin = result.details.originRequestId;
-    const assignment = this.assignments.get(assignmentKey(node, origin));
+    const assignment = origin ? this.assignments.get(assignmentKey(node, origin)) : undefined;
     const owned =
       assignment !== undefined &&
       assignment.parentId === api.conversationId &&

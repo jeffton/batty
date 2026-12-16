@@ -549,6 +549,29 @@ test("pins resolved DNS address on the HTTP connection without re-resolving", as
   );
 });
 
+test("browser fallback revisits cookie-setting redirects before rendering the final article", async () => {
+  try {
+    await serve(
+      (req, res) => {
+        if (req.url === "/start")
+          return void res
+            .writeHead(302, { Location: "/end", "Set-Cookie": "fixture=1; Path=/" })
+            .end();
+        if (req.headers.cookie !== "fixture=1") return void res.writeHead(403).end();
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end(
+          "<article><h1>Cookie article</h1><p>" + "Accessible text. ".repeat(30) + "</p></article>",
+        );
+      },
+      async (base) => {
+        expect(await content(base + "/start")).toContain("Cookie article");
+      },
+    );
+  } finally {
+    await closeSharedBrowser();
+  }
+}, 30_000);
+
 test("renders a DNS-pinned site, including a redirect and JavaScript subresource", async () => {
   const hosts: string[] = [];
   try {

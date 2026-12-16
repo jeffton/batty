@@ -353,7 +353,6 @@ async function loadPage(
   policy: WebSearchTestOverrides,
 ): Promise<string> {
   let browserReason: string;
-  let targetUrl = url;
   try {
     const response = await fetchPublicPage(
       url,
@@ -365,7 +364,6 @@ async function loadPage(
       AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]),
       policy,
     );
-    targetUrl = response.url || url;
 
     const contentType = response.headers.get("content-type") ?? undefined;
     if (!response.ok) {
@@ -398,7 +396,7 @@ async function loadPage(
   }
 
   try {
-    return await fetchPageViaBrowser(targetUrl, signal, policy);
+    return await fetchPageViaBrowser(url, signal, policy);
   } catch (error) {
     signal.throwIfAborted();
     return `${browserReason}\nBrowser fallback failed: ${errorMessage(error)}`;

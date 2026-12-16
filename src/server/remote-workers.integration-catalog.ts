@@ -163,6 +163,22 @@ export function registerRemoteWorkerCatalogTests() {
           });
           expect(result.value.isError).not.toBe(true);
         }
+        const target = await origin.awaitTarget(
+          `remote:${remote.id}:${historicalId}`,
+          true,
+          { conversationId: local.runtime.main.id, taskId: 1 } as Parameters<
+            typeof origin.awaitTarget
+          >[2],
+          context,
+        );
+        expect(target.settled).toMatchObject({
+          status: "completed",
+          text: "Historical worker completed",
+        });
+        const bareId = target.assignmentId.split(".")[0]!;
+        await expect(
+          origin.requestNode(connection, "node.assignment", { assignmentId: bareId }),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
         await origin.requestNode(connection, "node.identity", {});
         expect(catalogs).not.toHaveBeenCalled();
       } finally {

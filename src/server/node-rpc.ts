@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { createHmac } from "node:crypto";
 import { Readable } from "node:stream";
 import { setImmediate as yieldToIO } from "node:timers/promises";
 import type { TaskId } from "@earendil-works/pi-durable";
@@ -156,6 +157,14 @@ export function createNodeRpcHandler(
     authorizeNode(remotes, connection);
     recordExportedFile(remotes, grantId, file);
   };
+  // A native worker has no initiating peer. Only an explicit await of the
+  // registered worker issues a durable, grant-bound handle for its delivery.
+  const nativeHandle = (id: string) => {
+    const mac = createHmac("sha256", runtime.config.authSecret)
+      .update(JSON.stringify(["native-worker-await", grantId, id]))
+      .digest("base64url");
+    return `${id}.${mac}`;
+  };
   const lookupDelivery = async (id: string) => {
     const task = await runtime.harness.getTask(Number(id) as TaskId<string>, context);
     if (task?.kind !== "batty.delivery") return undefined;
@@ -251,8 +260,19 @@ export function createNodeRpcHandler(
         return { value: { ...reply, presentation } };
       }
       const awaitDetails = details as NodeOutputs["node.command"]["details"];
-      if (command.action === "await" && !awaitDetails?.originRequestId)
-        return { value: { output: reply.output, isError: reply.isError } };
+      if (
+        command.action === "await" &&
+        awaitDetails?.assignmentId &&
+        !awaitDetails.originRequestId
+      ) {
+        const delivery = await lookupDelivery(awaitDetails.assignmentId);
+        authorizeNode(remotes, connection);
+        if (!delivery || delivery.origin)
+          return { value: { output: reply.output, isError: reply.isError } };
+        return {
+          value: { ...reply, details: { assignmentId: nativeHandle(awaitDetails.assignmentId) } },
+        };
+      }
       return {
         value: {
           ...reply,
@@ -272,10 +292,17 @@ export function createNodeRpcHandler(
     return result;
   });
   registry.add("node.assignment", async (input) => {
-    const { assignmentId } = input;
-    if (!/^\d+$/.test(assignmentId)) throw new RpcError("BAD_INPUT", "Invalid assignment ID");
+    const assignmentId =
+      typeof input.assignmentId === "string" &&
+      /^(\d+)(?:\.[\w-]{43})?$/.exec(input.assignmentId)?.[1];
+    if (!assignmentId) throw new RpcError("BAD_INPUT", "Invalid assignment ID");
     const delivery = await lookupDelivery(assignmentId);
-    if (!delivery || delivery.origin?.grantId !== grantId)
+    if (
+      !delivery ||
+      (delivery.origin
+        ? delivery.origin.grantId !== grantId || input.assignmentId !== assignmentId
+        : !input.assignmentId.includes(".") || input.assignmentId !== nativeHandle(assignmentId))
+    )
       throw new RpcError("NOT_FOUND", "Unknown worker assignment");
     authorizeNode(remotes, connection);
     const { task, origin } = delivery;
@@ -286,7 +313,7 @@ export function createNodeRpcHandler(
     );
     authorizeNode(remotes, connection);
     return {
-      originRequestId: origin.requestId,
+      ...(origin ? { originRequestId: origin.requestId } : {}),
       status: task.state.status === "terminal" ? task.state.outcome.status : "running",
       ...(task.state.status === "terminal"
         ? {

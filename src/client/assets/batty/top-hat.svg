@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 748 748" width="748" height="748" role="img" aria-label="cLawd top hat costume overlay">
-  <g id="costume-clawd" transform="translate(0 15)">
+  <g id="costume-clawd" transform="translate(21 32)">
     <defs>
       <filter id="costume-clawd-shadow" filterUnits="userSpaceOnUse" x="80" y="0" width="588" height="280">
         <feGaussianBlur stdDeviation="8"/>
@@ -45,7 +45,7 @@
       </linearGradient>
     </defs>
 
-    <g transform="rotate(-4.5 374 184)">
+    <g transform="rotate(-8 374 184) translate(-27 -13) scale(1.075)">
 
       <path d="M148 186 C188 164 282 156 374 156 C466 156 560 164 600 186 C606 202 586 222 544 230 C490 240 434 242 374 242 C314 242 258 240 204 230 C162 222 142 202 148 186 Z"
             fill="#0e121a" opacity="0.28" transform="translate(0 12)" filter="url(#costume-clawd-shadow)"/>

@@ -6,12 +6,12 @@ export async function verifyAssistantIcons(baseUrl, get, call) {
   const fixture = [
     ["neutral", "none"],
     ["rose", "roy"],
-    ["blue", "top-hat"],
-    ["violet", "squid"],
+    ["blue", "top-hat", "top-hat-v2"],
+    ["violet", "squid", "squid-v2"],
     ["teal", "shades"],
   ];
   const seen = new Set();
-  for (const [color, costume] of fixture) {
+  for (const [color, costume, artwork = costume] of fixture) {
     const assistantName = "Test & " + costume;
     const appearance = { assistantName, color, costume };
     assert.deepEqual((await call("settings.appearance", appearance)).appearance, appearance);
@@ -23,7 +23,7 @@ export async function verifyAssistantIcons(baseUrl, get, call) {
     assert.equal(manifest.name, assistantName);
     assert.equal(manifest.short_name, assistantName);
     const html = await (await get("/index.html")).text();
-    const prefix = "assets/batty/" + color + "-" + costume + "-";
+    const prefix = "assets/batty/" + color + "-" + artwork + "-";
     assert(html.includes("<title>Test &amp; " + costume + "</title>"));
     assert(html.includes('href="./' + prefix + 'apple.png"'));
     assert(html.includes('href="./' + prefix + '96.png"'));

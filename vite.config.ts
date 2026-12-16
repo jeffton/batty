@@ -43,10 +43,10 @@ export default defineConfig({
       injectRegister: false,
       manifest: false,
       injectManifest: {
-        globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,woff2}", "assets/batty/*-sleep.webp"],
         globIgnores: [
           "index.html",
-          "assets/batty/*-{apple,512,maskable,sleep}.png",
+          "assets/batty/*-{apple,512,maskable}.png",
           "maintenance.html",
           "assets/maintenance-*",
           "assets/logo-maintenance-*",

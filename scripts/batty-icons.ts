@@ -82,7 +82,10 @@ export async function renderIcons(logo: Logo) {
     "512": await resize(512),
     apple: await raster(fullBleed(svg, false), 180),
     maskable: await raster(fullBleed(svg, true), 1024),
-    sleep: await raster(sleeping(svg), 512),
+    sleep: await sharp(Buffer.from(sleeping(svg)))
+      .resize(512)
+      .webp({ quality: 95 })
+      .toBuffer(),
   };
   return icons;
 }
@@ -119,7 +122,7 @@ export function battyIcons(): Plugin {
             pending.set(icon.logo, renderIcons(icon.logo));
           }
           const icons = await pending.get(icon.logo)!;
-          response.setHeader("Content-Type", "image/png");
+          response.setHeader("Content-Type", icon.variant === "sleep" ? "image/webp" : "image/png");
           response.end(icons[icon.variant]);
         } catch (error) {
           pending.delete(icon.logo);

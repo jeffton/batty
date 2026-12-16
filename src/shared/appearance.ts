@@ -52,5 +52,5 @@ export function iconPath(
   { color, costume }: Pick<AppAppearance, "color" | "costume">,
   variant: IconVariant,
 ) {
-  return `assets/batty/${color}-${costume}-${variant}.png`;
+  return `assets/batty/${color}-${costume}-${variant}.${variant === "sleep" ? "webp" : "png"}`;
 }

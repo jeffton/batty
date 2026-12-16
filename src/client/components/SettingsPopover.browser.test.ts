@@ -85,6 +85,18 @@ test("the assistant preview, toolbar and page icon follow costume and color on d
         await page.screenshot({ path: `tmp/ui-screenshots/assistant-${width}-${colorScheme}.png` });
       }
     }
+    await page.getByRole("radio", { name: "Top hat" }).focus();
+    for (const costume of ["Squid", "Shades"]) {
+      await page.keyboard.press("ArrowRight");
+      await expect
+        .poll(() => page.getByRole("button", { name: "Save assistant name" }).isEnabled())
+        .toBe(true);
+      expect(
+        await page
+          .getByRole("radio", { name: costume })
+          .evaluate((el) => el === document.activeElement),
+      ).toBe(true);
+    }
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await logo.evaluate((image) => (image as HTMLImageElement).decode());
   } finally {

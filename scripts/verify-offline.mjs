@@ -19,6 +19,7 @@ const previewUrl = "/api/uploads/1/fixture/photo.png?preview=1";
 
 const root = path.resolve("dist/client");
 const now = Date.now();
+const utcTime = (hours) => new Date(now + hours * 3600000).toISOString().slice(11, 16);
 const messages = Array.from({ length: 150 }, (_, i) => ({
   id: String(i + 1),
   role: "user",
@@ -76,6 +77,7 @@ const json = (response, body) => {
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
   requests.push(url.pathname + url.search);
+  if (!previewsOnline && url.pathname.endsWith("-sleep.webp")) return response.destroy();
   if (url.pathname === "/api/bootstrap") {
     if (delayBootstrap) await new Promise((resolve) => setTimeout(resolve, delayBootstrap));
     return json(response, {
@@ -87,6 +89,12 @@ const server = http.createServer(async (request, response) => {
       providerAuth: { providers: [] },
       settings: {
         appearance: { assistantName: "Fixture", color: "blue", costume: "shades" },
+        workingHours: {
+          timeZone: "UTC",
+          days: [1, 2, 3, 4, 5, 6, 7],
+          start: utcTime(-1),
+          end: utcTime(1),
+        },
         braveSearchConfigured: false,
         memoryModel: "fixture/model",
         memoryLanguage: "English",
@@ -405,6 +413,12 @@ try {
       "rejected",
       "Revoked preview must not be served after an offline service-worker restart",
     );
+    await page.clock.setFixedTime(now + 7200000);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const sleeping = page.locator(".working-hours-logo");
+    await sleeping.waitFor({ timeout: 5000 });
+    assert.equal(await sleeping.getAttribute("src"), "/assets/batty/blue-shades-sleep.webp");
+    await sleeping.evaluate((image) => image.decode());
     await context.close();
     previewsOnline = true;
     delayBootstrap = 0;

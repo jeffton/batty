@@ -83,7 +83,7 @@ watch(
           name="costume"
           :checked="selection.costume === costume.id"
           :value="costume.id"
-          :disabled="!!pending"
+          :disabled="!!pending && pending.costume !== costume.id"
           @change="save({ costume: costume.id })"
         />
         <img
@@ -110,7 +110,7 @@ watch(
           name="app-color"
           :checked="selection.color === color.id"
           :value="color.id"
-          :disabled="!!pending"
+          :disabled="!!pending && pending.color !== color.id"
           @change="save({ color: color.id })"
         />
         <span

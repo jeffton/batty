@@ -6,8 +6,8 @@ export async function verifyAssistantIcons(baseUrl, get, call) {
   const fixture = [
     ["neutral", "none"],
     ["rose", "roy"],
-    ["blue", "top-hat", "top-hat-v2"],
-    ["violet", "squid", "squid-v2"],
+    ["blue", "top-hat", "top-hat-v3"],
+    ["violet", "squid", "squid-v3"],
     ["teal", "shades"],
   ];
   const seen = new Set();

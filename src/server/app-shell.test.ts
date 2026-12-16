@@ -35,8 +35,8 @@ test("install metadata follows the chosen identity without changing a subpath ap
   expect(html).toContain(
     "<title>$&amp; &quot;&lt;/title&gt;&lt;script&gt;1&lt;/script&gt;</title>",
   );
-  expect(html).toContain('href="./assets/batty/rose-squid-v2-apple.png"');
-  expect(html).toContain('href="./assets/batty/rose-squid-v2-96.png"');
+  expect(html).toContain('href="./assets/batty/rose-squid-v3-apple.png"');
+  expect(html).toContain('href="./assets/batty/rose-squid-v3-96.png"');
   const before = manifest("/work", DEFAULT_APPEARANCE);
   const after = manifest("/work", appearance);
   expect(after).toMatchObject({
@@ -46,7 +46,7 @@ test("install metadata follows the chosen identity without changing a subpath ap
     scope: "/work/",
     start_url: "/work/",
   });
-  expect(after.icons.every(({ src }) => src.startsWith("/work/assets/batty/rose-squid-v2-"))).toBe(
+  expect(after.icons.every(({ src }) => src.startsWith("/work/assets/batty/rose-squid-v3-"))).toBe(
     true,
   );
   expect(after.icons).not.toEqual(before.icons);

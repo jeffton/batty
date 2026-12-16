@@ -56,9 +56,9 @@ test("the assistant preview, toolbar and page icon follow costume and color on d
     const logo = page.locator(".header__brand img");
     for (const [width, colorScheme, color, costume, artwork] of [
       [390, "dark", "Neutral", "Roy", "neutral-roy"],
-      [1100, "light", "Violet", "Squid", "violet-squid-v2"],
+      [1100, "light", "Violet", "Squid", "violet-squid-v3"],
       [390, "light", "Teal", "Shades", "teal-shades"],
-      [1100, "dark", "Blue", "Top hat", "blue-top-hat-v2"],
+      [1100, "dark", "Blue", "Top hat", "blue-top-hat-v3"],
     ] as const) {
       await page.setViewportSize({ width, height: 855 });
       await page.emulateMedia({ colorScheme });
@@ -811,7 +811,7 @@ for (const width of [390]) {
       await page.getByText("Top hat", { exact: true }).click();
       await expect
         .poll(() => page.locator('link[rel="apple-touch-icon"]').getAttribute("href"))
-        .toBe("/assets/batty/blue-top-hat-v2-apple.png");
+        .toBe("/assets/batty/blue-top-hat-v3-apple.png");
       expect(appearanceRequests).toEqual([{ color: "blue" }, { costume: "top-hat" }]);
       expect(await page.getByRole("textbox", { name: "Assistant name" }).inputValue()).toBe(
         "Unsaved name",

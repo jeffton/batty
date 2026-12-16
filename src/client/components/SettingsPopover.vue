@@ -3,7 +3,6 @@ import { LogOut } from "@lucide/vue";
 import { ref } from "vue";
 import FullPopover from "@/client/components/FullPopover.vue";
 import PopoverTabs from "./PopoverTabs.vue";
-import AppearanceSettings from "./settings/AppearanceSettings.vue";
 import AssistantSettings from "./settings/AssistantSettings.vue";
 import AuthSettings from "./settings/AuthSettings.vue";
 import EnvironmentSettings from "./settings/EnvironmentSettings.vue";
@@ -13,7 +12,7 @@ import "./settings/settings.css";
 const props = defineProps<{ popoverId: string }>();
 
 const emit = defineEmits<{ logout: [] }>();
-const tabs = ["Assistant", "Appearance", "Auth", "Remote"] as const;
+const tabs = ["Assistant", "Auth", "Remote"] as const;
 const activeTab = ref<string>("Assistant");
 const open = ref(false);
 const expandedItemId = ref<string>();
@@ -60,7 +59,6 @@ function handlePopoverToggle(event: Event): void {
       <template v-if="tab === 'Assistant'">
         <AssistantSettings :open="open" />
       </template>
-      <AppearanceSettings v-else-if="tab === 'Appearance'" :open="open" />
       <RemoteSettings v-else-if="tab === 'Remote'" :open="open && activeTab === 'Remote'" />
       <template v-else>
         <AuthSettings v-model:expanded-item-id="expandedItemId" :open="open" />

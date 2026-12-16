@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 748 748" width="748" height="748" role="img" aria-label="Roy costume overlay">
+  <g id="costume-roy">
+    <defs>
+      <filter id="costume-roy-shadow" filterUnits="userSpaceOnUse" x="60" y="10" width="628" height="710">
+        <feGaussianBlur stdDeviation="8"/>
+      </filter>
+      <linearGradient id="costume-roy-hair-back" x1="0.2" y1="0" x2="0.8" y2="1">
+        <stop offset="0%" stop-color="#ded7c2"/>
+        <stop offset="55%" stop-color="#bfb59a"/>
+        <stop offset="100%" stop-color="#9e9378"/>
+      </linearGradient>
+      <linearGradient id="costume-roy-hair-main" x1="0.35" y1="0" x2="0.65" y2="1">
+        <stop offset="0%" stop-color="#fffef9"/>
+        <stop offset="28%" stop-color="#f6f0dc"/>
+        <stop offset="68%" stop-color="#e3d7b5"/>
+        <stop offset="100%" stop-color="#c3b48c"/>
+      </linearGradient>
+      <linearGradient id="costume-roy-hair-hi" x1="0.1" y1="0" x2="0.9" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+        <stop offset="60%" stop-color="#fbf7e8" stop-opacity="0.55"/>
+        <stop offset="100%" stop-color="#e8dec0" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="costume-roy-hair-crevice" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#a89b79" stop-opacity="0.08"/>
+        <stop offset="55%" stop-color="#8b7d5d" stop-opacity="0.38"/>
+        <stop offset="100%" stop-color="#76684a" stop-opacity="0.52"/>
+      </linearGradient>
+      <linearGradient id="costume-roy-collar-outer" x1="0.5" y1="0" x2="0.5" y2="1">
+        <stop offset="0%" stop-color="#3a4252"/>
+        <stop offset="38%" stop-color="#232833"/>
+        <stop offset="100%" stop-color="#12151c"/>
+      </linearGradient>
+      <linearGradient id="costume-roy-collar-inner" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#535d70"/>
+        <stop offset="48%" stop-color="#2c3240"/>
+        <stop offset="100%" stop-color="#171b24"/>
+      </linearGradient>
+      <linearGradient id="costume-roy-collar-rim" x1="0" y1="0" x2="1" y2="0.4">
+        <stop offset="0%" stop-color="#8b97ad" stop-opacity="0.72"/>
+        <stop offset="50%" stop-color="#6b768c" stop-opacity="0.42"/>
+        <stop offset="100%" stop-color="#8b97ad" stop-opacity="0.68"/>
+      </linearGradient>
+    </defs>
+
+    <g id="costume-roy-collar">
+
+      <path d="M114 522 C136 534 188 576 268 608 C314 624 348 634 374 634 C400 634 434 624 480 608 C560 576 612 534 634 522 C636 558 614 606 574 638 C532 670 462 680 374 680 C286 680 216 670 174 638 C134 606 112 558 114 522 Z"
+            fill="#0d1118" opacity="0.28" transform="translate(0 10)" filter="url(#costume-roy-shadow)"/>
+
+      <path d="M242 596 C298 610 342 614 374 614 C406 614 450 610 506 596 L478 658 C442 668 408 672 374 672 C340 672 306 668 270 658 Z"
+            fill="#10131a"/>
+
+      <path d="M118 504 C144 518 192 556 266 592 C312 614 344 628 366 644 L344 666 C268 660 198 640 156 598 C126 568 114 532 118 504 Z"
+            fill="url(#costume-roy-collar-inner)"/>
+
+      <path d="M108 518 C136 536 184 584 252 622 C294 644 330 656 362 660 C346 668 320 672 288 672 C226 672 178 652 146 614 C118 582 104 548 108 518 Z"
+            fill="url(#costume-roy-collar-outer)"/>
+
+      <path d="M630 504 C604 518 556 556 482 592 C436 614 404 628 382 644 L404 666 C480 660 550 640 592 598 C622 568 634 532 630 504 Z"
+            fill="url(#costume-roy-collar-inner)"/>
+
+      <path d="M640 518 C612 536 564 584 496 622 C454 644 418 656 386 660 C402 668 428 672 460 672 C522 672 570 652 602 614 C630 582 644 548 640 518 Z"
+            fill="url(#costume-roy-collar-outer)"/>
+
+      <path d="M118 504 C144 518 192 556 266 592 C312 614 344 628 366 644"
+            fill="none" stroke="url(#costume-roy-collar-rim)" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M630 504 C604 518 556 556 482 592 C436 614 404 628 382 644"
+            fill="none" stroke="url(#costume-roy-collar-rim)" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M109 521 C124 562 152 604 198 634"
+            fill="none" stroke="#6c778c" stroke-opacity="0.38" stroke-width="3" stroke-linecap="round"/>
+      <path d="M639 521 C624 562 596 604 550 634"
+            fill="none" stroke="#6c778c" stroke-opacity="0.38" stroke-width="3" stroke-linecap="round"/>
+    </g>
+
+    <g id="costume-roy-hair">
+
+      <path d="M126 270 C114 222 122 162 162 118 C178 100 190 88 202 82 C202 104 206 116 218 118 C226 84 252 54 282 44 C276 74 282 94 298 102 C318 64 352 38 394 34 C382 64 388 88 408 98 C438 66 476 48 518 50 C498 76 498 100 512 114 C544 92 580 86 608 96 C586 120 584 142 596 156 C616 146 628 156 632 182 C636 212 630 248 618 272 C606 238 590 212 564 198 C514 176 432 174 360 184 C346 198 332 214 316 218 C320 202 318 190 310 186 C254 188 206 196 176 212 C152 224 138 246 126 270 Z"
+            fill="#2b241a" opacity="0.24" transform="translate(0 12)" filter="url(#costume-roy-shadow)"/>
+
+      <path d="M150 182 C142 134 162 94 198 70 C196 102 208 118 228 118 C242 74 278 44 322 36 C316 70 326 94 348 102 C378 60 422 38 468 38 C454 70 462 96 484 106 C524 78 566 72 600 84 C578 112 582 138 600 156 C616 168 624 194 618 226 L140 226 Z"
+            fill="url(#costume-roy-hair-back)"/>
+
+      <path d="M126 268
+               C114 224 120 166 154 122
+               C168 104 184 92 204 82
+               C196 110 202 128 222 132
+               C230 88 256 54 294 40
+               C282 76 290 102 312 110
+               C330 68 366 38 412 32
+               C394 68 400 96 424 104
+               C456 68 496 48 538 50
+               C514 82 512 108 528 122
+               C562 98 594 94 616 104
+               C592 130 588 152 602 166
+               C620 156 632 168 632 194
+               C632 222 628 250 618 272
+               C606 236 592 208 566 194
+               C522 170 442 166 364 178
+               C348 196 332 214 312 220
+               C318 202 316 188 306 182
+               C248 184 202 192 174 208
+               C150 220 138 242 126 268 Z"
+            fill="url(#costume-roy-hair-main)"/>
+
+      <path d="M214 142 C240 128 268 118 294 124 C272 134 252 148 232 172 C222 162 216 152 214 142 Z"
+            fill="url(#costume-roy-hair-crevice)"/>
+      <path d="M306 120 C338 102 372 94 402 108 C374 118 348 136 322 168 C312 152 308 136 306 120 Z"
+            fill="url(#costume-roy-hair-crevice)"/>
+      <path d="M418 112 C454 98 488 96 516 116 C484 124 452 140 422 166 C416 146 414 128 418 112 Z"
+            fill="url(#costume-roy-hair-crevice)"/>
+      <path d="M522 132 C552 122 578 126 598 148 C572 150 546 160 520 176 C516 158 518 144 522 132 Z"
+            fill="url(#costume-roy-hair-crevice)"/>
+
+      <path d="M144 234 C166 202 218 184 306 180 C316 186 318 198 312 216 C332 210 348 192 364 176 C444 164 522 168 566 192 C586 202 598 216 608 238 C594 218 578 206 556 196 C510 176 436 172 366 184 C348 202 332 218 308 224 C312 206 310 194 300 188 C228 190 176 206 144 234 Z"
+            fill="#9b8d6c" opacity="0.34"/>
+
+      <path d="M236 124 C244 88 264 60 292 44 C276 76 274 102 282 120 C264 114 248 118 236 124 Z"
+            fill="url(#costume-roy-hair-hi)"/>
+      <path d="M324 110 C340 72 370 46 408 36 C386 70 384 96 394 112 C370 104 344 106 324 110 Z"
+            fill="url(#costume-roy-hair-hi)"/>
+      <path d="M432 104 C460 72 494 56 534 54 C506 82 500 106 508 120 C482 110 456 106 432 104 Z"
+            fill="url(#costume-roy-hair-hi)"/>
+      <path d="M156 154 C164 122 178 100 202 86 C192 112 192 132 200 144 C182 142 168 146 156 154 Z"
+            fill="url(#costume-roy-hair-hi)" opacity="0.82"/>
+      <path d="M538 124 C564 104 590 100 612 108 C588 128 580 146 584 156 C568 142 552 132 538 124 Z"
+            fill="url(#costume-roy-hair-hi)" opacity="0.78"/>
+
+      <path d="M312 176 C334 172 356 170 374 172 C354 188 336 206 314 216 C318 198 318 186 312 176 Z"
+            fill="#fffef7" opacity="0.72"/>
+    </g>
+  </g>
+</svg>

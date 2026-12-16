@@ -36,7 +36,10 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ replace, currentRoute: { value: { path: "/login" } } }),
 }));
 export { replace };
-vi.mock("@/client/lib/appearance", () => ({ applyAppAppearance: vi.fn() }));
+vi.mock("@/client/lib/appearance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/client/lib/appearance")>()),
+  applyAppAppearance: vi.fn(),
+}));
 vi.mock("@/client/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/client/lib/api")>()),
   getBootstrap: vi.fn(),
@@ -81,7 +84,7 @@ export const bootstrap = {
   settings: {
     antigravityEnabled: false,
     braveSearchConfigured: false,
-    appearance: { title: "Batty", color: "neutral" },
+    appearance: { assistantName: "Batty", color: "neutral", costume: "none" },
   },
   models: [],
   workspaces: [],

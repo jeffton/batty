@@ -302,9 +302,6 @@ export function setAssistantWorkspace(workspaceId: string) {
     workspaceId,
   }).then((reply) => reply.workspaces);
 }
-export function setPushTitle(title: string) {
-  return value("settings.push-title", { title });
-}
 export function setMemoryLanguage(language: string) {
   return value("settings.memory-language", { language });
 }
@@ -314,7 +311,7 @@ export function setMemoryModel(modelId: string, thinkingLevel?: string) {
 export function setDefaultModel(modelId: string, thinkingLevel?: string) {
   return value("settings.default-model", { modelId, thinkingLevel });
 }
-export function setAppearance(appearance: AppAppearance) {
+export function setAppearance(appearance: Partial<AppAppearance>) {
   return value("settings.appearance", appearance);
 }
 export function setAntigravityEnabled(enabled: boolean) {

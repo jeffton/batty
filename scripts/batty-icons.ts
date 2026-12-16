@@ -1,0 +1,131 @@
+import { readFile } from "node:fs/promises";
+import type { Plugin } from "vite";
+import sharp from "sharp";
+import {
+  APP_COLOR_OPTIONS,
+  COSTUMES,
+  ICON_VARIANTS,
+  iconPath,
+  type AppColor,
+  type Costume,
+  type IconVariant,
+  appColorOption,
+} from "../src/shared/appearance";
+import { hdrLogo } from "./logo-hdr";
+
+type Logo = { color: AppColor; costume: Costume };
+const assets = "src/client/assets/batty";
+const logos = APP_COLOR_OPTIONS.flatMap(({ id: color }) =>
+  COSTUMES.map(({ id: costume }) => ({ color, costume })),
+);
+
+function tint(edge: string, shifts: number[]) {
+  return (
+    "#" +
+    shifts
+      .map((shift, index) => {
+        const start = index * 2 + 1;
+        const value = Number.parseInt(edge.slice(start, start + 2), 16) + shift;
+        return Math.max(0, Math.min(255, value)).toString(16).padStart(2, "0");
+      })
+      .join("")
+  );
+}
+
+export async function composeLogo({ color, costume }: Logo) {
+  const edge = appColorOption(color).edge;
+  const overlay = costume === "none" ? "" : await readFile(`${assets}/${costume}.svg`, "utf8");
+  const source = await readFile(`${assets}/base.svg`, "utf8");
+  return source
+    .replace("#7ed0c9", tint(edge, [34, 27, 19]))
+    .replace("#6fc5c1", tint(edge, [19, 16, 11]))
+    .replace("#5cb5b6", edge)
+    .replace("#48a1a8", tint(edge, [-20, -20, -14]))
+    .replace("#3b939c", tint(edge, [-33, -34, -26]))
+    .replace('<g id="costume"/>', () => `<g id="costume">${overlay}</g>`);
+}
+
+function fullBleed(svg: string, maskable: boolean) {
+  const filled = svg.replaceAll('<use xlink:href="#batty-tile"', '<rect width="748" height="748"');
+  if (!maskable) return filled;
+  return filled
+    .replace('<g id="face"', '<g transform="translate(82.28 82.28) scale(.78)"><g id="face"')
+    .replace(/<\/svg>\s*$/, "</g></svg>")
+    .replace('width="748" height="748"', 'width="1024" height="1024"');
+}
+
+function sleeping(svg: string) {
+  return svg
+    .replace("url(#batty-cutouts)", "url(#batty-sleep)")
+    .replace('id="eyes"', 'id="eyes" display="none"')
+    .replace('id="rims"', 'id="rims" display="none"')
+    .replace(
+      '<g id="costume">',
+      '<path d="M213 347q35 29 70 0M465 347q35 29 70 0" fill="none" stroke="url(#batty-edge)" stroke-width="13" stroke-linecap="round"/><g id="costume">',
+    );
+}
+
+function raster(svg: string, size: number) {
+  return sharp(Buffer.from(svg)).resize(size).png().toBuffer();
+}
+
+export async function renderIcons(logo: Logo) {
+  const svg = await composeLogo(logo);
+  const transparent = await sharp(Buffer.from(svg)).raw().toBuffer({ resolveWithObject: true });
+  const resize = (size: number) =>
+    sharp(transparent.data, { raw: transparent.info }).resize(size).png().toBuffer();
+  const small = await resize(96);
+  const icons: Record<IconVariant, Buffer> = {
+    "96": small,
+    hdr: await hdrLogo(small),
+    "192": await resize(192),
+    "512": await resize(512),
+    apple: await raster(fullBleed(svg, false), 180),
+    maskable: await raster(fullBleed(svg, true), 1024),
+    sleep: await raster(sleeping(svg), 512),
+  };
+  return icons;
+}
+
+export function battyIcons(): Plugin {
+  return {
+    name: "batty-icons",
+    async generateBundle() {
+      for (const logo of logos) {
+        const icons = await renderIcons(logo);
+        for (const variant of ICON_VARIANTS) {
+          this.emitFile({
+            type: "asset",
+            fileName: iconPath(logo, variant),
+            source: icons[variant],
+          });
+        }
+      }
+    },
+    configureServer(server) {
+      const pending = new Map<Logo, ReturnType<typeof renderIcons>>();
+      const paths = new Map(
+        logos.flatMap((logo) =>
+          ICON_VARIANTS.map(
+            (variant) => ["/" + iconPath(logo, variant), { logo, variant }] as const,
+          ),
+        ),
+      );
+      server.middlewares.use(async (request, response, next) => {
+        const icon = paths.get(request.url!);
+        if (!icon) return next();
+        try {
+          if (!pending.has(icon.logo)) {
+            pending.set(icon.logo, renderIcons(icon.logo));
+          }
+          const icons = await pending.get(icon.logo)!;
+          response.setHeader("Content-Type", "image/png");
+          response.end(icons[icon.variant]);
+        } catch (error) {
+          pending.delete(icon.logo);
+          next(error);
+        }
+      });
+    },
+  };
+}

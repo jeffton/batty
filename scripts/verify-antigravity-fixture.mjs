@@ -212,7 +212,7 @@ export async function createFixture(repo, { keepBrowserAcrossRestart = false } =
       baseUrl: "/",
       authSecret,
       webPushSubject: "mailto:qa@example.invalid",
-      appTitle: "Antigravity QA private fixture",
+      assistantName: "Antigravity QA private fixture",
       workspacesRoots: [path.dirname(workspace)],
       assistantWorkspaceId: workspaceId,
       mainWorkspaceId: workspaceId,

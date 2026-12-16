@@ -2,7 +2,10 @@ import type { ServerEvent } from "@/shared/types";
 import type { Runtime } from "./runtime";
 
 export function observeAppStatus(
-  runtime: Pick<Runtime, "providerAuth" | "providerUsage" | "tools">,
+  runtime: Pick<
+    Runtime,
+    "providerAuth" | "providerUsage" | "tools" | "config" | "appearanceListeners"
+  >,
   buildId: string,
   emit: (event: ServerEvent) => Promise<void>,
   signal: AbortSignal,
@@ -18,6 +21,10 @@ export function observeAppStatus(
       .catch(onError);
   };
   send({ type: "build", buildId });
+  const appearanceChanged = (appearance: Runtime["config"]["appearance"]) =>
+    send({ type: "appearance", appearance });
+  runtime.appearanceListeners.add(appearanceChanged);
+  appearanceChanged(runtime.config.appearance);
   const unsubscribeProvider = runtime.providerAuth.subscribeAttempts((attempt) =>
     send({ type: "provider-auth-attempt", attempt }),
   );
@@ -38,6 +45,7 @@ export function observeAppStatus(
   const close = () => {
     if (closed) return;
     closed = true;
+    runtime.appearanceListeners.delete(appearanceChanged);
     unsubscribeProvider();
     unsubscribeMcp();
     unsubscribeUsage();

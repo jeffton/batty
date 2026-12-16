@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { mount } from "@vue/test-utils";
 import { defineComponent, h, nextTick, onMounted, onUnmounted, Teleport } from "vue";
+import { DEFAULT_APPEARANCE } from "@/shared/appearance";
 import WorkingHoursGate from "./WorkingHoursGate.vue";
 import type { WorkingHours } from "@/shared/working-hours";
 
@@ -19,7 +20,7 @@ afterEach(() => {
 function gate(at: string, hours: WorkingHours | undefined = schedule) {
   vi.setSystemTime(new Date(at));
   wrapper = mount(WorkingHoursGate, {
-    props: { schedule: hours },
+    props: { schedule: hours, appearance: DEFAULT_APPEARANCE },
     slots: { default: '<button id="app-button">App</button>' },
     attachTo: document.body,
   });
@@ -80,7 +81,10 @@ test("closing removes teleports and global keyboard listeners, not merely their 
       return () => h(Teleport, { to: "body" }, [h("button", { id: "portal-action" }, "Send")]);
     },
   });
-  wrapper = mount(WorkingHoursGate, { props: { schedule }, slots: { default: () => h(Ui) } });
+  wrapper = mount(WorkingHoursGate, {
+    props: { schedule, appearance: DEFAULT_APPEARANCE },
+    slots: { default: () => h(Ui) },
+  });
   expect(document.querySelector("#portal-action")).not.toBeNull();
   await vi.advanceTimersByTimeAsync(1000);
   expect(document.querySelector("#portal-action")).toBeNull();

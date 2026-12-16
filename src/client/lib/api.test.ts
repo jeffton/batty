@@ -15,7 +15,7 @@ import {
   revokeRemoteGrant,
   setAssistantWorkspace,
   setMemoryLanguage,
-  setPushTitle,
+  setAppearance,
   submitMainPrompt,
   getWorkspaceFile,
 } from "./api";
@@ -237,7 +237,7 @@ it("provisions remotes through named operations without transport envelopes", as
   ]);
 });
 it.each([
-  ["settings.push-title", () => setPushTitle("Custom sender"), { title: "Custom sender" }],
+  ["settings.appearance", () => setAppearance({ assistantName: "Roy" }), { assistantName: "Roy" }],
   ["settings.memory-language", () => setMemoryLanguage("Danish"), { language: "Danish" }],
   ["settings.assistant-workspace", () => setAssistantWorkspace("roy"), { workspaceId: "roy" }],
 ] as const)("sends typed domain settings to %s", async (operation, save, input) => {

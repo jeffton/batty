@@ -19,7 +19,6 @@ beforeEach(() => {
 
 function setup() {
   const store = useAppStore();
-  store.settings.pushTitle = "Batty";
   store.settings.memoryLanguage = "English";
   store.settings.memoryModel = "openai-codex/gpt-6-luna";
   store.settings.memoryReasoning = "low";
@@ -62,7 +61,7 @@ describe("Settings popover lifecycle", () => {
     expect(environment.text()).toContain("EXISTING");
     await environment.get('[aria-label="Variable name"]').setValue("NEW_KEY");
     await environment.get('[aria-label="Variable value"]').setValue("secret draft");
-    await wrapper.get('input[maxlength="40"]').setValue("Unsaved title");
+    await wrapper.get('input[name="assistant-name"]').setValue("Unsaved title");
     await toggle("closed");
     await toggle("open");
     expect(refreshAuth).toHaveBeenCalledTimes(2);
@@ -73,7 +72,7 @@ describe("Settings popover lifecycle", () => {
     expect(environment.get<HTMLInputElement>('[aria-label="Variable value"]').element.value).toBe(
       "",
     );
-    expect(wrapper.get<HTMLInputElement>('input[maxlength="40"]').element.value).toBe(
+    expect(wrapper.get<HTMLInputElement>('input[name="assistant-name"]').element.value).toBe(
       "Unsaved title",
     );
     wrapper.unmount();

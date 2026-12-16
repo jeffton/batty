@@ -86,9 +86,8 @@ const server = http.createServer(async (request, response) => {
       auth: { passkeyCount: 1 },
       providerAuth: { providers: [] },
       settings: {
-        appearance: { title: "Batty", color: "neutral" },
+        appearance: { assistantName: "Fixture", color: "blue", costume: "shades" },
         braveSearchConfigured: false,
-        pushTitle: "Roy",
         memoryModel: "fixture/model",
         memoryLanguage: "English",
         memoryReasoning: "low",
@@ -260,6 +259,10 @@ try {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByText("Cached thread newest", { exact: true }).waitFor({ timeout: 5000 });
     const restoreMs = Date.now() - started;
+    assert.equal(await page.title(), "Fixture");
+    const logo = page.locator(".header__brand img");
+    assert.equal(await logo.getAttribute("src"), "/assets/batty/blue-shades-96.png");
+    await logo.evaluate((image) => image.decode());
     await page.locator("textarea").fill("An offline draft");
     assert(await page.getByRole("button", { name: "Send prompt", exact: true }).isDisabled());
     assert.equal(await page.getByRole("status", { name: "Loading chat", exact: true }).count(), 0);

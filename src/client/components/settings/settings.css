@@ -104,6 +104,35 @@
   opacity: 0;
 }
 
+.settings-popover .settings-popover__costumes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.settings-popover .settings-popover__costumes img {
+  display: block;
+  width: min(100%, 3.5rem);
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.settings-popover .settings-popover__costumes label {
+  padding: 0.5rem 0.25rem;
+  font-size: 0.82rem;
+}
+
+.settings-popover .settings-popover__costumes label:has(input:checked) {
+  border-color: var(--color-accent);
+  color: var(--color-link);
+  background: var(--color-bg-selection);
+}
+
+.settings-popover .settings-popover__costumes label:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 .settings-popover .settings-popover__color-swatch {
   position: relative;
   display: grid;

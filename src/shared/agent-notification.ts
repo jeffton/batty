@@ -2,7 +2,6 @@ import type { SessionState, UiContentBlock, UiMessage } from "@/shared/types";
 
 export const NO_REPLY_SENTINEL = "NO_REPLY";
 
-const NOTIFICATION_ICON = "/pwa-192.png";
 const MAX_NOTIFICATION_BODY_LENGTH = 180;
 
 function normalizeWhitespace(value: string): string {
@@ -92,13 +91,11 @@ export interface AgentCompletionNotificationContent {
   title: string;
   body: string;
   tag: string;
-  icon: string;
-  badge: string;
 }
 
 export function buildAgentCompletionNotificationContent(
   session: SessionState,
-  pushTitle: string,
+  assistantName: string,
 ): AgentCompletionNotificationContent {
   const assistant = latestAssistantMessage(session);
   const assistantText = assistantNotificationText(assistant);
@@ -108,10 +105,8 @@ export function buildAgentCompletionNotificationContent(
   );
 
   return {
-    title: pushTitle,
+    title: assistantName,
     body,
     tag: `session-complete:${session.sessionId}`,
-    icon: NOTIFICATION_ICON,
-    badge: NOTIFICATION_ICON,
   };
 }

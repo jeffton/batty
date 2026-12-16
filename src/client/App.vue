@@ -54,7 +54,11 @@ watch(
       </template>
       <LoadingIndicator :label="store.bootstrapFailed ? undefined : 'Booting Batty'" large />
     </div>
-    <WorkingHoursGate v-else :schedule="store.settings.workingHours">
+    <WorkingHoursGate
+      v-else
+      :schedule="store.settings.workingHours"
+      :appearance="store.settings.appearance"
+    >
       <RouterView />
     </WorkingHoursGate>
   </div>

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
-import { loadAppOptions, optionsFilePath, setPushTitle } from "./options";
+import { loadAppOptions, optionsFilePath, setAppearance } from "./options";
 import { loadConfig } from "./config";
 
 it("loads the global schedule into config and preserves it across unrelated settings writes", async () => {
@@ -25,7 +25,7 @@ it("loads the global schedule into config and preserves it across unrelated sett
       }),
     );
     expect((await loadConfig(directory)).workingHours).toEqual(workingHours);
-    await setPushTitle(directory, "Work");
+    await setAppearance(directory, { assistantName: "Work" });
     expect((await loadAppOptions(directory)).workingHours).toEqual(workingHours);
     const invalid = { ...original, workingHours: { ...workingHours, end: "08:00" } };
     await fs.writeFile(optionsFilePath(directory), JSON.stringify(invalid));

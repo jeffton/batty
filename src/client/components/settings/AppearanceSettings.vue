@@ -1,131 +1,129 @@
 <script setup lang="ts">
 import { Check, Save } from "@lucide/vue";
-import SettingsField from "./SettingsField.vue";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useAppStore } from "@/client/stores/app";
-import { APP_COLOR_OPTIONS, type AppColor } from "@/shared/appearance";
+import { logoUrl } from "@/client/lib/appearance";
+import { APP_COLOR_OPTIONS, COSTUMES, type AppAppearance } from "@/shared/appearance";
+import SettingsField from "./SettingsField.vue";
 
 const props = defineProps<{ open: boolean }>();
 const store = useAppStore();
-const appearanceTitle = ref("");
-const appearanceColor = ref<AppColor>("neutral");
-const appearanceSaving = ref(false);
-const appearanceError = ref("");
-async function saveAppearance(): Promise<void> {
-  const title = appearanceTitle.value.trim();
-  if (!title) {
-    appearanceError.value = "Enter an app title";
-    return;
-  }
+const saved = computed(() => store.settings.appearance);
+const name = ref(saved.value.assistantName);
+const pending = ref<Partial<AppAppearance>>();
+const selection = computed(() => ({ ...saved.value, ...pending.value }));
+const error = ref("");
 
-  appearanceSaving.value = true;
-  appearanceError.value = "";
+async function save(patch: Partial<AppAppearance>) {
+  pending.value = patch;
+  error.value = "";
   try {
-    await store.setAppearance({ title, color: store.settings.appearance.color });
-    appearanceTitle.value = store.settings.appearance.title;
-  } catch (error) {
-    appearanceError.value = error instanceof Error ? error.message : String(error);
+    await store.setAppearance(patch);
+    if (patch.assistantName) name.value = saved.value.assistantName;
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : String(reason);
   } finally {
-    appearanceSaving.value = false;
+    pending.value = undefined;
   }
 }
 
-async function saveColor(color: AppColor): Promise<void> {
-  appearanceColor.value = color;
-  appearanceSaving.value = true;
-  appearanceError.value = "";
-  try {
-    await store.setAppearance({ title: store.settings.appearance.title, color });
-  } catch (error) {
-    appearanceColor.value = store.settings.appearance.color;
-    appearanceError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    appearanceSaving.value = false;
-  }
+function saveName() {
+  const assistantName = name.value.trim();
+  if (assistantName) void save({ assistantName });
 }
 
 watch(
-  () => store.settings.appearance.color,
-  (color) => {
-    appearanceColor.value = color;
+  () => saved.value.assistantName,
+  (next, old) => {
+    if (name.value === old) name.value = next;
   },
-  { immediate: true },
 );
-
-watch(
-  () => store.settings.appearance.title,
-  (title) => {
-    appearanceTitle.value = title;
-  },
-  { immediate: true },
-);
-
 watch(
   () => props.open,
-  (open) => {
-    if (open) {
-      appearanceError.value = "";
-    }
+  () => {
+    error.value = "";
   },
 );
 </script>
 
 <template>
-  <section class="settings-popover__section">
-    <SettingsField label="App title">
-      <input
-        v-model="appearanceTitle"
-        class="settings-popover__input settings-popover__input--title"
-        type="text"
-        maxlength="40"
-        autocomplete="off"
-        :disabled="appearanceSaving"
-        @keydown.enter="saveAppearance"
-      />
-      <template #action>
-        <button
-          class="settings-popover__action settings-popover__action--primary"
-          type="button"
-          :disabled="appearanceSaving || !appearanceTitle.trim()"
-          @click="saveAppearance"
-        >
-          <Save :size="14" /> {{ appearanceSaving ? "Saving…" : "Save" }}
-        </button>
-      </template>
-    </SettingsField>
+  <SettingsField label="Assistant name">
+    <input
+      v-model="name"
+      name="assistant-name"
+      class="settings-popover__input settings-popover__input--title"
+      type="text"
+      autocomplete="off"
+      :disabled="!!pending"
+      @keydown.enter.prevent="saveName"
+    />
+    <template #action>
+      <button
+        class="settings-popover__action settings-popover__action--primary"
+        type="button"
+        aria-label="Save assistant name"
+        :disabled="!!pending || !name.trim()"
+        @click="saveName"
+      >
+        <Save :size="14" /> {{ pending?.assistantName ? "Saving…" : "Save" }}
+      </button>
+    </template>
+  </SettingsField>
 
-    <fieldset class="settings-popover__color-fieldset">
-      <legend>Color</legend>
-      <div class="settings-popover__colors">
-        <label
-          v-for="color in APP_COLOR_OPTIONS"
-          :key="color.id"
-          class="settings-popover__action settings-popover__color-option"
-          :title="color.label"
-        >
-          <input
-            :checked="appearanceColor === color.id"
-            @change="saveColor(color.id)"
-            type="radio"
-            name="app-color"
-            :value="color.id"
-            :disabled="appearanceSaving"
-          />
-          <span
-            class="settings-popover__color-swatch"
-            :style="{
-              backgroundImage: `linear-gradient(135deg, ${color.light} 50%, ${color.dark} 50%)`,
-            }"
-          >
-            <Check v-if="appearanceColor === color.id" :size="15" :stroke-width="3" />
-          </span>
-          <span>{{ color.label }}</span>
-        </label>
-      </div>
-    </fieldset>
-
-    <div v-if="appearanceError" class="settings-popover__error" role="alert">
-      {{ appearanceError }}
+  <fieldset class="settings-popover__color-fieldset">
+    <legend>Costume</legend>
+    <div class="settings-popover__costumes">
+      <label
+        v-for="costume in COSTUMES"
+        :key="costume.id"
+        class="settings-popover__action settings-popover__color-option"
+      >
+        <input
+          type="radio"
+          name="costume"
+          :checked="selection.costume === costume.id"
+          :value="costume.id"
+          :disabled="!!pending"
+          @change="save({ costume: costume.id })"
+        />
+        <img
+          loading="lazy"
+          :src="logoUrl({ color: selection.color, costume: costume.id }, '192')"
+          alt=""
+        />
+        <span>{{ costume.label }}</span>
+      </label>
     </div>
-  </section>
+  </fieldset>
+
+  <fieldset class="settings-popover__color-fieldset">
+    <legend>Color</legend>
+    <div class="settings-popover__colors">
+      <label
+        v-for="color in APP_COLOR_OPTIONS"
+        :key="color.id"
+        class="settings-popover__action settings-popover__color-option"
+        :title="color.label"
+      >
+        <input
+          type="radio"
+          name="app-color"
+          :checked="selection.color === color.id"
+          :value="color.id"
+          :disabled="!!pending"
+          @change="save({ color: color.id })"
+        />
+        <span
+          class="settings-popover__color-swatch"
+          :style="{
+            backgroundImage: `linear-gradient(135deg, ${color.light} 50%, ${color.dark} 50%)`,
+          }"
+        >
+          <Check v-if="selection.color === color.id" :size="15" :stroke-width="3" />
+        </span>
+        <span>{{ color.label }}</span>
+      </label>
+    </div>
+  </fieldset>
+  <div v-if="error" class="settings-popover__error" role="alert">{{ error }}</div>
 </template>

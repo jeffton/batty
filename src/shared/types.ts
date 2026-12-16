@@ -496,7 +496,6 @@ export interface AppSettingsStatus {
   cloudBrowserAvailable?: boolean;
   memoryModel: string;
   memoryLanguage: string;
-  pushTitle: string;
   memoryReasoning: string;
   braveSearchConfigured: boolean;
   antigravityEnabled: boolean;
@@ -575,6 +574,7 @@ export interface WorkspaceSnapshot {
 export type ServerEvent = (
   | { type: "orchestration-changed"; cron: boolean }
   | { type: "build"; buildId: string }
+  | { type: "appearance"; appearance: AppAppearance }
   | {
       type: "auth-attempts";
       provider: ProviderAuthAttemptStatus[];

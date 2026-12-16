@@ -28,7 +28,6 @@ import {
   setDefaultModel,
   setMemoryLanguage,
   setMemoryModel,
-  setPushTitle,
 } from "./options";
 import { listWorkspaces } from "./workspaces";
 import { changeAssistantWorkspace } from "./assistant-settings";
@@ -244,10 +243,9 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     runtime.providerUsage.setAntigravityEnabled(enabled);
     return settingsStatus();
   });
-  add("settings.appearance", async ({ title, color }) => {
-    const settings = await setAppearance(config.battyDir, title, color);
-    config.appTitle = settings.appTitle;
-    config.appColor = settings.appColor;
+  add("settings.appearance", async (patch) => {
+    config.appearance = await setAppearance(config.battyDir, patch);
+    for (const listener of runtime.appearanceListeners) listener(config.appearance);
     return settingsStatus();
   });
   add("settings.default-model", async ({ modelId, thinkingLevel }) => {
@@ -298,11 +296,6 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     const settings = await setMemoryModel(config.battyDir, modelId, effort);
     config.memoryModel = settings.memoryModel;
     config.memoryReasoning = settings.memoryReasoning;
-    return settingsStatus();
-  });
-  add("settings.push-title", async ({ title }) => {
-    if (!title.trim()) badInput("Enter a push title");
-    config.pushTitle = (await setPushTitle(config.battyDir, title.trim())).pushTitle;
     return settingsStatus();
   });
   add("settings.copy-value", async ({ kind, name }) => {

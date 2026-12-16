@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import sleepingLogo from "@/client/assets/logo-sleeping.png";
+import { logoUrl } from "@/client/lib/appearance";
+import type { AppAppearance } from "@/shared/appearance";
 import {
   isWithinWorkingHours,
   workingHoursDateKey,
   type WorkingHours,
 } from "@/shared/working-hours";
 
-const props = defineProps<{ schedule?: WorkingHours }>();
+const props = defineProps<{ schedule?: WorkingHours; appearance: AppAppearance }>();
 const now = ref(new Date());
 const overrideDay = ref<string>();
 const heading = ref<HTMLHeadingElement>();
@@ -75,11 +76,17 @@ onUnmounted(() => {
       <svg class="working-hours-moon" viewBox="0 0 48 48">
         <path d="M36 4a22 22 0 1 0 8 32A24 24 0 0 1 36 4Z" />
       </svg>
-      <img class="working-hours-logo" :src="sleepingLogo" alt="" width="512" height="512" />
+      <img
+        class="working-hours-logo"
+        :src="logoUrl(appearance, 'sleep')"
+        alt=""
+        width="512"
+        height="512"
+      />
       <span class="working-hours-zzz"><span>z</span><span>z</span><span>z</span></span>
     </div>
     <h1 id="working-hours-title" ref="heading" tabindex="-1">Off the clock.</h1>
-    <p>Batty can wait.</p>
+    <p>{{ appearance.assistantName }} can wait.</p>
     <button type="button" class="chrome-button working-hours-override" @click="override">
       Open anyway
     </button>

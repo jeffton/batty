@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 748 748" width="748" height="748" role="img" aria-label="Batty">
+  <defs>
+    <path id="batty-tile" d="M737.5 374
+          C737.5 424.5 737.7 548.5 736.5 567.7
+          C734.9 592.4 738.2 647.4 688.5 694.4
+          C644.8 735.8 597.6 735 567.3 736.6
+          C540.7 738 447.2 737.7 374 737.7
+          C300.8 737.7 207.3 738 180.7 736.6
+          C150.4 735 103.2 735.8 59.5 694.4
+          C9.8 647.4 13.1 592.4 11.5 567.7
+          C10.3 548.5 10.5 424.5 10.5 374
+          C10.5 323.5 10.3 199.5 11.5 180.3
+          C13.1 155.6 9.8 100.6 59.5 53.6
+          C103.2 12.2 150.4 13 180.7 11.4
+          C207.3 10 300.8 10.3 374 10.3
+          C447.2 10.3 540.7 10 567.3 11.4
+          C597.6 13 644.8 12.2 688.5 53.6
+          C738.2 100.6 734.9 155.6 736.5 180.3
+          C737.7 199.5 737.5 323.5 737.5 374Z"/>
+    <path id="batty-shell" d="M630 374
+          C630 398.9 628.9 452.9 624.6 485.6
+          C621.1 511.8 617 543.9 597 566.8
+          C573.5 593.6 545.2 599 509.9 603.2
+          C472 607.8 418.1 608.9 374 608.9
+          C329.9 608.9 276 607.8 238.1 603.2
+          C202.8 599 174.5 593.6 151 566.8
+          C131 543.9 126.9 511.8 123.4 485.6
+          C119.1 452.9 118 398.9 118 374
+          C118 349.1 119.1 295.1 123.4 262.4
+          C126.9 236.2 131 204.1 151 181.2
+          C174.5 154.4 202.8 149 238.1 144.8
+          C276 140.2 329.9 139.1 374 139.1
+          C418.1 139.1 472 140.2 509.9 144.8
+          C545.2 149 573.5 154.4 597 181.2
+          C617 204.1 621.1 236.2 624.6 262.4
+          C628.9 295.1 630 349.1 630 374Z"/>
+    <linearGradient id="batty-edge" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7ed0c9"/>
+      <stop offset="24%" stop-color="#6fc5c1"/>
+      <stop offset="50%" stop-color="#5cb5b6"/>
+      <stop offset="78%" stop-color="#48a1a8"/>
+      <stop offset="100%" stop-color="#3b939c"/>
+    </linearGradient>
+    <radialGradient id="batty-light" cx="50%" cy="0%" r="49%">
+      <stop offset="0%" stop-color="#c7fff9" stop-opacity="0.193"/>
+      <stop offset="48%" stop-color="#c7fff9" stop-opacity="0.081"/>
+      <stop offset="100%" stop-color="#c7fff9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="batty-bevel" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fbfcf6"/>
+      <stop offset="18%" stop-color="#f8f8f1"/>
+      <stop offset="53%" stop-color="#f2efe5"/>
+      <stop offset="81%" stop-color="#e4e0cf"/>
+      <stop offset="100%" stop-color="#d7d1ba"/>
+    </linearGradient>
+    <linearGradient id="batty-porcelain" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8f7f0"/>
+      <stop offset="18%" stop-color="#f7f4ed"/>
+      <stop offset="35%" stop-color="#f5f2e9"/>
+      <stop offset="55%" stop-color="#f2efe4"/>
+      <stop offset="78%" stop-color="#eeeade"/>
+      <stop offset="100%" stop-color="#ebe8d8"/>
+    </linearGradient>
+    <linearGradient id="batty-socket" x2="0" y2="1">
+      <stop offset="0%" stop-color="#dcd9c6"/>
+      <stop offset="24%" stop-color="#e4dfd0"/>
+      <stop offset="52%" stop-color="#efece0"/>
+      <stop offset="79%" stop-color="#f8f7f0"/>
+      <stop offset="100%" stop-color="#f9f8f2"/>
+    </linearGradient>
+    <filter id="batty-shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <linearGradient id="batty-recess" x2="0" y2="1">
+      <stop offset="0%" stop-color="#685937" stop-opacity=".28"/>
+      <stop offset="64%" stop-color="#685937" stop-opacity=".06"/>
+      <stop offset="100%" stop-color="#685937" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="batty-soften" x="-25%" y="-50%" width="150%" height="200%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+    <path id="batty-rim" d="M293 353.4
+          C293 361.4 293 363.7 292.1 376.1
+          C290.8 394.1 280 400.7 270.3 402.6
+          C265.2 403.5 254.7 403.7 248.1 403.7
+          C241.5 403.7 231 403.5 225.9 402.6
+          C216.2 400.7 205.4 394.1 204.1 376.1
+          C203.2 363.7 203.2 361.4 203.2 353.4
+          C203.2 345.4 203.2 343.1 204.1 330.7
+          C205.4 312.7 216.2 306.1 225.9 304.2
+          C231 303.3 241.5 303.1 248.1 303.1
+          C254.7 303.1 265.2 303.3 270.3 304.2
+          C280 306.1 290.8 312.7 292.1 330.7
+          C293 343.1 293 345.4 293 353.4Z"/>
+    <clipPath id="batty-cutouts">
+      <path clip-rule="evenodd" d="M0 0H748V748H0Z
+          M293 353.4
+          C293 361.4 293 363.7 292.1 376.1
+          C290.8 394.1 280 400.7 270.3 402.6
+          C265.2 403.5 254.7 403.7 248.1 403.7
+          C241.5 403.7 231 403.5 225.9 402.6
+          C216.2 400.7 205.4 394.1 204.1 376.1
+          C203.2 363.7 203.2 361.4 203.2 353.4
+          C203.2 345.4 203.2 343.1 204.1 330.7
+          C205.4 312.7 216.2 306.1 225.9 304.2
+          C231 303.3 241.5 303.1 248.1 303.1
+          C254.7 303.1 265.2 303.3 270.3 304.2
+          C280 306.1 290.8 312.7 292.1 330.7
+          C293 343.1 293 345.4 293 353.4Z
+          M544.8 353.4
+          C544.8 361.4 544.8 363.7 543.9 376.1
+          C542.6 394.1 531.8 400.7 522.1 402.6
+          C517 403.5 506.5 403.7 499.9 403.7
+          C493.3 403.7 482.8 403.5 477.7 402.6
+          C468 400.7 457.2 394.1 455.9 376.1
+          C455 363.7 455 361.4 455 353.4
+          C455 345.4 455 343.1 455.9 330.7
+          C457.2 312.7 468 306.1 477.7 304.2
+          C482.8 303.3 493.3 303.1 499.9 303.1
+          C506.5 303.1 517 303.3 522.1 304.2
+          C531.8 306.1 542.6 312.7 543.9 330.7
+          C544.8 343.1 544.8 345.4 544.8 353.4Z
+          M337.6 461.7H410.6A14.9 14.9 0 0 1 410.6 491.5H337.6A14.9 14.9 0 0 1 337.6 461.7Z"/>
+    </clipPath>
+    <clipPath id="batty-sleep">
+      <path clip-rule="evenodd" d="M0 0H748V748H0Z M337.6 461.7H410.6A14.9 14.9 0 0 1 410.6 491.5H337.6A14.9 14.9 0 0 1 337.6 461.7Z"/>
+    </clipPath>
+    <path id="batty-eye" fill="url(#batty-socket)" d="M306.9 353.4
+          C306.9 365.2 307.1 375 305.8 382.4
+          C303.5 395.6 295.3 410.7 276.3 415.9
+          C270.4 417.5 260.5 417.8 248.1 417.8
+          C235.7 417.8 225.8 417.5 219.9 415.9
+          C200.9 410.7 192.7 395.6 190.4 382.4
+          C189.1 375 189.3 365.2 189.3 353.4
+          C189.3 341.6 189.1 331.8 190.4 324.4
+          C192.7 311.2 200.9 296.1 219.9 290.9
+          C225.8 289.3 235.7 289 248.1 289
+          C260.5 289 270.4 289.3 276.3 290.9
+          C295.3 296.1 303.5 311.2 305.8 324.4
+          C307.1 331.8 306.9 341.6 306.9 353.4Z"/>
+  </defs>
+  <g id="border">
+    <use xlink:href="#batty-tile" fill="url(#batty-edge)"/>
+    <use xlink:href="#batty-tile" fill="url(#batty-light)"/>
+  </g>
+  <g id="face" clip-path="url(#batty-cutouts)">
+    <use xlink:href="#batty-shell" transform="translate(0 24)" opacity=".25"
+         filter="url(#batty-shadow)"/>
+    <use xlink:href="#batty-shell" fill="url(#batty-bevel)"/>
+    <path fill="url(#batty-porcelain)" d="M629 374
+          C629 422 627.4 464 618.5 498.4
+          C612.2 522.8 600.2 546 581 560.5
+          C561.8 575 539.2 580.1 508 583.6
+          C470 587.9 418.5 589.6 374 589.6
+          C329.5 589.6 278 587.9 240 583.6
+          C208.8 580.1 186.2 575 167 560.5
+          C147.8 546 135.8 522.8 129.5 498.4
+          C120.6 464 119 422 119 374
+          C119 326 120.6 284 129.5 249.6
+          C135.8 225.2 147.8 202 167 187.5
+          C186.2 173 208.8 167.9 240 164.4
+          C278 160.1 329.5 158.4 374 158.4
+          C418.5 158.4 470 160.1 508 164.4
+          C539.2 167.9 561.8 173 581 187.5
+          C600.2 202 612.2 225.2 618.5 249.6
+          C627.4 284 629 326 629 374Z"/>
+    <g id="eyes">
+      <use xlink:href="#batty-eye"/>
+      <use xlink:href="#batty-eye" transform="translate(251.8 0)"/>
+    </g>
+    <rect x="322.7" y="461.7" width="102.8" height="36.5" rx="15.3" fill="#f8f6ec"/>
+    <g id="recess" fill="none" stroke="url(#batty-recess)" stroke-width="8" filter="url(#batty-soften)">
+      <g id="rims">
+        <use xlink:href="#batty-rim"/>
+        <use xlink:href="#batty-rim" transform="translate(251.8 0)"/>
+      </g>
+      <rect x="322.7" y="461.7" width="102.8" height="29.8" rx="14.9" stroke-width="5"/>
+    </g>
+  </g>
+  <g id="costume"/>
+</svg>

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 748 748" width="748" height="748" role="img" aria-label="cLawd top hat costume overlay">
+  <g id="costume-clawd" transform="translate(0 15)">
+    <defs>
+      <filter id="costume-clawd-shadow" filterUnits="userSpaceOnUse" x="80" y="0" width="588" height="280">
+        <feGaussianBlur stdDeviation="8"/>
+      </filter>
+      <linearGradient id="costume-clawd-silk" x1="0" y1="0.15" x2="1" y2="0.25">
+        <stop offset="0%" stop-color="#191d26"/>
+        <stop offset="18%" stop-color="#3a4254"/>
+        <stop offset="30%" stop-color="#566075"/>
+        <stop offset="44%" stop-color="#282e3b"/>
+        <stop offset="76%" stop-color="#14171f"/>
+        <stop offset="91%" stop-color="#29303d"/>
+        <stop offset="100%" stop-color="#12151c"/>
+      </linearGradient>
+      <linearGradient id="costume-clawd-crown-top" x1="0.2" y1="0" x2="0.8" y2="1">
+        <stop offset="0%" stop-color="#4e586c"/>
+        <stop offset="52%" stop-color="#282e3a"/>
+        <stop offset="100%" stop-color="#151821"/>
+      </linearGradient>
+      <linearGradient id="costume-clawd-band" x1="0" y1="0.2" x2="1" y2="0.3">
+        <stop offset="0%" stop-color="#8b6628"/>
+        <stop offset="22%" stop-color="#e8cb84"/>
+        <stop offset="35%" stop-color="#fae6b1"/>
+        <stop offset="55%" stop-color="#c99c4a"/>
+        <stop offset="82%" stop-color="#8e6828"/>
+        <stop offset="100%" stop-color="#694b1b"/>
+      </linearGradient>
+      <linearGradient id="costume-clawd-brim-top" x1="0.1" y1="0" x2="0.9" y2="1">
+        <stop offset="0%" stop-color="#3e4659"/>
+        <stop offset="28%" stop-color="#576278"/>
+        <stop offset="54%" stop-color="#222732"/>
+        <stop offset="85%" stop-color="#141820"/>
+        <stop offset="100%" stop-color="#353d4e"/>
+      </linearGradient>
+      <linearGradient id="costume-clawd-brim-under" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#12151c"/>
+        <stop offset="100%" stop-color="#242a36"/>
+      </linearGradient>
+      <linearGradient id="costume-clawd-sheen" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+        <stop offset="45%" stop-color="#dce6ff" stop-opacity="0.24"/>
+        <stop offset="68%" stop-color="#ffffff" stop-opacity="0.08"/>
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+
+    <g transform="rotate(-4.5 374 184)">
+
+      <path d="M148 186 C188 164 282 156 374 156 C466 156 560 164 600 186 C606 202 586 222 544 230 C490 240 434 242 374 242 C314 242 258 240 204 230 C162 222 142 202 148 186 Z"
+            fill="#0e121a" opacity="0.28" transform="translate(0 12)" filter="url(#costume-clawd-shadow)"/>
+
+      <path d="M140 174 C144 206 184 222 256 229 C298 233 336 235 374 235 C412 235 450 233 492 229 C564 222 604 206 608 174 C598 188 560 202 496 210 C456 215 416 217 374 217 C332 217 292 215 252 210 C188 202 150 188 140 174 Z"
+            fill="url(#costume-clawd-brim-under)"/>
+
+      <path d="M140 174 C142 158 186 146 254 142 L494 142 C562 146 606 158 608 174 C606 196 562 214 494 222 C454 226 414 228 374 228 C334 228 294 226 254 222 C186 214 142 196 140 174 Z"
+            fill="url(#costume-clawd-brim-top)"/>
+
+      <ellipse cx="374" cy="184" rx="134" ry="26" fill="#090b10" opacity="0.55"/>
+
+      <path d="M250 182
+               C252 138 248 92 234 38
+               C276 26 326 22 374 22
+               C422 22 472 26 514 38
+               C500 92 496 138 498 182
+               C466 198 422 204 374 204
+               C326 204 282 198 250 182 Z"
+            fill="url(#costume-clawd-silk)"/>
+
+      <path d="M276 190 C274 140 272 90 264 36 L336 30 C338 88 338 140 338 200 C314 198 294 195 276 190 Z"
+            fill="url(#costume-clawd-sheen)"/>
+
+      <ellipse cx="374" cy="36" rx="140" ry="18" fill="url(#costume-clawd-crown-top)"/>
+
+      <path d="M236 38 C264 50 318 54 374 54 C430 54 484 50 512 38"
+            fill="none" stroke="#8d99b3" stroke-opacity="0.48" stroke-width="3" stroke-linecap="round"/>
+      <path d="M238 35 C270 24 322 20 374 20 C426 20 478 24 510 35"
+            fill="none" stroke="#a7b3cc" stroke-opacity="0.34" stroke-width="2.5" stroke-linecap="round"/>
+
+      <path d="M250 148
+               C282 162 326 168 374 168
+               C422 168 466 162 498 148
+               L498 184
+               C466 199 422 205 374 205
+               C326 205 282 199 250 184 Z"
+            fill="url(#costume-clawd-band)"/>
+
+      <path d="M251 151 C283 165 327 171 374 171 C421 171 465 165 497 151"
+            fill="none" stroke="#fff3cf" stroke-opacity="0.65" stroke-width="2.5"/>
+      <path d="M251 182 C283 197 327 203 374 203 C421 203 465 197 497 182"
+            fill="none" stroke="#4f3710" stroke-opacity="0.55" stroke-width="2.5"/>
+
+      <path d="M286 157 L300 160 L296 196 L282 193 Z" fill="#6b4b18" opacity="0.34"/>
+      <path d="M298 160 L306 162 L302 198 L294 196 Z" fill="#fff2cc" opacity="0.46"/>
+
+      <path d="M144 177 C156 198 196 213 256 220 C296 225 335 227 374 227 C413 227 452 225 492 220 C552 213 592 198 604 177"
+            fill="none" stroke="#8c97b0" stroke-opacity="0.55" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

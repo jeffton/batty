@@ -15,7 +15,7 @@ import { TranscriptImages, imagePreview } from "./transcript-images";
 import { createLoginRateLimiter } from "./login-rate-limit";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerApiAuth } from "./routes/api-auth";
-import { appBasePath, renderAppShell } from "./app-shell";
+import { manifest, renderAppShell } from "./app-shell";
 import { createBrowserErrorReporter } from "./browser-errors";
 import { registerCronRoutes } from "./routes/cron";
 import { publishSystemNotification } from "./system-notification";
@@ -139,8 +139,7 @@ function settingsStatus() {
     memoryLanguage: config.memoryLanguage,
     memoryReasoning: runtime.configuredMemoryEffort(),
     defaultThinkingLevel: runtime.configuredEffort(),
-    appearance: { title: config.appTitle, color: config.appColor },
-    pushTitle: config.pushTitle,
+    appearance: config.appearance,
     workingHours: config.workingHours,
   };
 }
@@ -273,31 +272,23 @@ app.get<{
   return reply.send(createReadStream(file.storedPath));
 });
 
-const appBase = appBasePath(config.baseUrl);
-const index = renderAppShell(
-  await fs.readFile(path.join(config.publicDir, "index.html"), "utf8"),
-  config.baseUrl,
+const template = await fs.readFile(path.join(config.publicDir, "index.html"), "utf8");
+const index = () => renderAppShell(template, config.baseUrl, config.appearance);
+app.get("/manifest.webmanifest", async (_request, reply) =>
+  reply
+    .type("application/manifest+json")
+    .header("Cache-Control", "no-cache")
+    .send(manifest(config.baseUrl, config.appearance)),
 );
-app.get("/manifest.webmanifest", async () => ({
-  name: config.appTitle,
-  short_name: config.appTitle,
-  display: "standalone",
-  start_url: appBase,
-  scope: appBase,
-  theme_color: "#ffffff",
-  background_color: "#ffffff",
-  icons: [
-    { src: `${appBase}pwa-192.png`, sizes: "192x192", type: "image/png" },
-    { src: `${appBase}pwa-512.png`, sizes: "512x512", type: "image/png" },
-  ],
-}));
-app.get("/index.html", async (_request, reply) => reply.type("text/html").send(index));
+const sendIndex = (reply: import("fastify").FastifyReply) =>
+  reply.type("text/html").header("Cache-Control", "no-cache").send(index());
+app.get("/index.html", async (_request, reply) => sendIndex(reply));
 await app.register(staticFiles, { root: config.publicDir, prefix: "/" });
-app.get("/", async (_request, reply) => reply.type("text/html").send(index));
+app.get("/", async (_request, reply) => sendIndex(reply));
 app.setNotFoundHandler((request, reply) =>
-  request.url.startsWith("/api/")
+  request.url.startsWith("/api/") || request.url.startsWith("/assets/batty/")
     ? reply.code(404).send({ error: "Not found" })
-    : reply.type("text/html").send(index),
+    : sendIndex(reply),
 );
 app.setErrorHandler((error, request, reply) => {
   request.log.error(error);

@@ -31,13 +31,11 @@ function createConfig(webPushDir: string): AppConfig {
     publicDir: "/tmp/public",
     webPushDir,
     webPushSubject: "mailto:test@example.com",
-    pushTitle: "Roy",
+    appearance: { assistantName: "Roy", color: "neutral", costume: "none" },
     memoryModel: "openai-codex/gpt-6-luna",
     memoryLanguage: "English",
     browserMaxTabs: 16,
     baseUrl: "/",
-    appTitle: "Batty",
-    appColor: "neutral",
     cookieName: "batty-auth",
     authSecret: crypto.randomUUID(),
   };
@@ -280,8 +278,9 @@ describe("WebPushService", () => {
     );
   });
 
-  it("uses the live global push title across workspaces", async () => {
+  it("uses the live assistant name and icon across workspaces", async () => {
     const config = createConfig(tempDir);
+    config.baseUrl = "/work";
     const service = new WebPushService(config);
     await service.upsertSubscription(subscription("https://fcm.googleapis.com/title"));
     for (const workspaceId of ["first", "second"]) {
@@ -291,11 +290,15 @@ describe("WebPushService", () => {
         cwd: `/work/${workspaceId}`,
       });
     }
-    config.pushTitle = "Custom title";
+    config.appearance = { assistantName: "Custom title", color: "blue", costume: "shades" };
     await service.notifyAgentCompleted(createSession());
     expect(
       webPushMocks.sendNotification.mock.calls.map((call) => JSON.parse(call[1]).title),
     ).toEqual(["Roy", "Roy", "Custom title"]);
+    expect(JSON.parse(webPushMocks.sendNotification.mock.calls[2]![1])).toMatchObject({
+      icon: "/work/assets/batty/blue-shades-192.png",
+      badge: "/work/assets/batty/blue-shades-192.png",
+    });
   });
 
   it("serializes concurrent registrations and deletions without losing devices", async () => {

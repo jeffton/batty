@@ -1,3 +1,4 @@
+import { legacyAssistantName } from "@/shared/appearance";
 import { installationStorageKey } from "./installation-storage";
 import { getAppServiceWorkerController } from "./service-worker";
 import type {
@@ -390,6 +391,16 @@ export function authorizePreviewCache(bootstrap: BootstrapPayload): void {
 export async function readMainCache(): Promise<CacheMetadata | undefined> {
   const result = await readSnapshot();
   if (!result) return undefined;
+  const settings = result.metadata.bootstrap.settings;
+  if (settings?.appearance && "title" in settings.appearance) {
+    const old = settings as unknown as { pushTitle?: string; appearance: { title: string } };
+    settings.appearance = {
+      assistantName: legacyAssistantName(old.appearance.title, old.pushTitle),
+      color: settings.appearance.color,
+      costume: "none",
+    };
+    delete old.pushTitle;
+  }
   authorizePreviewCache(result.metadata.bootstrap);
   return {
     ...result.metadata,

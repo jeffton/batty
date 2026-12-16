@@ -2,8 +2,9 @@ import type { WorkingHours } from "@/shared/working-hours";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AppColor } from "@/shared/appearance";
+import type { AppAppearance } from "@/shared/appearance";
 import {
+  appearanceOf,
   DEFAULT_BROWSER_MAX_TABS,
   DEFAULT_MEMORY_REASONING,
   ensureOptionsFile,
@@ -24,7 +25,7 @@ export interface AppConfig {
   publicDir: string;
   webPushDir: string;
   webPushSubject: string;
-  pushTitle: string;
+  appearance: AppAppearance;
   braveSearchKey?: string;
   antigravityEnabled?: boolean;
   browserTailscaleSshDestination?: string;
@@ -36,8 +37,6 @@ export interface AppConfig {
   memoryLanguage: string;
   defaultThinkingLevel?: string;
   baseUrl: AppBasePath;
-  appTitle: string;
-  appColor: AppColor;
   cookieName: string;
   authSecret: string;
 }
@@ -135,7 +134,7 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     publicDir: path.join(selfPath, "dist", "client"),
     webPushDir: path.join(stateDir, "web-push"),
     webPushSubject: options.webPushSubject,
-    pushTitle: options.pushTitle,
+    appearance: appearanceOf(options),
     workingHours: options.workingHours,
     braveSearchKey: options.braveSearchKey,
     antigravityEnabled: options.antigravityEnabled,
@@ -149,8 +148,6 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     memoryLanguage: options.memoryLanguage,
     defaultThinkingLevel: options.defaultThinkingLevel,
     baseUrl: options.baseUrl,
-    appTitle: options.appTitle,
-    appColor: options.appColor,
     cookieName: "batty2-auth",
     authSecret: options.authSecret,
   };

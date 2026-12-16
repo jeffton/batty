@@ -6,7 +6,6 @@ import {
   setAppearance as setAppearanceRequest,
   setAntigravityEnabled as setAntigravityEnabledRequest,
   setAssistantWorkspace as setAssistantWorkspaceRequest,
-  setPushTitle as setPushTitleRequest,
   setBattyAgentsFile as setBattyAgentsFileRequest,
   setBraveSearchApiKey as setBraveSearchApiKeyRequest,
   setDefaultModel as setDefaultModelRequest,
@@ -86,11 +85,7 @@ export const providerSettingsActions = {
     await this.bootstrap();
   },
 
-  async setPushTitle(this: AppActionContext, title: string): Promise<void> {
-    this.settings = await setPushTitleRequest(title);
-  },
-
-  async setAppearance(this: AppActionContext, appearance: AppAppearance): Promise<void> {
+  async setAppearance(this: AppActionContext, appearance: Partial<AppAppearance>): Promise<void> {
     this.settings = await setAppearanceRequest(appearance);
     applyAppAppearance(this.settings.appearance);
     getAppServiceWorkerController()?.postMessage({ type: "refresh-app-shell" });

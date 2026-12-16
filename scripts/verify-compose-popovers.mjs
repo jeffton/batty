@@ -72,7 +72,7 @@ const server = http.createServer(async (request, response) => {
       auth: { passkeyCount: 1 },
       providerAuth: { providers: [] },
       settings: {
-        appearance: { title: "Batty", color: "neutral" },
+        appearance: { assistantName: "Batty", color: "neutral", costume: "none" },
         defaultThinkingLevel: "medium",
         defaultProvider: "fixture",
         defaultModel: "model",

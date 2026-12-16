@@ -150,6 +150,7 @@ export function entryMessages(entries: readonly EntryRecord[]): UiMessage[] {
 }
 
 export class Runtime {
+  readonly appearanceListeners = new Set<(appearance: AppConfig["appearance"]) => void>();
   remotes!: RemoteWorkers;
   readonly streamId = randomUUID();
   private revision = 0;

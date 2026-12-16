@@ -8,16 +8,16 @@ beforeEach(() => setActivePinia(createPinia()));
 
 it("saves colors independently of the title draft and restores selection on a failed save", async () => {
   const store = useAppStore();
-  store.settings.appearance = { title: "Batty", color: "neutral" };
+  store.settings.appearance = { assistantName: "Batty", color: "neutral", costume: "none" };
   const save = vi.spyOn(store, "setAppearance").mockImplementation(async (appearance) => {
-    store.settings.appearance = appearance;
+    Object.assign(store.settings.appearance, appearance);
   });
   const wrapper = mount(AppearanceSettings, { props: { open: true } });
   try {
     await wrapper.get('input[type="text"]').setValue("Draft title");
     await wrapper.get('input[value="blue"]').setValue(true);
     await flushPromises();
-    expect(save).toHaveBeenLastCalledWith({ title: "Batty", color: "blue" });
+    expect(save).toHaveBeenLastCalledWith({ color: "blue" });
     expect(wrapper.get<HTMLInputElement>('input[type="text"]').element.value).toBe("Draft title");
     save.mockRejectedValueOnce(new Error("Color save failed"));
     await wrapper.get('input[value="rose"]').setValue(true);
@@ -27,7 +27,7 @@ it("saves colors independently of the title draft and restores selection on a fa
     expect(wrapper.get<HTMLInputElement>('input[value="rose"]').element.checked).toBe(false);
     await wrapper.get("button").trigger("click");
     await flushPromises();
-    expect(save).toHaveBeenLastCalledWith({ title: "Draft title", color: "blue" });
+    expect(save).toHaveBeenLastCalledWith({ assistantName: "Draft title" });
   } finally {
     wrapper.unmount();
   }

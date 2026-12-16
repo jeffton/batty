@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, test, vi } from "vite-plus/test";
 import { observeAppStatus } from "./app-status-stream";
+import { DEFAULT_APPEARANCE } from "@/shared/appearance";
 import type { Runtime } from "./runtime";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -16,6 +17,8 @@ test("main status streams replay build/auth state, share usage subscription and 
   const stopUsage = vi.fn();
   const stopAntigravity = vi.fn();
   const runtime = {
+    config: { appearance: DEFAULT_APPEARANCE },
+    appearanceListeners: new Set(),
     providerAuth: {
       subscribeAttempts(callback: typeof providerChanged) {
         providerChanged = callback;
@@ -51,6 +54,7 @@ test("main status streams replay build/auth state, share usage subscription and 
   const events = () => send.mock.calls.map(([event]) => event);
   expect(events()).toEqual([
     { type: "build", buildId: "new-build" },
+    { type: "appearance", appearance: DEFAULT_APPEARANCE },
     {
       type: "auth-attempts",
       provider: [{ attemptId: "provider", completed: true }],
@@ -65,11 +69,12 @@ test("main status streams replay build/auth state, share usage subscription and 
   await settle();
   expect(
     events()
-      .slice(4)
+      .slice(5)
       .map((event) => event.type),
   ).toEqual(["provider-auth-attempt", "mcp-auth-attempt", "provider-usage"]);
   controller.abort();
   close();
+  expect(runtime.appearanceListeners.size).toBe(0);
   expect(stopProvider).toHaveBeenCalledOnce();
   expect(stopMcp).toHaveBeenCalledOnce();
   expect(stopUsage).toHaveBeenCalledOnce();
@@ -85,6 +90,8 @@ test("native status replay waits for consumption and drops queued events on canc
   const send = vi.fn(() => pending.promise);
   const controller = new AbortController();
   const runtime = {
+    config: { appearance: DEFAULT_APPEARANCE },
+    appearanceListeners: new Set(),
     providerAuth: { subscribeAttempts: () => vi.fn(), listAuthAttempts: () => [] },
     tools: { mcp: { subscribeAttempts: () => vi.fn(), listAuthAttempts: () => [] } },
     providerUsage: { subscribe: () => vi.fn(), antigravity: { subscribe: () => vi.fn() } },

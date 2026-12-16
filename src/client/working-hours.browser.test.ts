@@ -1,5 +1,6 @@
 // @vitest-environment node
 import path from "node:path";
+import { battyIcons } from "../../scripts/batty-icons";
 import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
@@ -11,7 +12,7 @@ let browser: Browser;
 let url: string;
 beforeAll(async () => {
   server = await createBrowserFixtureServer("index.html", {
-    plugins: [vue()],
+    plugins: [vue(), battyIcons()],
     define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
     resolve: { alias: { "@": path.resolve("src") } },
     server: { host: "127.0.0.1", port: 0 },
@@ -58,7 +59,7 @@ for (const [name, viewport] of [
             workspaces: [],
             settings: {
               braveSearchConfigured: false,
-              appearance: { title: "Batty", color: "#172128" },
+              appearance: { assistantName: "Batty", color: "neutral", costume: "none" },
               workingHours: {
                 timeZone: "Europe/Stockholm",
                 days: [1, 2, 3, 4, 5],

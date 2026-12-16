@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { Save } from "@lucide/vue";
-import SettingsField from "./SettingsField.vue";
-import { computed, ref, watch } from "vue";
+import AppearanceSettings from "./AppearanceSettings.vue";
+import { computed, ref } from "vue";
 import { useAppStore } from "@/client/stores/app";
 import MemorySettings from "./MemorySettings.vue";
 import DefaultModelSettings from "./DefaultModelSettings.vue";
@@ -26,34 +25,11 @@ async function saveAssistantWorkspace(event: Event): Promise<void> {
     assistantWorkspaceSaving.value = false;
   }
 }
-
-const pushTitle = ref("");
-const pushTitleSaving = ref(false);
-const pushTitleError = ref("");
-watch(
-  () => store.settings.pushTitle,
-  (title) => {
-    pushTitle.value = title;
-  },
-  { immediate: true },
-);
-
-async function savePushTitle(): Promise<void> {
-  pushTitleSaving.value = true;
-  pushTitleError.value = "";
-  try {
-    await store.setPushTitle(pushTitle.value.trim());
-    pushTitle.value = store.settings.pushTitle;
-  } catch (error) {
-    pushTitleError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    pushTitleSaving.value = false;
-  }
-}
 </script>
 
 <template>
   <section class="settings-popover__section" aria-label="Assistant settings">
+    <AppearanceSettings :open="props.open" />
     <DefaultModelSettings :open="props.open" />
     <AgentsFileSettings />
     <label class="settings-popover__field">
@@ -72,28 +48,6 @@ async function savePushTitle(): Promise<void> {
     </label>
     <div v-if="assistantWorkspaceError" class="settings-popover__error" role="alert">
       {{ assistantWorkspaceError }}
-    </div>
-    <SettingsField label="Push sender">
-      <input
-        v-model="pushTitle"
-        class="settings-popover__input"
-        type="text"
-        :disabled="pushTitleSaving"
-        @keydown.enter.prevent="savePushTitle"
-      />
-      <template #action>
-        <button
-          class="settings-popover__action settings-popover__action--primary"
-          type="button"
-          :disabled="pushTitleSaving || !pushTitle.trim()"
-          @click="savePushTitle"
-        >
-          <Save :size="14" /> {{ pushTitleSaving ? "Saving…" : "Save" }}
-        </button>
-      </template>
-    </SettingsField>
-    <div v-if="pushTitleError" class="settings-popover__error" role="alert">
-      {{ pushTitleError }}
     </div>
     <MemorySettings />
   </section>

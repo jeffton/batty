@@ -8,7 +8,7 @@ import {
   finishPasskeyRegistration,
 } from "@/client/lib/api";
 import { useAppStore } from "@/client/stores/app";
-import { withBaseUrl } from "@/client/lib/base-url";
+import { logoUrl } from "@/client/lib/appearance";
 
 const store = useAppStore();
 const setupCode = ref("");
@@ -53,9 +53,9 @@ async function register(): Promise<void> {
 <template>
   <main class="login-view">
     <section class="login-card">
-      <img :src="withBaseUrl('/favicon.png')" alt="" class="login-card__icon" />
+      <img :src="logoUrl(store.settings.appearance, '192')" alt="" class="login-card__icon" />
       <div class="login-card__header">
-        <h1>{{ store.settings.appearance.title }}</h1>
+        <h1>{{ store.settings.appearance.assistantName }}</h1>
         <p>Sign in with your passkey, or enter a setup code from the server terminal.</p>
       </div>
 

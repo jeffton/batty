@@ -50,6 +50,8 @@ describe("stream recovery", () => {
       },
     };
     emit({ type: "provider-usage", update: usage });
+    const appearance = { assistantName: "Roy", color: "blue", costume: "roy" };
+    emit({ type: "appearance", appearance });
     for (let i = 0; i < 15; i++) {
       await vi.advanceTimersByTimeAsync(5000);
     }
@@ -59,6 +61,7 @@ describe("stream recovery", () => {
     streams[0].onerror();
     await flushPromises();
     expect(store.providerUsage).toEqual(usage);
+    expect(store.settings.appearance).toEqual(appearance);
     expect(store.connectionState).toBe("offline");
     store.closeStream();
     check.mockRestore();

@@ -5,7 +5,7 @@ import { openCloudBrowser } from "@/client/lib/api";
 import BrowserPopover from "./BrowserPopover.vue";
 import type { BrowserDescriptor } from "@/shared/types";
 import { useAppStore } from "@/client/stores/app";
-import { withBaseUrl } from "@/client/lib/base-url";
+import { logoUrl } from "@/client/lib/appearance";
 import SettingsPopover from "./SettingsPopover.vue";
 import ToolsPopover from "./ToolsPopover.vue";
 import CronPopover from "./CronPopover.vue";
@@ -49,7 +49,13 @@ async function logout() {
         aria-label="Settings"
         title="Settings"
       >
-        <img :src="withBaseUrl('/favicon.png')" alt="" />
+        <img
+          :src="logoUrl(store.settings.appearance, '96')"
+          :style="{
+            '--hdr-logo': 'url(' + JSON.stringify(logoUrl(store.settings.appearance, 'hdr')) + ')',
+          }"
+          alt=""
+        />
       </button>
       <button
         type="button"
@@ -151,7 +157,7 @@ async function logout() {
 @supports (dynamic-range-limit: no-limit) {
   @media (dynamic-range: high) {
     .header__brand img {
-      content: url("../assets/logo-hdr.png");
+      content: var(--hdr-logo);
       dynamic-range-limit: no-limit;
     }
   }

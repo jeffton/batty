@@ -6,7 +6,10 @@ import { ANTIGRAVITY, antigravityEffort, packAntigravityEffort } from "./antigra
 import {
   APP_COLOR_OPTIONS,
   DEFAULT_APP_COLOR,
-  DEFAULT_APP_TITLE,
+  legacyAssistantName,
+  COSTUMES,
+  type AppAppearance,
+  type Costume,
   type AppColor,
 } from "@/shared/appearance";
 
@@ -33,6 +36,8 @@ export interface StoredAppOptions {
   authSecret?: string;
   workspacesRoots?: string[];
   webPushSubject?: string;
+  assistantName?: string;
+  appCostume?: Costume;
   pushTitle?: string;
   braveSearchKey?: string;
   antigravityEnabled?: boolean;
@@ -59,7 +64,8 @@ export interface AppOptions {
   authSecret: string;
   workspacesRoots: string[];
   webPushSubject: string;
-  pushTitle: string;
+  assistantName: string;
+  appCostume: Costume;
   braveSearchKey?: string;
   antigravityEnabled?: boolean;
   browserTailscaleSshDestination?: string;
@@ -70,7 +76,6 @@ export interface AppOptions {
   defaultModel?: string;
   defaultThinkingLevel?: string;
   baseUrl: AppBasePath;
-  appTitle: string;
   appColor: AppColor;
 }
 
@@ -124,14 +129,15 @@ function normalizeBrowserMaxTabs(value: unknown): number | undefined {
   return value as number;
 }
 
-function normalizeAppTitle(value: unknown): string {
-  if (value == null) {
-    return DEFAULT_APP_TITLE;
-  }
-  if (typeof value !== "string" || value.trim().length === 0 || value.trim().length > 40) {
-    throw new Error("Invalid appTitle in options.json. Expected 1–40 characters.");
-  }
-  return value.trim();
+function assistantName(value: unknown): string {
+  const name = normalizeOptionalString(value);
+  if (!name) throw new Error("Enter an assistant name");
+  return name;
+}
+
+function normalizeCostume(value: unknown): Costume {
+  if (COSTUMES.some((option) => option.id === value)) return value as Costume;
+  throw new Error(`Invalid appCostume: ${String(value)}`);
 }
 
 function normalizeAppColor(value: unknown): AppColor {
@@ -196,7 +202,10 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
         : createAuthSecret(),
     workspacesRoots,
     workingHours: normalizeWorkingHours(options?.workingHours),
-    pushTitle: options?.pushTitle ?? "Batty",
+    assistantName: assistantName(
+      options?.assistantName ?? legacyAssistantName(options?.appTitle, options?.pushTitle),
+    ),
+    appCostume: normalizeCostume(options?.appCostume ?? "none"),
     webPushSubject:
       typeof options?.webPushSubject === "string" ? options.webPushSubject.trim() : "",
     braveSearchKey: normalizeOptionalString(options?.braveSearchKey),
@@ -224,7 +233,6 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
         ? packAntigravityEffort(antigravityEffort(options.defaultThinkingLevel))
         : normalizeThinkingLevel(options?.defaultThinkingLevel),
     baseUrl: normalizeBaseUrl(options?.baseUrl),
-    appTitle: normalizeAppTitle(options?.appTitle),
     appColor: normalizeAppColor(options?.appColor),
   };
 }
@@ -339,10 +347,6 @@ export function setDefaultModel(
   }));
 }
 
-export function setPushTitle(projectRoot: string, pushTitle: string) {
-  return updateAppOptions(projectRoot, (options) => ({ ...options, pushTitle }));
-}
-
 export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {
   return updateAppOptions(projectRoot, (options) => ({ ...options, memoryLanguage }));
 }
@@ -355,12 +359,22 @@ export function setMemoryModel(
   return updateAppOptions(projectRoot, (options) => ({ ...options, memoryModel, memoryReasoning }));
 }
 
-export function setAppearance(projectRoot: string, appTitle: string, appColor: AppColor) {
-  return updateAppOptions(projectRoot, (options) => ({
+export function appearanceOf(options: AppOptions): AppAppearance {
+  return {
+    assistantName: options.assistantName,
+    color: options.appColor,
+    costume: options.appCostume,
+  };
+}
+
+export async function setAppearance(projectRoot: string, patch: Partial<AppAppearance>) {
+  const saved = await updateAppOptions(projectRoot, (options) => ({
     ...options,
-    appTitle: normalizeAppTitle(appTitle),
-    appColor: normalizeAppColor(appColor),
+    assistantName: assistantName(patch.assistantName ?? options.assistantName),
+    appColor: normalizeAppColor(patch.color ?? options.appColor),
+    appCostume: normalizeCostume(patch.costume ?? options.appCostume),
   }));
+  return appearanceOf(saved);
 }
 
 export function setAntigravityEnabled(projectRoot: string, antigravityEnabled: boolean) {

@@ -126,7 +126,7 @@ try {
   const options = {
     webPushSubject: source.webPushSubject,
     baseUrl: "/",
-    appTitle: "Batty smoke",
+    assistantName: "Batty smoke",
     appColor: "neutral",
     authSecret: cryptoRandomSecret(),
     workspacesRoots: [path.dirname(workspacePath)],

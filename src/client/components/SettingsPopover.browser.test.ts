@@ -2,6 +2,8 @@ import { fixtureOperation } from "../test/socket-fixture";
 import { RpcError } from "../../shared/rpc";
 // @vitest-environment node
 import path from "node:path";
+import { battyIcons } from "../../../scripts/batty-icons";
+import { DEFAULT_APPEARANCE } from "../../shared/appearance";
 import fs from "node:fs/promises";
 import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser } from "patchright";
@@ -15,7 +17,7 @@ let url: string;
 const captureScreenshots = process.env.BATTY_UI_SCREENSHOTS === "1";
 beforeAll(async () => {
   server = await createBrowserFixtureServer("src/client/components/SettingsPopover.fixture.html", {
-    plugins: [vue()],
+    plugins: [vue(), battyIcons()],
     define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
     resolve: { alias: { "@": path.resolve("src") } },
     server: { host: "127.0.0.1", port: 0 },
@@ -27,6 +29,67 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   if (server) await closeBrowserFixtureServer(server);
+});
+
+test("the assistant preview, toolbar and page icon follow costume and color on desktop and mobile", async () => {
+  const page = await browser.newPage();
+  const appearance = { ...DEFAULT_APPEARANCE };
+  try {
+    await fixtureOperation(server, page, "environment.list", () => ({ value: { names: [] } }));
+    await fixtureOperation(server, page, "settings.appearance", (patch) => ({
+      value: {
+        appearance: Object.assign(appearance, patch),
+        memoryModel: "fixture/memory",
+        memoryReasoning: "high",
+        memoryLanguage: "English",
+        defaultModel: "model",
+        defaultProvider: "fixture",
+        defaultThinkingLevel: "medium",
+      },
+    }));
+    await page.goto(`${url}?shell`);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const assistant = page.getByRole("textbox", { name: "Assistant name" });
+    await assistant.fill("Roy");
+    await assistant.press("Enter");
+    await expect.poll(() => page.title()).toBe("Roy");
+    const logo = page.locator(".header__brand img");
+    for (const [width, colorScheme, color, costume] of [
+      [390, "dark", "Neutral", "Roy"],
+      [1100, "light", "Violet", "Squid"],
+      [390, "light", "Teal", "Shades"],
+      [1100, "dark", "Blue", "Top hat"],
+    ] as const) {
+      await page.setViewportSize({ width, height: 855 });
+      await page.emulateMedia({ colorScheme });
+      await page.getByText(color, { exact: true }).click();
+      await page.getByText(costume, { exact: true }).click();
+      const stem = `/assets/batty/${color.toLowerCase()}-${costume.toLowerCase().replace(" ", "-")}`;
+      await expect
+        .poll(() => page.locator('link[rel="icon"]').getAttribute("href"))
+        .toBe(stem + "-96.png");
+      expect(await logo.getAttribute("src")).toBe(stem + "-96.png");
+      expect(await logo.getAttribute("style")).toContain(stem + "-hdr.png");
+      const previews = page.locator(".settings-popover__costumes img");
+      expect(await previews.count()).toBe(5);
+      await previews.evaluateAll(async (images) =>
+        Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+      );
+      expect(
+        await page
+          .locator(".settings-popover__section[aria-label='Assistant settings']")
+          .evaluate((element) => element.scrollWidth <= element.clientWidth),
+      ).toBe(true);
+      if (captureScreenshots) {
+        await page.mouse.move(0, 0);
+        await page.screenshot({ path: `tmp/ui-screenshots/assistant-${width}-${colorScheme}.png` });
+      }
+    }
+    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+    await logo.evaluate((image) => (image as HTMLImageElement).decode());
+  } finally {
+    await page.close();
+  }
 });
 
 test("Antigravity usage is streamed independently of opening the shared popover", async () => {
@@ -73,7 +136,13 @@ test("Antigravity usage is streamed independently of opening the shared popover"
     await fixtureOperation(server, page, "settings.antigravity", async (input) => {
       const { enabled } = input as { enabled: boolean };
       publish({ status: enabled ? "signed-out" : "disabled" });
-      return { value: { antigravityEnabled: enabled } };
+      return {
+        value: {
+          memoryLanguage: "English",
+          antigravityEnabled: enabled,
+          appearance: DEFAULT_APPEARANCE,
+        },
+      };
     });
     await fixtureOperation(server, page, "provider.antigravity-usage", async () => {
       usageRequests++;
@@ -184,6 +253,8 @@ test("mobile Main model presents the saved AGY choice as a base model and separa
       const { modelId, thinkingLevel } = input as { modelId: string; thinkingLevel: string };
       return {
         value: {
+          memoryLanguage: "English",
+          appearance: DEFAULT_APPEARANCE,
           antigravityEnabled: true,
           defaultProvider: provider,
           defaultModel: modelId.split("/")[1],
@@ -257,6 +328,8 @@ test("memory settings expose supported efforts and save without changing the mai
         requests.push(input);
         return {
           value: {
+            memoryLanguage: "English",
+            appearance: DEFAULT_APPEARANCE,
             defaultProvider: "fixture",
             defaultModel: "model",
             defaultThinkingLevel: "medium",
@@ -674,9 +747,12 @@ for (const width of [390]) {
         environmentNames = ["PROJECT_ROOT", "NEW_KEY"];
         return { value: { names: environmentNames } };
       });
-      await fixtureOperation(server, page, "settings.appearance", async (appearance) => {
-        appearanceRequests.push(appearance);
-        return { value: { appearance } };
+      const appearance = { assistantName: "Batty", color: "neutral", costume: "none" };
+      await fixtureOperation(server, page, "settings.appearance", async (patch) => {
+        appearanceRequests.push(patch);
+        return {
+          value: { memoryLanguage: "English", appearance: Object.assign(appearance, patch) },
+        };
       });
       await fixtureOperation(server, page, "assistant-agents.get", async () => ({
         value: { content: "Workspace instructions" },
@@ -711,18 +787,22 @@ for (const width of [390]) {
         .locator("#settings-memory-tree")
         .getByRole("button", { name: "Close popover" })
         .click();
-      await page.getByRole("tab", { name: "Appearance" }).click();
-      await page.getByRole("textbox", { name: "App title" }).fill("Unsaved app title");
+      expect(await page.getByRole("tab", { name: "Appearance" }).count()).toBe(0);
+      await page.getByRole("textbox", { name: "Assistant name" }).fill("Unsaved name");
       await page.getByText("Blue", { exact: true }).click();
       await expect
         .poll(() => page.locator('.settings-popover__color-option[title="Blue"] svg').count())
         .toBe(1);
       await expect
-        .poll(() => page.getByRole("button", { name: "Save", exact: true }).isEnabled())
+        .poll(() => page.getByRole("button", { name: "Save assistant name" }).isEnabled())
         .toBe(true);
-      expect(appearanceRequests).toEqual([{ title: "Batty", color: "blue" }]);
-      expect(await page.getByRole("textbox", { name: "App title" }).inputValue()).toBe(
-        "Unsaved app title",
+      await page.getByText("Top hat", { exact: true }).click();
+      await expect
+        .poll(() => page.locator('link[rel="apple-touch-icon"]').getAttribute("href"))
+        .toBe("/assets/batty/blue-top-hat-apple.png");
+      expect(appearanceRequests).toEqual([{ color: "blue" }, { costume: "top-hat" }]);
+      expect(await page.getByRole("textbox", { name: "Assistant name" }).inputValue()).toBe(
+        "Unsaved name",
       );
       await page.getByRole("tab", { name: "Auth", exact: true }).click();
       await page.getByRole("button", { name: "Edit Gemini API key" }).click();
@@ -732,10 +812,14 @@ for (const width of [390]) {
       await page
         .getByRole("textbox", { name: "Variable value", exact: true })
         .fill("value with spaces");
-      await page.getByRole("tab", { name: "Appearance" }).click();
-      expect(await page.getByRole("textbox", { name: "App title" }).inputValue()).toBe(
-        "Unsaved app title",
-      );
+      await page.getByRole("tab", { name: "Assistant" }).click();
+      const name = page.getByRole("textbox", { name: "Assistant name" });
+      expect(await name.inputValue()).toBe("Unsaved name");
+      await name.press("Enter");
+      await expect.poll(() => page.title()).toBe("Unsaved name");
+      expect(
+        await page.locator('meta[name="apple-mobile-web-app-title"]').getAttribute("content"),
+      ).toBe("Unsaved name");
       await page.getByRole("tab", { name: "Auth", exact: true }).click();
       expect(await keyInput.inputValue()).toBe("Unsaved key draft");
       expect(

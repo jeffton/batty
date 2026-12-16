@@ -65,11 +65,10 @@ export interface OwnerInputs {
   "settings.assistant-workspace": { workspaceId: string };
   "settings.brave-search": { apiKey: string };
   "settings.antigravity": { enabled: boolean };
-  "settings.appearance": { title: string; color: import("./appearance").AppColor };
+  "settings.appearance": Partial<import("./appearance").AppAppearance>;
   "settings.default-model": { modelId: string; thinkingLevel?: string };
   "settings.memory-language": { language: string };
   "settings.memory-model": { modelId: string; thinkingLevel?: string };
-  "settings.push-title": { title: string };
   "settings.copy-value": { kind: "provider" | "environment" | "brave-search"; name: string };
   "environment.list": Record<string, never>;
   "environment.set": { name: string; value: string };
@@ -178,7 +177,6 @@ export interface OwnerOutputs {
   "settings.default-model": Ui.AppSettingsStatus;
   "settings.memory-language": Ui.AppSettingsStatus;
   "settings.memory-model": Ui.AppSettingsStatus;
-  "settings.push-title": Ui.AppSettingsStatus;
   "settings.copy-value": { value: string };
   "environment.list": { names: string[] };
   "environment.set": { names: string[] };

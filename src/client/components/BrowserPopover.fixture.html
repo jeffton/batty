@@ -33,7 +33,6 @@
       setActivePinia(pinia);
       const store = useAppStore();
       store.settings.cloudBrowserAvailable = true;
-      store.settings.pushTitle = "Batty";
       store.settings.memoryLanguage = "English";
       store.refreshProviderAuthStatus = async () => {};
       store.workspaces = [{ id: "integration", label: "Integration", isAssistant: true }];

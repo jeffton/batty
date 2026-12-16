@@ -9,6 +9,7 @@ import path from "node:path";
 import { once } from "node:events";
 import http from "node:http";
 import sharp from "sharp";
+import { verifyAssistantIcons } from "./verify-assistant-icons.mjs";
 import WebSocket from "ws";
 import { RpcChannel } from "../src/shared/rpc/channel.ts";
 import { setTimeout as delay } from "node:timers/promises";
@@ -130,6 +131,7 @@ for (const baseUrl of ["/", "/batty"]) {
     await once(socket, "open");
     channel = new RpcChannel(socket);
     const call = async (operation, input = {}) => (await channel.call(operation, input)).value;
+    await verifyAssistantIcons(baseUrl, get, call);
     const sourceFile = await call("workspace.files", {
       workspaceId: "assistant",
       path: "source.ts",

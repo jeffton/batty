@@ -8,7 +8,7 @@ beforeEach(() => setActivePinia(createPinia()));
 
 function setup() {
   const store = useAppStore();
-  store.settings.pushTitle = "Roy";
+  store.settings.appearance.assistantName = "Roy";
   store.settings.memoryModel = "openai-codex/gpt-6-luna";
   store.settings.memoryReasoning = "low";
   store.settings.memoryLanguage = "Danish";
@@ -46,7 +46,7 @@ function setup() {
 }
 
 describe("Assistant settings", () => {
-  it("groups workspace, push identity and memory without changing stored values", async () => {
+  it("groups workspace, assistant identity and memory without changing stored values", async () => {
     const { wrapper, save } = setup();
     const section = wrapper.get('[aria-label="Assistant settings"]');
     expect(section.get("select").element.value).toBe("roy");

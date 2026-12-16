@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 748 748" width="748" height="748" role="img" aria-label="Sea Lord squid costume overlay">
+  <g id="costume-sea-lord">
+    <defs>
+      <radialGradient id="squid-mantle" cx="36%" cy="18%" r="85%"><stop stop-color="#ffb3de"/><stop offset=".28" stop-color="#ed62b5"/><stop offset=".7" stop-color="#b33399"/><stop offset="1" stop-color="#691a70"/></radialGradient>
+      <linearGradient id="squid-arm" x1="0" y1="0" x2="1" y2=".8"><stop stop-color="#f37bc3"/><stop offset=".38" stop-color="#c23ca3"/><stop offset=".76" stop-color="#922581"/><stop offset="1" stop-color="#64186d"/></linearGradient>
+      <linearGradient id="squid-under" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f7a2d0"/><stop offset=".52" stop-color="#d65cae"/><stop offset="1" stop-color="#a53591"/></linearGradient>
+      <linearGradient id="squid-fin" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffabd8"/><stop offset=".48" stop-color="#db50ab"/><stop offset="1" stop-color="#85217e"/></linearGradient>
+      <linearGradient id="squid-gloss" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#ffb9e2" stop-opacity="0"/></linearGradient>
+      <filter id="squid-shadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="7"/></filter>
+    </defs>
+    <g fill="#2b0936" opacity=".24" filter="url(#squid-shadow)" transform="translate(0 10)">
+      <path d="M374 25 C340 54 310 78 285 112 C255 120 222 134 196 160 C152 170 103 220 86 274 C63 346 78 404 107 452 C124 480 125 518 103 524 C84 529 70 511 72 493 C46 515 59 552 91 560 C141 572 163 525 150 477 C124 386 142 267 205 213 C260 195 312 195 374 199 C436 195 488 195 543 213 C606 267 624 386 598 477 C585 525 607 572 657 560 C689 552 702 515 676 493 C678 511 664 529 645 524 C623 518 624 480 641 452 C670 404 685 346 662 274 C645 220 596 170 552 160 C526 134 493 120 463 112 C438 78 408 54 374 25 Z"/>
+    </g>
+
+    <path d="M205 167 C158 171 105 205 81 258 C57 311 60 369 82 418 C99 456 122 475 120 503 C119 521 108 532 94 527 C79 522 79 505 86 494 C67 499 58 519 67 536 C78 558 112 564 132 547 C157 526 157 494 142 459 C119 405 112 355 128 309 C145 261 172 230 215 216 Z" fill="url(#squid-arm)"/>
+    <path d="M194 185 C153 197 119 229 102 270 C78 329 89 381 113 429 C128 459 143 488 135 513 C131 526 122 537 109 538 C126 525 124 505 116 486 C99 448 75 419 70 372 C62 302 103 220 166 193 Z" fill="url(#squid-under)" opacity=".83"/>
+    <path d="M542 170 C596 172 641 209 664 263 C687 318 680 370 657 419 C640 457 622 478 627 505 C630 521 641 528 654 522 C669 515 667 498 660 488 C682 495 689 513 681 531 C670 554 638 561 617 544 C592 524 592 493 606 457 C626 406 637 354 619 307 C601 260 575 232 533 216 Z" fill="url(#squid-arm)"/>
+    <path d="M558 185 C598 198 632 231 648 273 C671 332 660 383 638 429 C623 460 609 489 616 512 C620 525 630 535 643 535 C627 522 629 503 636 485 C654 445 676 413 678 369 C683 296 643 221 583 195 Z" fill="url(#squid-under)" opacity=".8"/>
+
+    <path d="M202 177 C160 197 141 251 140 315 C139 368 148 414 146 458 C145 485 156 504 177 506 C191 507 201 498 200 486 C199 477 194 473 188 471 C191 481 186 489 178 487 C168 485 168 471 171 452 C179 394 173 354 179 315 C185 271 203 237 230 211 Z" fill="url(#squid-arm)"/>
+    <path d="M546 179 C586 198 605 250 608 307 C611 360 601 401 603 443 C604 468 594 488 575 490 C560 491 550 482 552 470 C553 463 558 458 565 457 C561 466 566 473 574 472 C583 470 582 458 579 439 C572 387 578 349 571 310 C565 270 547 236 520 212 Z" fill="url(#squid-arm)"/>
+    <path d="M185 197 C163 221 149 264 149 313 M81 297 C88 257 110 221 146 202 M563 197 C588 222 598 264 599 304 M668 302 C659 259 639 224 605 205" fill="none" stroke="#ffb4db" stroke-opacity=".55" stroke-width="6" stroke-linecap="round"/>
+
+    <g fill="#ffd2e8" stroke="#9b328b" stroke-width="2.5">
+      <ellipse cx="95" cy="338" rx="8" ry="6" transform="rotate(78 95 338)"/><ellipse cx="98" cy="367" rx="8" ry="6" transform="rotate(75 98 367)"/><ellipse cx="106" cy="395" rx="8" ry="6" transform="rotate(65 106 395)"/><ellipse cx="119" cy="421" rx="8" ry="6" transform="rotate(58 119 421)"/><ellipse cx="130" cy="446" rx="7.5" ry="5.5" transform="rotate(65 130 446)"/><ellipse cx="137" cy="472" rx="7" ry="5" transform="rotate(75 137 472)"/><ellipse cx="136" cy="495" rx="6.5" ry="5" transform="rotate(100 136 495)"/><ellipse cx="128" cy="515" rx="6" ry="4.5" transform="rotate(120 128 515)"/>
+      <ellipse cx="653" cy="337" rx="8" ry="6" transform="rotate(-78 653 337)"/><ellipse cx="650" cy="366" rx="8" ry="6" transform="rotate(-75 650 366)"/><ellipse cx="642" cy="394" rx="8" ry="6" transform="rotate(-65 642 394)"/><ellipse cx="630" cy="420" rx="8" ry="6" transform="rotate(-58 630 420)"/><ellipse cx="619" cy="445" rx="7.5" ry="5.5" transform="rotate(-65 619 445)"/><ellipse cx="612" cy="471" rx="7" ry="5" transform="rotate(-75 612 471)"/><ellipse cx="613" cy="494" rx="6.5" ry="5" transform="rotate(-100 613 494)"/><ellipse cx="621" cy="514" rx="6" ry="4.5" transform="rotate(-120 621 514)"/>
+      <ellipse cx="157" cy="407" rx="6" ry="4.5" transform="rotate(85 157 407)"/><ellipse cx="157" cy="432" rx="6" ry="4.5" transform="rotate(85 157 432)"/><ellipse cx="157" cy="458" rx="6" ry="4.5" transform="rotate(85 157 458)"/><ellipse cx="163" cy="480" rx="5.5" ry="4" transform="rotate(55 163 480)"/>
+      <ellipse cx="591" cy="393" rx="6" ry="4.5" transform="rotate(-85 591 393)"/><ellipse cx="591" cy="418" rx="6" ry="4.5" transform="rotate(-85 591 418)"/><ellipse cx="591" cy="443" rx="6" ry="4.5" transform="rotate(-85 591 443)"/><ellipse cx="585" cy="466" rx="5.5" ry="4" transform="rotate(-55 585 466)"/>
+    </g>
+
+    <path d="M337 72 C298 76 255 95 218 124 C202 136 198 151 211 158 C230 168 262 163 290 153 L329 132 Z" fill="url(#squid-fin)"/>
+    <path d="M411 72 C450 76 493 95 530 124 C546 136 550 151 537 158 C518 168 486 163 458 153 L419 132 Z" fill="url(#squid-fin)"/>
+    <path d="M224 137 C251 115 284 99 314 91 M524 137 C497 115 464 99 434 91" fill="none" stroke="#ffc4e3" stroke-opacity=".52" stroke-width="5" stroke-linecap="round"/>
+    <path d="M374 25 C399 45 434 73 457 106 C479 137 495 155 533 173 C548 180 559 191 568 205 C541 197 518 197 494 205 C461 193 420 187 374 196 C328 187 287 193 254 205 C230 197 207 197 180 205 C189 191 200 180 215 173 C253 155 269 137 291 106 C314 73 349 45 374 25 Z" fill="url(#squid-mantle)"/>
+    <path d="M366 44 C334 69 307 98 292 130 C286 142 298 146 308 136 C325 109 346 85 372 64 C382 56 376 39 366 44 Z" fill="url(#squid-gloss)"/>
+    <path d="M194 201 C216 195 235 196 254 203 C287 190 329 185 374 194 C419 185 461 190 494 203 C513 196 532 195 554 201" fill="none" stroke="#ffbce0" stroke-opacity=".45" stroke-width="4" stroke-linecap="round"/>
+    <g fill="#821e7b" opacity=".25"><ellipse cx="421" cy="101" rx="15" ry="10" transform="rotate(25 421 101)"/><ellipse cx="450" cy="130" rx="10" ry="7" transform="rotate(18 450 130)"/><ellipse cx="307" cy="145" rx="11" ry="7" transform="rotate(-16 307 145)"/><circle cx="401" cy="142" r="6"/></g>
+  </g>
+</svg>

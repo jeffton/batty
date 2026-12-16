@@ -110,7 +110,7 @@ test("Chromium keeps real app auth active when a different install logs out", as
           authenticated: true,
           cacheScope: new URL(route.request().url()).pathname,
           cacheExpiresAt: Date.now() + 60_000,
-          settings: { appearance: { title: "Batty", color: "neutral" } },
+          settings: { appearance: { assistantName: "Batty", color: "neutral", costume: "none" } },
           models: [],
           workspaces: [],
           auth: {},

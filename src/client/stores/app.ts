@@ -215,7 +215,12 @@ export const useAppStore = defineStore("app", {
     ) {
       if (!cachedBootstrap || !this.authenticated || !this.activeSession) return true;
       try {
-        await saveMainCache(cachedBootstrap, this.activeSession, messages, page);
+        await saveMainCache(
+          { ...cachedBootstrap, settings: this.settings },
+          this.activeSession,
+          messages,
+          page,
+        );
         if (cacheError && this.lastError === cacheError) this.lastError = undefined;
         cacheError = undefined;
         return true;
@@ -327,6 +332,11 @@ export const useAppStore = defineStore("app", {
           if (event.type === "build") {
             this.serverBuildId = event.buildId;
             void this.checkForUpdates(event.buildId);
+            return;
+          }
+          if (event.type === "appearance") {
+            this.settings.appearance = event.appearance;
+            applyAppAppearance(event.appearance);
             return;
           }
           if (event.type === "auth-attempts") {

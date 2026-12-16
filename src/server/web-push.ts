@@ -3,6 +3,8 @@ import { isWithinWorkingHours } from "@/shared/working-hours";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import * as webpush from "web-push";
+import { iconPath } from "@/shared/appearance";
+import { appBasePath } from "./app-shell";
 import { PushForeground } from "./push-foreground";
 import {
   buildAgentCompletionNotificationContent,
@@ -147,17 +149,12 @@ function isInvalidSubscriptionError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("Unsupported characters set");
 }
 
-function sessionUrl(baseUrl: string): string {
-  return baseUrl === "/" ? "/" : `${baseUrl}/`;
-}
-
 export class WebPushService {
   readonly foreground = new PushForeground();
 
   private readonly vapidKeysPath: string;
   private readonly subscriptionsPath: string;
   private readonly subject: string;
-  private readonly baseUrl: string;
   private vapidKeys?: VapidKeys;
   private subscriptionsQueue: Promise<unknown> = Promise.resolve();
 
@@ -172,7 +169,6 @@ export class WebPushService {
     this.vapidKeysPath = path.join(config.webPushDir, "vapid-keys.json");
     this.subscriptionsPath = path.join(config.webPushDir, "subscriptions.json");
     this.subject = config.webPushSubject;
-    this.baseUrl = config.baseUrl;
   }
 
   async initialize(): Promise<void> {
@@ -234,11 +230,15 @@ export class WebPushService {
       return;
     }
 
-    const content = buildAgentCompletionNotificationContent(session, this.config.pushTitle);
+    const { appearance } = this.config;
+    const icon = appBasePath(this.config.baseUrl) + iconPath(appearance, "192");
+    const content = buildAgentCompletionNotificationContent(session, appearance.assistantName);
     const payload: PushNotificationPayload = {
       ...content,
+      icon,
+      badge: icon,
       data: {
-        url: sessionUrl(this.baseUrl),
+        url: appBasePath(this.config.baseUrl),
         sessionId: session.sessionId,
         workspaceId: session.workspaceId,
       },

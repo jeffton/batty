@@ -1,4 +1,5 @@
 import path from "node:path";
+import { battyIcons } from "./scripts/batty-icons";
 import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vite-plus";
@@ -23,6 +24,7 @@ export default defineConfig({
   define: { __BATTY_BUILD_ID__: JSON.stringify(process.env.BATTY_BUILD_ID ?? "dev") },
   plugins: [
     vue(),
+    battyIcons(),
     {
       name: "build-marker",
       transformIndexHtml: () => [
@@ -39,12 +41,12 @@ export default defineConfig({
       filename: "sw.ts",
       registerType: "prompt",
       injectRegister: false,
-      includeAssets: ["favicon.png", "apple-touch-icon.png"],
       manifest: false,
       injectManifest: {
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
         globIgnores: [
           "index.html",
+          "assets/batty/*-{apple,512,maskable,sleep}.png",
           "maintenance.html",
           "assets/maintenance-*",
           "assets/logo-maintenance-*",

@@ -11,7 +11,7 @@ import type {
   ModelOption,
   WorkspaceInfo,
 } from "@/shared/types";
-import { DEFAULT_APP_COLOR, DEFAULT_APP_TITLE } from "@/shared/appearance";
+import { DEFAULT_APPEARANCE } from "@/shared/appearance";
 export type ConnectionState = "online" | "offline" | "connecting";
 export type AppActionContext = ReturnType<typeof createAppState> & Record<string, any>;
 export function createAppState() {
@@ -38,7 +38,7 @@ export function createAppState() {
     settings: {
       braveSearchConfigured: false,
       antigravityEnabled: false,
-      appearance: { title: DEFAULT_APP_TITLE, color: DEFAULT_APP_COLOR },
+      appearance: { ...DEFAULT_APPEARANCE },
     } as AppSettingsStatus,
     models: [] as ModelOption[],
     antigravityDiscoveryError: undefined as string | undefined,

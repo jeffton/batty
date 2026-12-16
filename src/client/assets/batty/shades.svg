@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 748 748" width="748" height="748" role="img" aria-label="McBatty fast wraparound sunglasses costume overlay">
+  <g id="costume-mcbatty">
+    <defs>
+      <filter id="costume-mcbatty-shadow" filterUnits="userSpaceOnUse" x="60" y="240" width="628" height="230">
+        <feGaussianBlur stdDeviation="8"/>
+      </filter>
+      <linearGradient id="costume-mcbatty-frame" x1="0.5" y1="0" x2="0.5" y2="1">
+        <stop offset="0%" stop-color="#4c566b"/>
+        <stop offset="35%" stop-color="#222834"/>
+        <stop offset="100%" stop-color="#10141c"/>
+      </linearGradient>
+      <linearGradient id="costume-mcbatty-brow-trim" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#5ce1ff" stop-opacity="0.35"/>
+        <stop offset="22%" stop-color="#9cf2ff" stop-opacity="0.95"/>
+        <stop offset="50%" stop-color="#ffffff" stop-opacity="0.95"/>
+        <stop offset="78%" stop-color="#9cf2ff" stop-opacity="0.95"/>
+        <stop offset="100%" stop-color="#5ce1ff" stop-opacity="0.35"/>
+      </linearGradient>
+      <linearGradient id="costume-mcbatty-lens" x1="0.08" y1="0.05" x2="0.92" y2="0.95">
+        <stop offset="0%" stop-color="#132036" stop-opacity="0.88"/>
+        <stop offset="32%" stop-color="#1c4a6e" stop-opacity="0.84"/>
+        <stop offset="62%" stop-color="#293166" stop-opacity="0.86"/>
+        <stop offset="100%" stop-color="#121626" stop-opacity="0.90"/>
+      </linearGradient>
+      <linearGradient id="costume-mcbatty-glint-main" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.85"/>
+        <stop offset="55%" stop-color="#a8f1ff" stop-opacity="0.42"/>
+        <stop offset="100%" stop-color="#6ce2ff" stop-opacity="0.08"/>
+      </linearGradient>
+      <linearGradient id="costume-mcbatty-glint-thin" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+        <stop offset="100%" stop-color="#ccf7ff" stop-opacity="0.28"/>
+      </linearGradient>
+      <linearGradient id="costume-mcbatty-rim-bounce" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#60dfff" stop-opacity="0.22"/>
+        <stop offset="28%" stop-color="#8cf0ff" stop-opacity="0.72"/>
+        <stop offset="50%" stop-color="#ffffff" stop-opacity="0.5"/>
+        <stop offset="72%" stop-color="#8cf0ff" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#60dfff" stop-opacity="0.22"/>
+      </linearGradient>
+      <clipPath id="costume-mcbatty-lens-clip">
+        <path d="M138 302
+                 L194 282
+                 L374 294
+                 L554 282
+                 L610 302
+                 L590 388
+                 C578 412 552 426 512 426
+                 L432 420
+                 L374 374
+                 L316 420
+                 L236 426
+                 C196 426 170 412 158 388 Z"/>
+      </clipPath>
+    </defs>
+
+    <path d="M96 300 L144 284 L196 270 L374 282 L552 270 L604 284 L652 300 L642 342 L606 346 L592 396 C578 422 550 434 510 434 L430 426 L374 382 L318 426 L238 434 C198 434 170 422 156 396 L142 346 L106 342 Z"
+          fill="#0c121c" opacity="0.27" transform="translate(0 12)" filter="url(#costume-mcbatty-shadow)"/>
+
+    <path d="M92 302 L146 286 L154 342 L104 338 C94 337 89 326 92 302 Z" fill="url(#costume-mcbatty-frame)"/>
+    <path d="M656 302 L602 286 L594 342 L644 338 C654 337 659 326 656 302 Z" fill="url(#costume-mcbatty-frame)"/>
+
+    <path d="M100 314 L138 304 L136 314 L100 322 Z" fill="#82e8ff" opacity="0.68"/>
+    <path d="M648 314 L610 304 L612 314 L648 322 Z" fill="#82e8ff" opacity="0.68"/>
+
+    <path d="M138 302
+             L194 282
+             L374 294
+             L554 282
+             L610 302
+             L590 388
+             C578 412 552 426 512 426
+             L432 420
+             L374 374
+             L316 420
+             L236 426
+             C196 426 170 412 158 388 Z"
+          fill="url(#costume-mcbatty-lens)"/>
+
+    <g clip-path="url(#costume-mcbatty-lens-clip)">
+
+      <polygon points="172,438 258,270 326,270 240,438" fill="url(#costume-mcbatty-glint-main)"/>
+
+      <polygon points="262,438 348,270 368,270 282,438" fill="url(#costume-mcbatty-glint-thin)"/>
+
+      <polygon points="444,438 530,270 572,270 486,438" fill="url(#costume-mcbatty-glint-main)" opacity="0.72"/>
+
+      <path d="M134 306 L196 286 L374 298 L552 286 L614 306 L610 324 L548 308 L374 318 L200 308 L138 324 Z"
+            fill="#9cf4ff" opacity="0.16"/>
+    </g>
+
+    <path d="M140 306 L160 387 C171 410 197 424 236 424 L315 418 L374 372 L433 418 L512 424 C551 424 577 410 588 387 L608 306"
+          fill="none" stroke="url(#costume-mcbatty-rim-bounce)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+
+    <path d="M126 298
+             L190 270
+             L374 282
+             L558 270
+             L622 298
+             L612 318
+             L552 294
+             L374 306
+             L196 294
+             L136 318 Z"
+          fill="url(#costume-mcbatty-frame)"/>
+
+    <path d="M350 388 L374 366 L398 388 L392 396 L374 380 L356 396 Z" fill="#181e29"/>
+    <path d="M356 388 L374 372 L392 388" fill="none" stroke="#7de8ff" stroke-opacity="0.52" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path d="M138 296 L192 275 L374 287 L556 275 L610 296"
+          fill="none" stroke="url(#costume-mcbatty-brow-trim)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

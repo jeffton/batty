@@ -31,6 +31,12 @@ Main chat submissions use the default model and thinking level selected in Setti
 
 `baseUrl` is a path prefix, not a hostname or public origin; `/` serves Batty at the root. The hostname and HTTPS origin come from hosting/proxy configuration and request headers.
 
+### Assistant identity
+
+**Settings → Assistant** controls the name, costume and color for one installation. `assistantName` names the page, installed web app and push sender. The first startup migrates a custom `appTitle`, otherwise the old `pushTitle`, and removes both legacy fields. The owner API uses `settings.appearance` with independent `assistantName`, `color` and `costume` patches; `settings.push-title` is removed. Stored `appColor` and `appCostume` are independent of the name.
+
+The manifest keeps the installation’s start URL as its ID. [Chrome may request approval](https://developer.chrome.com/blog/improvements-to-web-app-updates) for a name or icon change. On [iOS and iPadOS](https://web.dev/learn/pwa/update#safari_on_ios_ipados_and_android_browsers), add the web app to the Home Screen again to pick up the new name and icon.
+
 ### Working hours
 
 Set optional global `workingHours` in `<data-root>/.batty/options.json`:

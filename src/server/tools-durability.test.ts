@@ -20,6 +20,7 @@ import { persistentBashOperations } from "./durable-bash";
 import { stateDirPath } from "./options";
 import { piShellToolNameForPlatform } from "../shared/pi-tools";
 import { createToolsTestFixture } from "./tools-test-fixture";
+import * as webSearch from "./web-search";
 
 const shellName = piShellToolNameForPlatform(process.platform);
 const { fixture, cleanups } = createToolsTestFixture();
@@ -367,6 +368,12 @@ describe("durable tool bridge", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     });
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const search = vi
+      .spyOn(webSearch, "runWebSearch")
+      .mockImplementation((options, signal) =>
+        webSearch.runWebSearchForTests(options, signal, { allowPrivateOrigins: [url] }),
+      );
+    cleanups.push(async () => search.mockRestore());
     const code = `return (await tools.web_search({action:"content",url:"${url}"})).content;`;
     faux.setResponses([
       fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),

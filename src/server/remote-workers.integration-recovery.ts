@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { context } from "./runtime";
+import { remoteDeliveryFileName } from "./remote-workers";
 import {
   test,
   storageRoot,
@@ -161,7 +162,7 @@ export function registerRemoteWorkerRecoveryTests() {
         origin.config.battyDir,
         ".batty",
         "remote-deliveries",
-        `${peer.id}-${session}.json`,
+        remoteDeliveryFileName(peer.id, session),
       );
       const checkpoint = async () =>
         JSON.parse(await readFile(checkpointPath, "utf8")) as { after: string };
@@ -291,7 +292,7 @@ export function registerRemoteWorkerRecoveryTests() {
         origin.config.battyDir,
         ".batty",
         "remote-deliveries",
-        `${peer.id}-${nativeId}.json`,
+        remoteDeliveryFileName(peer.id, nativeId),
       );
       await origin.close();
 

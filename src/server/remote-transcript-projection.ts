@@ -1,9 +1,13 @@
 import type { NodeMessage } from "../shared/node-api";
 import type { UiMessage } from "../shared/types";
 
+export function isValidPeerSessionId(value: unknown): value is string {
+  return typeof value === "string" && /^\d+$/.test(value);
+}
+
 export const remoteSessionId = (node: string, session: string) => `remote:${node}:${session}`;
 export function parseRemoteSession(id: string) {
-  const match = /^remote:([a-zA-Z0-9_-]+):(\d+)$/.exec(id);
+  const match = /^remote:([A-Za-z0-9_-][A-Za-z0-9._-]*):(\d+)$/.exec(id);
   return match ? { node: match[1]!, session: match[2]! } : undefined;
 }
 

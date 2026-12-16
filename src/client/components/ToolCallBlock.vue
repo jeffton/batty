@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { imageViewerUrl } from "@/client/lib/file-preview";
 import { PanelRightOpen } from "@lucide/vue";
 import { computed, ref } from "vue";
 import CodeBlock from "@/client/components/CodeBlock.vue";
@@ -60,7 +61,9 @@ function readString(key: string): string | undefined {
 }
 
 function imageUrl(block: Extract<UiContentBlock, { type: "image" }>): string {
-  return block.url ?? `data:${block.mimeType};base64,${block.data ?? ""}`;
+  return block.url && block.previewUrl
+    ? imageViewerUrl(block, block.url)
+    : (block.url ?? `data:${block.mimeType};base64,${block.data ?? ""}`);
 }
 
 const pathValue = computed(() => readString("path"));

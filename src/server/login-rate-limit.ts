@@ -1,6 +1,5 @@
 export interface LoginRateLimiter {
-  isLimited(key: string, now?: number): boolean;
-  recordFailure(key: string, now?: number): void;
+  consume(key: string, now?: number): boolean;
   reset(key: string): void;
 }
 
@@ -35,11 +34,13 @@ export function createLoginRateLimiter(maxAttempts = 5, windowMs = 60_000): Logi
   }
 
   return {
-    isLimited(key, now = Date.now()) {
-      return recentAttempts(key, now).length >= maxAttempts;
-    },
-    recordFailure(key, now = Date.now()) {
-      attemptsByKey.set(key, [...recentAttempts(key, now), now]);
+    consume(key, now = Date.now()) {
+      const recent = recentAttempts(key, now);
+      if (recent.length >= maxAttempts) {
+        return false;
+      }
+      attemptsByKey.set(key, [...recent, now]);
+      return true;
     },
     reset(key) {
       attemptsByKey.delete(key);

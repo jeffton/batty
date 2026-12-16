@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, expect, it } from "vite-plus/test";
 import { stateDirPath } from "./options";
 import { RemoteAccess } from "./remote-access";
+import { parseRemoteSession, remoteSessionId } from "./remote-transcript-projection";
 
 const directories: string[] = [];
 
@@ -117,6 +118,76 @@ it.each(["", "../remote", "two words", "a/b", ".", "-start"])(
     await expect(
       access.addConnection({ id, label: "Test", url: "https://example.com", token: "token" }),
     ).rejects.toThrow("ID");
+  },
+);
+
+it("keeps a legacy path-safe peer identity across pairing, restart and remote session lookup", async () => {
+  const { directory, access } = await fixture();
+  const invitation = await access.issueInvitation();
+  const peerId = "_office.work-1";
+  const peerGrant = crypto.randomUUID();
+  const peerToken = crypto.randomBytes(32).toString("base64url");
+  const localToken = crypto.randomBytes(32).toString("base64url");
+  const identity = await access.claimInvitation(invitation.token, {
+    instanceId: peerId,
+    name: "Office",
+    localGrantId: peerGrant,
+    localToken: peerToken,
+    remoteToken: localToken,
+  });
+  const reopened = await RemoteAccess.open(directory);
+  await reopened.updateIdentity(peerId, { instanceId: peerId, grantId: peerGrant });
+  expect(reopened.authenticate(localToken)?.id).toBe(identity.grantId);
+  expect(parseRemoteSession(remoteSessionId(peerId, "42"))).toEqual({
+    node: peerId,
+    session: "42",
+  });
+});
+
+it.each(["", ".", "..", "../escape", "a/b", "a\\b", "two words", "peer:host"])(
+  "rejects unsafe instanceId %j across pairing, identity update, and connection validation",
+  async (instanceId) => {
+    const { access } = await fixture();
+    const invitation = await access.issueInvitation();
+    const validToken = crypto.randomBytes(32).toString("base64url");
+    await expect(
+      access.claimInvitation(invitation.token, {
+        instanceId,
+        name: "Peer",
+        localGrantId: crypto.randomUUID(),
+        localToken: validToken,
+        remoteToken: validToken,
+      }),
+    ).rejects.toThrow("Invalid pairing claim");
+
+    await access.beginPairing("https://example.com/", "invite-token");
+    await expect(
+      access.completePairing("https://example.com/", "invite-token", {
+        instanceId,
+        name: "Peer",
+        grantId: crypto.randomUUID(),
+      }),
+    ).rejects.toThrow("Invalid remote identity");
+
+    await expect(
+      access.addConnection({
+        id: "valid-conn",
+        label: "Valid",
+        url: "https://example.com/",
+        token: "token",
+        instanceId,
+      }),
+    ).rejects.toThrow("Invalid remote installation ID");
+
+    await access.addConnection({
+      id: "valid-conn",
+      label: "Valid",
+      url: "https://example.com/",
+      token: "token",
+    });
+    await expect(
+      access.updateIdentity("valid-conn", { instanceId, grantId: "grant-1" }),
+    ).rejects.toThrow();
   },
 );
 

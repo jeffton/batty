@@ -3,7 +3,7 @@ import { snapshotWorkerFiles, workerFileMetadata } from "./worker-files";
 import { RpcError, type RpcContext, type RpcReply } from "../shared/rpc";
 import { createNodeRpcHandler, workerBody } from "./node-rpc";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -32,6 +32,7 @@ import { describePresentation } from "./message-presentation";
 import { RemotePeerTranscript } from "./remote-peer-transcript";
 import {
   isOriginDelivery,
+  isValidPeerSessionId,
   parseRemoteSession,
   remoteSessionId,
 } from "./remote-transcript-projection";
@@ -49,6 +50,12 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 
 export { parseRemoteSession, remoteSessionId } from "./remote-transcript-projection";
 export type RemoteWorkerSummary = NodeWorkerSummary;
+
+export function remoteDeliveryFileName(node: string, session: string): string {
+  return `${createHash("sha256")
+    .update(JSON.stringify([node, session]))
+    .digest("hex")}.json`;
+}
 
 function qualifiedWorker(node: string, { originRequestId: _origin, ...worker }: NodeCatalogWorker) {
   return {
@@ -187,7 +194,10 @@ export class RemoteWorkers {
       const worker = JSON.parse(
         await fs.readFile(path.join(deliveryDirectory, name), "utf8"),
       ) as WorkerStatus;
-      remotes.workers.set(remoteSessionId(worker.node, worker.session), worker);
+      const id = remoteSessionId(worker.node, worker.session);
+      if (!remotes.workers.has(id) || name === remotes.deliveryFileName(worker)) {
+        remotes.workers.set(id, worker);
+      }
     }
     return remotes;
   }
@@ -211,6 +221,7 @@ export class RemoteWorkers {
           this.changes.emit("catalog", node);
           await this.recoverSessions(node, controller.signal);
           for (const summary of workers) {
+            if (!isValidPeerSessionId(summary?.sessionId)) continue;
             const id = remoteSessionId(node, summary.sessionId);
             const worker = this.workers.get(id) ?? { node, session: summary.sessionId, summary };
             const changed = JSON.stringify(worker.summary) !== JSON.stringify(summary);
@@ -264,7 +275,7 @@ export class RemoteWorkers {
         if (assignment.session !== undefined || session === undefined) continue;
         if (session === null)
           this.assignments.delete(assignmentKey(assignment.node, assignment.requestId));
-        else assignment.session = session;
+        else if (isValidPeerSessionId(session)) assignment.session = session;
       }
       await this.saveAssignments();
     });
@@ -388,10 +399,10 @@ export class RemoteWorkers {
   }
   async bindOrigin(node: string, instanceId: string) {
     await this.persist(async () => {
-      const previous = this.origins[node];
+      const previous = Object.hasOwn(this.origins, node) ? this.origins[node] : undefined;
       if (previous && previous !== instanceId)
         throw new Error("A remote ID with saved history cannot be reused for another installation");
-      this.origins[node] = instanceId;
+      this.origins = { ...this.origins, [node]: instanceId };
       await this.saveAssignments();
     });
   }
@@ -703,15 +714,20 @@ export class RemoteWorkers {
     );
     const text = (result.output as Array<{ text: string }>).map((part) => part.text).join("\n");
     if (result.isError) throw new Error(text);
-    const origin = result.details?.originRequestId;
+    if (!result.details?.assignmentId || !result.details.originRequestId)
+      throw new RpcError("FORBIDDEN", "Worker assignment belongs to another origin");
+    const origin = result.details.originRequestId;
+    const assignment = this.assignments.get(assignmentKey(node, origin));
     const owned =
-      origin !== undefined &&
-      this.assignments.get(assignmentKey(node, origin))?.parentId === api.conversationId;
+      assignment !== undefined &&
+      assignment.parentId === api.conversationId &&
+      assignment.session === session &&
+      assignment.grantId === this.connection(node).grantId;
     if (!isMain && !owned)
       throw new Error(`Await requires a remote child of this session: ${sessionId}`);
     const target: RemoteAwaitTarget = {
       node,
-      assignmentId: result.details!.assignmentId,
+      assignmentId: result.details.assignmentId,
       sessionId,
       owned: isMain || owned,
       ...(owned ? { originRequestId: origin } : {}),
@@ -788,7 +804,12 @@ export class RemoteWorkers {
       presentation?: NodePresentation;
     };
     const assignment = this.assignments.get(assignmentKey(worker.node, origin.requestId));
-    if (!assignment || assignment.grantId !== origin.grantId) return;
+    if (
+      !assignment ||
+      assignment.grantId !== origin.grantId ||
+      assignment.session !== worker.session
+    )
+      return;
     const imported = await this.files.importPresentation(worker.node, presentation);
     const parent = await this.runtime.harness.conversation(
       assignment.parentId as ConversationId,
@@ -833,10 +854,13 @@ export class RemoteWorkers {
   private deliveryDirectory() {
     return path.join(path.dirname(this.directory), "remote-deliveries");
   }
+  private deliveryFileName(worker: Pick<WorkerStatus, "node" | "session">) {
+    return remoteDeliveryFileName(worker.node, worker.session);
+  }
   private persistDelivery(worker: WorkerStatus, after?: string) {
     return this.persist(async () => {
       await this.write(
-        `${worker.node}-${worker.session}.json`,
+        this.deliveryFileName(worker),
         { ...worker, after: after ?? worker.after },
         this.deliveryDirectory(),
       );
@@ -856,7 +880,15 @@ export class RemoteWorkers {
     return this.write("assignments.json", index);
   }
   private async write(name: string, value: unknown, directory = this.directory) {
-    const target = path.join(directory, name);
+    const base = path.resolve(directory);
+    const target = path.resolve(base, name);
+    if (
+      path.dirname(target) !== base ||
+      path.basename(target) !== name ||
+      name === "." ||
+      name === ".."
+    )
+      throw new Error(`Invalid storage file name: ${name}`);
     const temporary = `${target}.${randomUUID()}.tmp`;
     await fs.writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
     await fs.rename(temporary, target);

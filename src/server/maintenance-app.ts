@@ -53,7 +53,7 @@ export async function createMaintenanceApp(
   await app.register(cookie);
 
   const prefix = "/api/maintenance";
-  const isOwner = (token?: string) => verifyAuthToken(config.authSecret, token);
+  const isOwner = (token?: string) => verifyAuthToken(config.authSecret, token, root);
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     reply.header("X-Content-Type-Options", "nosniff");

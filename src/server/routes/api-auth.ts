@@ -19,12 +19,16 @@ const publicApis = new Set([
 
 export function registerApiAuth(
   app: FastifyInstance,
-  config: { authSecret: string; cookieName: string },
+  config: { authSecret: string; cookieName: string; battyDir?: string },
   authenticateNode: (request: FastifyRequest, reply: FastifyReply) => FastifyReply | undefined,
 ) {
   app.decorateRequest("auth", false);
   app.addHook("onRequest", async (request, reply) => {
-    request.auth = verifyAuthToken(config.authSecret, request.cookies[config.cookieName]);
+    request.auth = verifyAuthToken(
+      config.authSecret,
+      request.cookies[config.cookieName],
+      config.battyDir,
+    );
     const route = request.routeOptions.url;
     if (!route?.startsWith("/api/")) return;
     reply.header("Cache-Control", "no-store");

@@ -22,6 +22,27 @@ import type {
 
 type LocalPresentation = NodePresentation & { historical?: true };
 
+export interface ExportedFileKey {
+  workspaceId: string;
+  sessionId: string;
+  toolCallId: string;
+  fileId: string;
+}
+
+export function exportedFileKey(file: Pick<NodeFile, "downloadUrl">): ExportedFileKey | undefined {
+  if (!URL.canParse(file.downloadUrl, "http://batty.invalid")) return undefined;
+  const pathname = new URL(file.downloadUrl, "http://batty.invalid").pathname;
+  const match = /\/api\/sent-files\/([\w.-]+)\/([\w.-]+)\/([\w.-]+)\/([\w.-]+)$/.exec(pathname);
+  if (!match) return undefined;
+  const [, workspaceId, sessionId, toolCallId, fileId] = match;
+  return {
+    workspaceId: workspaceId!,
+    sessionId: sessionId!,
+    toolCallId: toolCallId!,
+    fileId: fileId!,
+  };
+}
+
 function nodePresentation(presentation?: LocalPresentation): NodePresentation | undefined {
   if (!presentation || presentation.historical) return undefined;
   const { sentFiles, importErrors } = presentation;
@@ -77,6 +98,7 @@ async function exportFile(
 export async function exportNodePresentation(
   config: ExportConfig,
   presentation?: LocalPresentation,
+  onExport?: (file: NodeFile) => void,
 ) {
   const selected = nodePresentation(presentation);
   if (!selected?.sentFiles?.length) return selected;
@@ -90,8 +112,12 @@ export async function exportNodePresentation(
       }
     }),
   );
+  const sentFiles = exports.flatMap((item) => (item.file ? [item.file] : []));
+  if (onExport) {
+    for (const file of sentFiles) onExport(file);
+  }
   return nodePresentation({
-    sentFiles: exports.flatMap((item) => (item.file ? [item.file] : [])),
+    sentFiles,
     importErrors: [
       ...(selected.importErrors ?? []),
       ...exports.flatMap((item) => (item.error ? [item.error] : [])),
@@ -284,18 +310,32 @@ function nodeMessage(message: UiMessage | NodeMessage, fromWire: boolean): NodeM
 async function exportMessagePresentation(
   config: ExportConfig,
   message: NodeMessage,
+  onExport?: (file: NodeFile) => void,
+  grantId?: string,
 ): Promise<NodeMessage> {
   if (message.role === "assistant") {
-    return { ...message, presentation: await exportNodePresentation(config, message.presentation) };
+    return {
+      ...message,
+      presentation: await exportNodePresentation(config, message.presentation, onExport),
+    };
   }
   if (message.role !== "custom" || !message.data) return message;
-  const { presentation, runtimePresentation } = message.data;
+  const { assignment, presentation, runtimePresentation, inputFiles, ...data } = message.data;
+  const origin = assignment as { grantId?: string } | undefined;
+  if (grantId !== undefined && origin && origin.grantId !== grantId) return { ...message, data };
+  if (onExport && Array.isArray(inputFiles)) {
+    for (const file of inputFiles as NodeFile[]) onExport(file);
+  }
   if (presentation)
     return {
       ...message,
       data: {
         ...message.data,
-        presentation: await exportNodePresentation(config, presentation as NodePresentation),
+        presentation: await exportNodePresentation(
+          config,
+          presentation as NodePresentation,
+          onExport,
+        ),
       },
     };
   if (runtimePresentation)
@@ -306,6 +346,7 @@ async function exportMessagePresentation(
         runtimePresentation: await exportNodePresentation(
           config,
           runtimePresentation as NodePresentation,
+          onExport,
         ),
       },
     };
@@ -317,12 +358,14 @@ type NodeState = Extract<NodeSessionEvent, { type: "reset" }>["state"];
 export async function exportNodeState(
   config: ExportConfig,
   state: SessionState,
+  onExport?: (file: NodeFile) => void,
+  grantId?: string,
 ): Promise<NodeState> {
   return {
     ...state,
     queuedPrompts: nodeQueuedPrompts(state.queuedPrompts),
     messages: await Promise.all(
-      state.messages.map((message) => exportNodeMessage(config, message)),
+      state.messages.map((message) => exportNodeMessage(config, message, onExport, grantId)),
     ),
     activeAssistant: state.activeAssistant && nodeAssistant(state.activeAssistant, "active"),
     activeTools: state.activeTools.map(nodeTool),
@@ -332,14 +375,21 @@ export async function exportNodeState(
 export async function exportNodeSessionEvent(
   config: ExportConfig,
   source: ServerEvent,
+  onExport?: (file: NodeFile) => void,
+  grantId?: string,
 ): Promise<NodeSessionEvent | undefined> {
   return source.type === "reset"
-    ? { ...source, state: await exportNodeState(config, source.state) }
+    ? { ...source, state: await exportNodeState(config, source.state, onExport, grantId) }
     : nodeSessionEvent(source);
 }
 
-export function exportNodeMessage(config: ExportConfig, message: UiMessage) {
-  return exportMessagePresentation(config, nodeMessage(message, false));
+export function exportNodeMessage(
+  config: ExportConfig,
+  message: UiMessage,
+  onExport?: (file: NodeFile) => void,
+  grantId?: string,
+) {
+  return exportMessagePresentation(config, nodeMessage(message, false), onExport, grantId);
 }
 
 export function nodeSessionEvent(

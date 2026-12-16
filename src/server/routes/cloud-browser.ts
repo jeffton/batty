@@ -9,6 +9,7 @@ import type { BrowserService } from "../browser-service";
 import { CloudBrowserSocketCommandSchema } from "../browser-schemas";
 import { CloudBrowserStreams } from "../cloud-browser-stream";
 import { createCloudBrowserSocketWriter } from "../cloud-browser-events";
+import { authTokenExpiresAt, onAuthTokenLogout } from "../auth";
 
 type ScrollCommand = Extract<CloudBrowserControl, { action: "scroll" }>;
 
@@ -16,6 +17,7 @@ export async function registerCloudBrowserRoutes(
   app: FastifyInstance,
   browser: BrowserService,
   baseUrl: string,
+  auth?: { authSecret: string; cookieName: string; battyDir: string },
 ): Promise<() => Promise<void>> {
   const sharedServer = app.hasDecorator("websocketServer") ? app.websocketServer : undefined;
   if (!sharedServer)
@@ -58,12 +60,25 @@ export async function registerCloudBrowserRoutes(
         const origin = new URL(baseUrl, `${request.protocol}://${request.host}`).origin;
         if (request.headers.origin !== origin)
           return reply.code(403).send({ error: "Same-origin browser control required." });
-        // Ordinary onRequest auth runs before upgrade; expiry must also reject before upgrade.
         await browser.cloudTarget(request.params.browserId);
+        if (
+          auth &&
+          authTokenExpiresAt(auth.authSecret, request.cookies[auth.cookieName], auth.battyDir) ===
+            undefined
+        )
+          return reply.code(401).send({ error: "Authentication required" });
         controlRequests.add(request.raw);
       },
     },
     (socket, request) => {
+      const token = auth ? request.cookies[auth.cookieName] : undefined;
+      const expiresAt = auth
+        ? authTokenExpiresAt(auth.authSecret, token, auth.battyDir)
+        : Date.now() + 10 * 60_000;
+      if (expiresAt === undefined) {
+        socket.close(1001, "Authentication required");
+        return;
+      }
       const writer = createCloudBrowserSocketWriter(socket);
       let closed = false;
       let unsubscribe: (() => void) | undefined;
@@ -143,6 +158,7 @@ export async function registerCloudBrowserRoutes(
         }
       };
       socket.on("message", (data, isBinary) => {
+        if (closed) return;
         try {
           if (isBinary) throw new Error("Browser commands must be JSON text.");
           const parsed: unknown = JSON.parse(data.toString());
@@ -213,24 +229,34 @@ export async function registerCloudBrowserRoutes(
         alive = false;
         socket.ping();
       }, 15_000);
-      // A fresh upgrade rechecks the ordinary Batty authentication cookie after logout/expiry.
-      const reauthenticate = setTimeout(
-        () => socket.close(1001, "Authentication revalidation"),
-        10 * 60_000,
-      );
-      heartbeat.unref();
-      reauthenticate.unref();
-      socket.on("close", () => {
+      const cleanup = () => {
+        if (closed) return;
         closed = true;
         pendingScroll.length = 0;
         fenceRequestId = undefined;
         writer.close();
         unsubscribe?.();
+        stopLogout?.();
         // The input loop repeats this after any in-flight start has completed.
         void releaseTouch();
         clearInterval(heartbeat);
         clearTimeout(reauthenticate);
-      });
+      };
+      const close = (reason: string) => {
+        cleanup();
+        socket.close(1001, reason);
+      };
+      const stopLogout =
+        auth && token
+          ? onAuthTokenLogout(auth.authSecret, token, () => close("Signed out"))
+          : undefined;
+      const reauthenticate = setTimeout(
+        () => close("Authentication revalidation"),
+        Math.min(expiresAt - Date.now(), 10 * 60_000),
+      );
+      heartbeat.unref();
+      reauthenticate.unref();
+      socket.on("close", cleanup);
       socket.on("error", (error) => {
         request.log.warn({ err: error }, "Cloud browser socket failed");
         socket.terminate();

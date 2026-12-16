@@ -223,8 +223,8 @@ test("inspect exposes a faulted assignment's concrete error without hiding its p
   });
 });
 
-test.each(["grant", "other"])(
-  "remote assignment joins receive the concrete faulted error and only their own origin (%s)",
+test.each(["grant", "other", undefined])(
+  "remote assignment joins receive the concrete faulted error only for their own origin (%s)",
   async (grantId) => {
     const connection = { id: "mac", instanceId: "peer", localGrantId: "grant" };
     const handler = createNodeRpcHandler(
@@ -234,7 +234,7 @@ test.each(["grant", "other"])(
           harness: {
             getTask: async () => ({
               kind: "batty.delivery",
-              input: { remoteAssignment: { grantId, requestId: "tool:1:42" } },
+              input: grantId ? { remoteAssignment: { grantId, requestId: "tool:1:42" } } : {},
               state: {
                 status: "terminal",
                 outcome: { status: "faulted", error: { message: "remote preparation exploded" } },
@@ -246,11 +246,19 @@ test.each(["grant", "other"])(
       } as never,
       connection as never,
     );
-    const result = await handler("node.assignment", { assignmentId: "34" }, {
-      signal: new AbortController().signal,
-    } as never);
-    expect(result.value).toMatchObject({ status: "faulted", text: "remote preparation exploded" });
-    if (grantId === "grant") expect(result.value).toHaveProperty("originRequestId", "tool:1:42");
-    else expect(result.value).not.toHaveProperty("originRequestId");
+    const call = () =>
+      handler("node.assignment", { assignmentId: "34" }, {
+        signal: new AbortController().signal,
+      } as never);
+    if (grantId === "grant") {
+      const result = await call();
+      expect(result.value).toMatchObject({
+        originRequestId: "tool:1:42",
+        status: "faulted",
+        text: "remote preparation exploded",
+      });
+    } else {
+      await expect(call()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
   },
 );

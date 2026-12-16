@@ -40,6 +40,12 @@ interface PendingPairing {
   claim: PairingClaim;
 }
 
+const INSTANCE_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+
+export function isValidInstanceId(value: unknown): value is string {
+  return typeof value === "string" && INSTANCE_ID_PATTERN.test(value);
+}
+
 function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
@@ -164,7 +170,7 @@ export class RemoteAccess {
   ): Promise<{ instanceId: string; name: string; grantId: string }> {
     return this.mutate((state) => {
       if (
-        !claim.instanceId?.trim() ||
+        !isValidInstanceId(claim.instanceId) ||
         !claim.name?.trim() ||
         !claim.localGrantId?.trim() ||
         !/^[A-Za-z0-9_-]{43}$/.test(claim.localToken) ||
@@ -228,7 +234,11 @@ export class RemoteAccess {
         (pairing) => pairing.url === url && pairing.invitationHash === invitationHash,
       );
       if (!pending) throw new Error("No pending pairing claim");
-      if (!identity.instanceId?.trim() || !identity.name?.trim() || !identity.grantId?.trim())
+      if (
+        !isValidInstanceId(identity.instanceId) ||
+        !identity.name?.trim() ||
+        !identity.grantId?.trim()
+      )
         throw new Error("Invalid remote identity");
       if (state.connections.some((connection) => connection.instanceId === identity.instanceId))
         throw new Error("This remote instance is already connected");
@@ -332,7 +342,7 @@ export class RemoteAccess {
     return this.mutate((state) => {
       const connection = state.connections.find((entry) => entry.id === id);
       if (!connection) throw new Error(`Unknown remote instance: ${id}`);
-      if (!identity.instanceId.trim() || !identity.grantId.trim())
+      if (!isValidInstanceId(identity.instanceId) || !identity.grantId.trim())
         throw new Error("Remote identity and grant ID are required");
       if (connection.instanceId && connection.instanceId !== identity.instanceId)
         throw new Error("Remote installation identity changed");
@@ -350,6 +360,8 @@ export class RemoteAccess {
       throw new Error("Unknown remote transport");
     if (connection.reverseDial !== undefined && typeof connection.reverseDial !== "boolean")
       throw new Error("Reverse connection setting must be a boolean");
+    if (connection.instanceId !== undefined && !isValidInstanceId(connection.instanceId))
+      throw new Error("Invalid remote installation ID");
     if (connection.instanceId === state.instanceId)
       throw new Error("Cannot connect a Batty instance to itself");
     if (

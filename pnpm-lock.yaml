@@ -315,6 +315,9 @@ importers:
       typebox:
         specifier: 1.4.9
         version: 1.4.9
+      undici:
+        specifier: 8.14.1
+        version: 8.14.1
       unpdf:
         specifier: 3.1.0
         version: 3.1.0

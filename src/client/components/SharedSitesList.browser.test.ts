@@ -1,5 +1,6 @@
 // @vitest-environment node
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import fastify from "fastify";
@@ -31,7 +32,13 @@ test("sandboxed nested site previews call functions and reject stale-document re
   });
   await fs.writeFile(
     path.join(site.directory, "index.html"),
-    `<img src="photo.svg" alt="Fixture image"><script src="${prefix}/site-runtime.js"></script><button onclick="batty.call('echo', {message: 'blue animal'}).then(value => document.querySelector('output').textContent = value.message).catch(error => document.querySelector('output').textContent = error.message)">Generate</button><button onclick="batty.call('delay', {message: document.body.dataset.message, ms: Number(document.body.dataset.ms)}).then(value => document.querySelector('output').textContent = value)">Delayed</button><output></output>`,
+    `<img src="photo.svg" alt="Fixture image"><script src="${prefix}/site-runtime.js"></script><button onclick="batty.call('echo', {message: 'blue animal'}).then(value => document.querySelector('output').textContent = value.message).catch(error => document.querySelector('output').textContent = error.message)">Generate</button><button onclick="batty.call('delay', {message: document.body.dataset.message, ms: Number(document.body.dataset.ms)}).then(value => document.querySelector('output').textContent = value)">Delayed</button><output></output><a href="next.html">Next page</a>`,
+  );
+  await fs.writeFile(
+    path.join(site.directory, "next.html"),
+    `<output></output><script src="${prefix}/site-runtime.js"></script><script>
+      batty.call("echo", { message: "next page" }).then(value => document.querySelector("output").textContent = value.message);
+    </script><a href="./">Home</a>`,
   );
   await fs.writeFile(
     path.join(site.directory, "photo.svg"),
@@ -65,6 +72,10 @@ test("sandboxed nested site previews call functions and reject stale-document re
         },
         [`${prefix}/sites`]: { target: backendUrl, rewrite: (url) => url.slice(prefix.length) },
         [`${prefix}/site-preview`]: {
+          target: backendUrl,
+          rewrite: (url) => url.slice(prefix.length),
+        },
+        [`${prefix}/site-popover`]: {
           target: backendUrl,
           rewrite: (url) => url.slice(prefix.length),
         },
@@ -114,9 +125,11 @@ test("sandboxed nested site previews call functions and reject stale-document re
       .frames()
       .find((frame) => frame.parentFrame() !== null)!
       .url();
-    expect(new URL(frameUrl).pathname).toBe(site.browserUrl);
+    const previewSrc = (await page.locator("iframe").getAttribute("src"))!;
+    const privateToken = site.browserUrl.split("/").at(-2);
+    expect(new URL(frameUrl).pathname).toBe(previewSrc.replace("/entry/", `/${privateToken}/`));
     const imageUrl = await frame.getByAltText("Fixture image").getAttribute("src");
-    expect(new URL(imageUrl!, frameUrl).pathname).toBe(`${site.browserUrl}photo.svg`);
+    expect(new URL(imageUrl!, frameUrl).pathname).toBe(`${new URL(frameUrl).pathname}photo.svg`);
 
     const share = page.getByRole("button", { name: "Share site" });
     await share.click();
@@ -142,6 +155,10 @@ test("sandboxed nested site previews call functions and reject stale-document re
       .poll(() => frame.locator("output").textContent(), { timeout: 10000 })
       .toBe("BLUE ANIMAL");
     expect(await page.locator("iframe").getAttribute("sandbox")).not.toContain("allow-same-origin");
+    await frame.getByRole("link", { name: "Next page" }).click();
+    await expect.poll(() => frame.locator("output").textContent()).toBe("NEXT PAGE");
+    await frame.getByRole("link", { name: "Home" }).click();
+    await frame.getByRole("button", { name: "Generate" }).waitFor();
     await registerSiteFunction(sitesDir, site.descriptor.id, "delay", {
       code: "const input = await tools.input(); const end = Date.now() + input.ms; while(Date.now() < end) {} return input.message;",
     });
@@ -151,7 +168,8 @@ test("sandboxed nested site previews call functions and reject stale-document re
         (candidate) => candidate.parentFrame() !== null && candidate.url().includes(marker),
       );
       await page.locator("iframe").evaluate((element, value) => {
-        (element as HTMLIFrameElement).src += `&${value}`;
+        (element as HTMLIFrameElement).src =
+          `${element.getAttribute("src")!.split("?")[0]}?${value}`;
       }, marker);
       await navigation;
       await frame.getByRole("button", { name: "Generate" }).waitFor();
@@ -175,6 +193,64 @@ test("sandboxed nested site previews call functions and reject stale-document re
     await expect
       .poll(() => frame.locator("output").textContent(), { timeout: 5000 })
       .toBe("new-document");
+
+    const externalReferrers: Array<string | undefined> = [];
+    const externalServer = http.createServer((request, response) => {
+      externalReferrers.push(request.headers.referer);
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(
+        `<!doctype html><output id="bridge">unconnected</output><script>
+          addEventListener("message", event => {
+            if (event.ports.length || event.data?.nonce) document.querySelector("output").textContent = "unexpected credentials";
+          });
+        </script><script src="${new URL(`${prefix}/site-runtime.js`, origin).href}"></script><script>
+          batty.call("echo", { message: "external" }).then(() => {
+            document.querySelector("output").textContent = "unexpected backend access";
+          }, () => {
+            document.querySelector("output").textContent = "no backend";
+          });
+        </script>`,
+      );
+    });
+    await new Promise<void>((resolve) => externalServer.listen(0, "127.0.0.1", resolve));
+    const externalPort = (externalServer.address() as { port: number }).port;
+    const externalUrl = `http://127.0.0.1:${externalPort}/evil`;
+    try {
+      const externalNavigation = page.waitForEvent(
+        "framenavigated",
+        (candidate) => candidate.parentFrame() !== null && candidate.url() === externalUrl,
+      );
+      await frame.locator("body").evaluate((_el, targetUrl) => {
+        window.location.href = targetUrl;
+      }, externalUrl);
+      await externalNavigation;
+      await expect.poll(() => frame.locator("#bridge").textContent()).toBe("no backend");
+      expect(externalReferrers).toEqual([undefined]);
+
+      const close = page.getByRole("button", { name: "Close site", exact: true });
+      const open = page.getByRole("button", { name: "Open site", exact: true });
+      await close.click();
+      await setSitePublic(sitesDir, baseUrl, site.descriptor.id, true);
+      await page.route(
+        "**/site-popover/*/*/entry/",
+        (route) => route.fulfill({ status: 302, headers: { location: externalUrl } }),
+        { times: 1 },
+      );
+      await open.click();
+      await expect.poll(() => frame.locator("#bridge").textContent()).toBe("no backend");
+      expect(externalReferrers).toEqual([undefined, undefined]);
+
+      await close.click();
+      await open.click();
+      expect(await page.locator("iframe").getAttribute("src")).not.toBe(previewSrc);
+      await frame.getByRole("button", { name: "Generate" }).click();
+      await expect.poll(() => frame.locator("output").textContent()).toBe("BLUE ANIMAL");
+    } finally {
+      await new Promise<void>((resolve) => {
+        externalServer.close(() => resolve());
+        externalServer.closeAllConnections();
+      });
+    }
   } finally {
     await browser.close();
     await closeBrowserFixtureServer(server);

@@ -61,7 +61,10 @@ test.each(["/", "/batty", "/nested/app"])(
         expect(popover.attributes("subtitle")).toBeUndefined();
         popover.vm.$emit("toggle", { newState: "open" });
         await wrapper.vm.$nextTick();
-        expect(wrapper.get("iframe").attributes("src")).toBe(`${url}?batty_preview=1`);
+        const src = wrapper.get("iframe").attributes("src")!;
+        const previewPrefix = `${prefix}/site-popover/${site.id}/`;
+        expect(src.startsWith(previewPrefix)).toBe(true);
+        expect(src.slice(previewPrefix.length)).toMatch(/^[a-f0-9]{32}\/entry\/$/);
         wrapper.getComponent({ name: "BasePopover" }).vm.$emit("toggle", { newState: "open" });
         await wrapper.vm.$nextTick();
         await wrapper.get(".site-share__copy").trigger("click");

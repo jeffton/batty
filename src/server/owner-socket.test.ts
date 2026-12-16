@@ -40,7 +40,7 @@ async function fixture(handle: RpcHandler, ttlMs = 60_000) {
   await app.register(websocket, { options: { maxPayload: 0 } });
   const close = registerOwnerSocket(
     app,
-    { authSecret: "test-secret", cookieName: "session" },
+    { authSecret: "test-secret", cookieName: "session", battyDir: directory },
     handle,
   );
   registerAuthRoutes({
@@ -178,16 +178,17 @@ it("logout closes all channels for that cookie without affecting another signed-
   const logout = await app.inject({
     method: "POST",
     url: "/api/logout",
-    headers: { cookie: `session=${token}` },
+    headers: { host: new URL(origin).host, origin, cookie: `session=${token}` },
   });
   expect(logout.statusCode).toBe(200);
   expect(logout.headers["set-cookie"]).toContain("session=;");
   await Promise.all(closed);
   await vi.waitFor(() => expect(cancelled).toHaveBeenCalledTimes(2));
   expect(sockets[2]!.readyState).toBe(WebSocket.OPEN);
-  // Cookies are stateless: logout closes live channels, not copied token replay.
-  const replay = await connect(origin, { origin, cookie: `session=${token}` });
-  replay.terminate();
+  // Logout revokes the token so copied cookie replay is rejected.
+  await expect(connect(origin, { origin, cookie: `session=${token}` })).rejects.toThrow(
+    "Handshake 401",
+  );
   channels[2]!.close();
 });
 

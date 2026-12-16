@@ -22,6 +22,7 @@ function escapeAttribute(value: string): string {
 }
 
 const renderer = new marked.Renderer();
+renderer.checkbox = ({ checked }) => (checked ? "☑ " : "☐ ");
 renderer.link = function (this: typeof renderer, { href, title, tokens }: Tokens.Link): string {
   const titleAttribute = title ? ` title="${escapeAttribute(title)}"` : "";
   return `<a target="_blank" rel="noopener noreferrer" href="${escapeAttribute(href)}"${titleAttribute}>${this.parser.parseInline(tokens)}</a>`;
@@ -39,7 +40,72 @@ const markdown = new Marked({
 });
 
 const html = computed(() =>
-  DOMPurify.sanitize(markdown.parse(props.text) as string, { ADD_ATTR: ["target"] }),
+  DOMPurify.sanitize(markdown.parse(props.text) as string, {
+    ALLOWED_TAGS: [
+      "p",
+      "br",
+      "hr",
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+      "h5",
+      "h6",
+      "ul",
+      "ol",
+      "li",
+      "blockquote",
+      "pre",
+      "code",
+      "em",
+      "strong",
+      "b",
+      "i",
+      "s",
+      "del",
+      "a",
+      "img",
+      "table",
+      "thead",
+      "tbody",
+      "tfoot",
+      "tr",
+      "th",
+      "td",
+      "sub",
+      "sup",
+      "kbd",
+      "details",
+      "summary",
+      "mark",
+      "small",
+      "span",
+      "div",
+      "u",
+      "abbr",
+      "ins",
+      "dl",
+      "dt",
+      "dd",
+    ],
+    ALLOWED_ATTR: [
+      "href",
+      "title",
+      "target",
+      "rel",
+      "src",
+      "alt",
+      "loading",
+      "decoding",
+      "fetchpriority",
+      "align",
+      "start",
+      "colspan",
+      "rowspan",
+      "open",
+    ],
+    ALLOW_DATA_ATTR: false,
+  }),
 );
 </script>
 

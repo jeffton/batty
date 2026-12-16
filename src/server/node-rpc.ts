@@ -9,13 +9,16 @@ import {
   type NodeOutputs,
   type NodeEvents,
   type NodeCatalogWorker,
+  type NodeFile,
   type NodePresentation,
 } from "../shared/node-api";
 import {
+  exportedFileKey,
   exportNodeMessage,
   exportNodePresentation,
   exportNodeSessionEvent,
   exportNodeState,
+  type ExportedFileKey,
 } from "./remote-presentation";
 export type { NodeCommandInput } from "../shared/node-api";
 import type { RemoteConnectionCredentials } from "./remote-access";
@@ -28,12 +31,48 @@ import { rpcEvents, splitByteStream } from "../shared/rpc";
 import type { TranscriptImages } from "./transcript-images";
 import { resolveSentFile } from "./send-files";
 import { rpcError } from "./rpc-errors";
-import { isOriginDelivery } from "./remote-transcript-projection";
+import { isOriginDelivery, isValidPeerSessionId } from "./remote-transcript-projection";
 import {
   receiveWorkerFileStreams,
   validateWorkerFileMetadata,
   type WorkerFileMetadata,
 } from "./worker-files";
+
+const exportedFilesByPeer = new WeakMap<object, Map<string, Set<string>>>();
+
+function serializeExportedFileKey(file: ExportedFileKey): string {
+  return JSON.stringify([file.workspaceId, file.sessionId, file.toolCallId, file.fileId]);
+}
+
+function recordExportedFile(remotes: object, grantId: string, file: Pick<NodeFile, "downloadUrl">) {
+  const key = exportedFileKey(file);
+  if (!key) return;
+  let grants = exportedFilesByPeer.get(remotes);
+  if (!grants) {
+    grants = new Map();
+    exportedFilesByPeer.set(remotes, grants);
+  }
+  let allowed = grants.get(grantId);
+  if (!allowed) {
+    allowed = new Set();
+    grants.set(grantId, allowed);
+  }
+  allowed.add(serializeExportedFileKey(key));
+}
+
+function isExportedFileAuthorized(
+  remotes: object,
+  grantId: string,
+  file: ExportedFileKey,
+): boolean {
+  return (
+    exportedFilesByPeer.get(remotes)?.get(grantId)?.has(serializeExportedFileKey(file)) ?? false
+  );
+}
+
+function clearExportedFiles(remotes: object, grantId: string) {
+  exportedFilesByPeer.get(remotes)?.delete(grantId);
+}
 
 /** A connection is bound during the authenticated upgrade, never by call payloads. */
 export function authorizeNode(remotes: RemoteWorkers, connection: RemoteConnectionCredentials) {
@@ -52,6 +91,7 @@ export function authorizeNode(remotes: RemoteWorkers, connection: RemoteConnecti
 export async function unpairPeer(remotes: RemoteWorkers, grantId: string) {
   const connection = remotes.access.pairedConnection(grantId);
   if (!connection) throw new RpcError("UNAUTHORIZED", "Peer access removed");
+  clearExportedFiles(remotes, grantId);
   await remotes.access.removeConnection(connection.id);
   remotes.disconnect(connection.id);
   setImmediate(() => remotes.reverse.reconfigure());
@@ -112,6 +152,16 @@ export function createNodeRpcHandler(
 ): RpcHandler {
   const runtime = remotes.runtime;
   const grantId = connection.localGrantId!;
+  const recordExport = (file: NodeFile) => {
+    authorizeNode(remotes, connection);
+    recordExportedFile(remotes, grantId, file);
+  };
+  const lookupDelivery = async (id: string) => {
+    const task = await runtime.harness.getTask(Number(id) as TaskId<string>, context);
+    if (task?.kind !== "batty.delivery") return undefined;
+    const origin = (task.input as Pick<DeliveryInput, "remoteAssignment">).remoteAssignment;
+    return { task, origin };
+  };
   const registry = rpcRegistry<NodeInputs, NodeOutputs, NodeEvents>();
   registry.add("node.identity", async () => ({
     ...remotes.access.identity(),
@@ -185,14 +235,24 @@ export function createNodeRpcHandler(
           : undefined,
       );
       const { details, ...reply } = result;
-      if (command.action === "inspect") {
-        const presentation = await exportNodePresentation(
-          runtime.config,
-          (details as { presentation?: NodePresentation } | undefined)?.presentation,
-        );
+      authorizeNode(remotes, connection);
+      if (command.action === "inspect" && !result.isError) {
+        const selected = (details as { presentation?: NodePresentation } | undefined)?.presentation;
+        const output = reply.output as [{ text: string }];
+        const latest = selected
+          ? (JSON.parse(output[0].text) as { latest?: { assignmentId: string } }).latest
+          : undefined;
+        const delivery = latest && (await lookupDelivery(latest.assignmentId));
+        const presentation =
+          delivery && (!delivery.origin || delivery.origin.grantId === grantId)
+            ? await exportNodePresentation(runtime.config, selected, recordExport)
+            : undefined;
+        authorizeNode(remotes, connection);
         return { value: { ...reply, presentation } };
       }
       const awaitDetails = details as NodeOutputs["node.command"]["details"];
+      if (command.action === "await" && !awaitDetails?.originRequestId)
+        return { value: { output: reply.output, isError: reply.isError } };
       return {
         value: {
           ...reply,
@@ -214,13 +274,19 @@ export function createNodeRpcHandler(
   registry.add("node.assignment", async (input) => {
     const { assignmentId } = input;
     if (!/^\d+$/.test(assignmentId)) throw new RpcError("BAD_INPUT", "Invalid assignment ID");
-    const task = await runtime.harness.getTask(Number(assignmentId) as TaskId<string>, context);
-    if (!task || task.kind !== "batty.delivery")
+    const delivery = await lookupDelivery(assignmentId);
+    if (!delivery || delivery.origin?.grantId !== grantId)
       throw new RpcError("NOT_FOUND", "Unknown worker assignment");
     authorizeNode(remotes, connection);
-    const origin = (task.input as Pick<DeliveryInput, "remoteAssignment">).remoteAssignment;
+    const { task, origin } = delivery;
+    const presentation = await exportNodePresentation(
+      runtime.config,
+      (await runtime.harness.snapshot(DeliveryRecord, assignmentId, context))?.presentation,
+      recordExport,
+    );
+    authorizeNode(remotes, connection);
     return {
-      ...(origin?.grantId === grantId ? { originRequestId: origin.requestId } : {}),
+      originRequestId: origin.requestId,
       status: task.state.status === "terminal" ? task.state.outcome.status : "running",
       ...(task.state.status === "terminal"
         ? {
@@ -232,10 +298,7 @@ export function createNodeRpcHandler(
                   : task.state.outcome.result,
           }
         : {}),
-      presentation: await exportNodePresentation(
-        runtime.config,
-        (await runtime.harness.snapshot(DeliveryRecord, assignmentId, context))?.presentation,
-      ),
+      presentation,
     };
   });
   registry.streaming("node.file", async (input, call) => {
@@ -252,6 +315,9 @@ export function createNodeRpcHandler(
       )
     )
       throw new RpcError("BAD_INPUT", "Invalid file identity");
+    authorizeNode(remotes, connection);
+    if (!isExportedFileAuthorized(remotes, grantId, file))
+      throw new RpcError("FORBIDDEN", "File has not been exported to this peer");
     const resolved = await resolveSentFile({
       rootDir: runtime.config.sentFilesDir,
       workspaceId: file.workspaceId,
@@ -358,7 +424,7 @@ export function createNodeRpcHandler(
     };
   });
   const nativeWorker = async (sessionId: string) => {
-    if (!/^\d+$/.test(sessionId)) throw new RpcError("BAD_INPUT", "Invalid worker ID");
+    if (!isValidPeerSessionId(sessionId)) throw new RpcError("BAD_INPUT", "Invalid worker ID");
     const conversation = await runtime.conversation(sessionId);
     if (!(await runtime.orchestration.registeredWorker(conversation.id)))
       throw new RpcError("NOT_FOUND", "Unknown worker");
@@ -372,6 +438,8 @@ export function createNodeRpcHandler(
     const state = await exportNodeState(
       runtime.config,
       await runtime.state(sessionId, undefined, true, after),
+      recordExport,
+      grantId,
     );
     authorizeNode(remotes, connection);
     return state;
@@ -384,7 +452,9 @@ export function createNodeRpcHandler(
       throw new RpcError("BAD_INPUT", "Invalid worker page limit");
     const page = await runtime.messages(sessionId, before, limit);
     const messages = await Promise.all(
-      page.messages.map((message) => exportNodeMessage(runtime.config, message)),
+      page.messages.map((message) =>
+        exportNodeMessage(runtime.config, message, recordExport, grantId),
+      ),
     );
     authorizeNode(remotes, connection);
     return { ...page, messages };
@@ -413,7 +483,12 @@ export function createNodeRpcHandler(
               event.state.activeTools = [];
               event.state.queuedPrompts = [];
             }
-            const projected = await exportNodeSessionEvent(runtime.config, event);
+            const projected = await exportNodeSessionEvent(
+              runtime.config,
+              event,
+              recordExport,
+              grantId,
+            );
             if (!projected || signal.aborted) return;
             authorizeNode(remotes, connection);
             await emit(projected);

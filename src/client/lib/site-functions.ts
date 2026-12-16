@@ -1,4 +1,9 @@
-import { SITE_CALL_CHANNEL, SITE_RESULT_CHANNEL } from "@/shared/site-functions";
+import {
+  SITE_CALL_CHANNEL,
+  SITE_INVITE_CHANNEL,
+  SITE_READY_CHANNEL,
+  SITE_RESULT_CHANNEL,
+} from "@/shared/site-functions";
 import { rpcCall } from "./rpc";
 
 export async function callSiteFunction(
@@ -9,45 +14,95 @@ export async function callSiteFunction(
   return (await rpcCall("site.call", { siteId, name, input })).value;
 }
 
-/** Never trust a siteId/origin supplied by an opaque-origin site. Bind its actual frame. */
-export function createSiteMessageHandler(
-  frames: () => Iterable<HTMLIFrameElement>,
+export function siteBridgeToken(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+export function createSiteBridge(
+  frame: HTMLIFrameElement,
+  siteId: string,
+  nonce: string,
   call = callSiteFunction,
-): (event: MessageEvent) => Promise<void> {
+) {
   let pending = 0;
-  return async (event) => {
-    const frame = Array.from(frames()).find(
-      (candidate) => candidate.contentWindow === event.source,
-    );
-    const data = event.data;
+  let challenge: string | null = null;
+  let port: MessagePort | null = null;
+
+  function revoke(): void {
+    challenge = null;
+    if (!port) return;
+    port.onmessage = null;
+    port.close();
+    port = null;
+  }
+
+  function invite(): void {
+    if (challenge && !port)
+      frame.contentWindow?.postMessage({ channel: SITE_INVITE_CHANNEL, challenge }, "*");
+  }
+
+  function onMessage(event: MessageEvent): void {
     if (
-      !frame ||
-      data?.channel !== SITE_CALL_CHANNEL ||
-      !Number.isSafeInteger(data.id) ||
-      typeof data.documentId !== "string" ||
-      !/^[0-9a-f]{32}$/.test(data.documentId) ||
-      typeof data.name !== "string"
+      !frame.isConnected ||
+      event.source !== frame.contentWindow ||
+      event.origin !== "null" ||
+      event.data?.channel !== SITE_READY_CHANNEL
     )
       return;
-    const source = frame.contentWindow!;
-    const respond = (result: object) =>
-      source.postMessage(
-        { channel: SITE_RESULT_CHANNEL, documentId: data.documentId, id: data.id, ...result },
-        "*",
-      );
-    if (pending >= 4) {
-      respond({ error: "Site functions are busy. Try again shortly." });
+
+    const offered = event.ports[0];
+    if (!offered) {
+      invite();
       return;
     }
-    pending++;
-    try {
-      const value = await call(frame.dataset.siteId!, data.name, data.input);
-      if (frame.isConnected) respond({ value });
-    } catch (error) {
-      if (frame.isConnected)
-        respond({ error: error instanceof Error ? error.message : "Site function failed" });
-    } finally {
-      pending--;
+    if (!challenge || port || event.data.challenge !== challenge || event.data.nonce !== nonce) {
+      offered.close();
+      return;
     }
+
+    port = offered;
+    offered.onmessage = async (message) => {
+      if (port !== offered || !frame.isConnected) return;
+      const data = message.data;
+      if (
+        data?.channel !== SITE_CALL_CHANNEL ||
+        !Number.isSafeInteger(data.id) ||
+        typeof data.name !== "string"
+      )
+        return;
+
+      const respond = (result: object) => {
+        if (port === offered && frame.isConnected)
+          offered.postMessage({ channel: SITE_RESULT_CHANNEL, id: data.id, ...result });
+      };
+      if (pending >= 4) {
+        respond({ error: "Site functions are busy. Try again shortly." });
+        return;
+      }
+
+      pending++;
+      try {
+        respond({ value: await call(siteId, data.name, data.input) });
+      } catch (error) {
+        respond({ error: error instanceof Error ? error.message : "Site function failed" });
+      } finally {
+        pending--;
+      }
+    };
+  }
+
+  window.addEventListener("message", onMessage);
+  return {
+    handleLoad() {
+      revoke();
+      challenge = siteBridgeToken();
+      invite();
+    },
+    close() {
+      revoke();
+      window.removeEventListener("message", onMessage);
+    },
   };
 }

@@ -7,6 +7,7 @@ import { context } from "./runtime";
 import { OrchestrationDoc, WorkerDoc } from "./orchestration-state";
 import { ArchivedWorker } from "./orchestration-history";
 import { createSessionOperations } from "./session-api";
+import { remoteDeliveryFileName } from "./remote-workers";
 import type { TranscriptImages } from "./transcript-images";
 import type { OwnerSessionEvent } from "../shared/owner-api";
 import {
@@ -438,7 +439,7 @@ export function registerRemoteWorkerCatalogTests() {
         local.config.battyDir,
         ".batty",
         "remote-deliveries",
-        `${remote.id}-${targetSession}.json`,
+        remoteDeliveryFileName(remote.id, targetSession),
       );
       await eventually(async () => {
         if (!injected || Number(local.runtime.remotes.list()[0]!.terminalCursor) < resultCursor!)

@@ -4,7 +4,8 @@ import FullPopover from "./FullPopover.vue";
 import SiteSharePopover from "./SiteSharePopover.vue";
 import { withBaseUrl } from "@/client/lib/base-url";
 import { openSite } from "@/client/lib/api";
-import { createSiteMessageHandler } from "@/client/lib/site-functions";
+import { createSiteBridge, siteBridgeToken } from "@/client/lib/site-functions";
+import { SITE_POPOVER_PATH } from "@/shared/site-functions";
 import type { SiteDescriptor } from "@/shared/types";
 
 const props = defineProps<{
@@ -18,7 +19,6 @@ const emit = defineEmits<{
 }>();
 const frame = ref<HTMLIFrameElement>();
 const open = ref(false);
-const revision = ref(0);
 const sharing = ref(false);
 const openError = ref("");
 const siteId = computed(() => props.site?.id);
@@ -29,11 +29,20 @@ const url = computed(() =>
 const absoluteUrl = computed(() =>
   url.value ? new URL(url.value, window.location.href).href : undefined,
 );
-const siteMessage = createSiteMessageHandler(() => (frame.value ? [frame.value] : []));
+const preview = computed(() => {
+  if (!open.value || !siteId.value) return;
+  const id = siteId.value;
+  const nonce = siteBridgeToken();
+  return {
+    id,
+    nonce,
+    url: withBaseUrl(`/${SITE_POPOVER_PATH}/${encodeURIComponent(id)}/${nonce}/entry/`),
+  };
+});
+let siteBridge: ReturnType<typeof createSiteBridge> | undefined;
 
 function handleToggle(event: Event): void {
   open.value = (event as ToggleEvent).newState === "open";
-  if (open.value) revision.value++;
   emit("toggle", event);
 }
 
@@ -55,14 +64,23 @@ async function recordOpen(id: string, signal: AbortSignal): Promise<void> {
   }
 }
 
-function navigateFromBlank(event: Event): void {
-  (event.currentTarget as HTMLIFrameElement).removeAttribute("srcdoc");
+function handleFrameLoad(event: Event): void {
+  const element = event.currentTarget as HTMLIFrameElement;
+  if (element !== frame.value || !preview.value) return;
+  if (element.hasAttribute("srcdoc")) {
+    const { id, nonce } = preview.value;
+    siteBridge = createSiteBridge(element, id, nonce);
+    element.removeAttribute("srcdoc");
+    return;
+  }
+  siteBridge?.handleLoad();
 }
 
-watch(frame, (element, _previous, onCleanup) => {
-  if (!element) return;
-  window.addEventListener("message", siteMessage);
-  onCleanup(() => window.removeEventListener("message", siteMessage));
+watch(frame, (_element, _previous, onCleanup) => {
+  onCleanup(() => {
+    siteBridge?.close();
+    siteBridge = undefined;
+  });
 });
 </script>
 
@@ -88,16 +106,17 @@ watch(frame, (element, _previous, onCleanup) => {
       />
     </template>
     <div v-if="open" class="site-popover__panel">
-      <div v-if="props.site" class="site-popover__content">
+      <div v-if="props.site && preview" class="site-popover__content">
         <p v-if="openError" role="alert" class="site-popover__error">{{ openError }}</p>
         <iframe
-          :key="props.site.id"
+          :key="preview.nonce"
           ref="frame"
           class="site-popover__frame"
           :data-site-id="props.site.id"
           srcdoc='<meta name="color-scheme" content="light dark">'
-          :src="`${url}?batty_preview=${revision}`"
-          @load.once="navigateFromBlank"
+          :src="preview.url"
+          referrerpolicy="no-referrer"
+          @load="handleFrameLoad"
           :title="props.site.name"
           :inert="props.previewInert || sharing"
           sandbox="allow-downloads allow-forms allow-modals allow-popups allow-scripts"

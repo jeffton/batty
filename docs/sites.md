@@ -33,7 +33,7 @@ Load the client SDK in the site's HTML (include the installation's base prefix w
 </script>
 ```
 
-Calls work inside the native Batty site popover. Standalone/public/capability-preview pages do not get backend access. The SDK reports that the site must be opened inside Batty. The parent binds messages to the actual iframe and site; a random per-document nonce prevents stale responses settling calls after reload. The iframe stays sandboxed without `allow-same-origin` and receives neither Batty credentials nor connection secrets.
+Calls work inside the native Batty site popover. Standalone/public/capability-preview pages do not get backend access. The SDK reports that the site must be opened inside Batty. Each opening uses a private preview URL with a random nonce. The parent checks the iframe, nonce and a fresh load challenge before accepting the document’s message port. Navigation closes the previous port. Relative links preserve the preview path; external pages receive no referrer or backend channel. The iframe stays sandboxed without `allow-same-origin` and receives neither Batty credentials nor connection secrets.
 
 ## Host-admin connection grants
 

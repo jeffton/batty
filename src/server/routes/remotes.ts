@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { RemoteAccess, PairingClaim } from "../remote-access";
-import { normalizeRemoteUrl } from "../remote-access";
+import { isValidInstanceId, normalizeRemoteUrl } from "../remote-access";
 import type { Runtime } from "../runtime";
 import type { RemoteGrant } from "../../shared/remotes";
 import type { OwnerOutputs, RemoteOwnerOperation } from "../../shared/owner-api";
@@ -57,6 +57,7 @@ export async function executeRemoteOwnerOperation(
         name: string;
         grantId: string;
       };
+      if (!isValidInstanceId(identity.instanceId)) throw new Error("Invalid remote identity");
       await remotes.bindOrigin(identity.instanceId, identity.instanceId);
       await access.completePairing(url, input.token, identity);
       remotes.reverse.reconfigure();

@@ -1,11 +1,12 @@
-import { createServer, type RequestListener } from "node:http";
+import { createServer, request, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Worker } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
 import { closeSharedBrowser } from "./browser-runtime";
 import { once } from "node:events";
 import { expect, test, vi } from "vite-plus/test";
-import { runWebSearch } from "./web-search";
+import { runWebSearch, runWebSearchForTests } from "./web-search";
+import { createWebProxy, isPublicIpAddress } from "./web-network";
 
 test("web content extracts HTML articles without loading scripts or resources", async () => {
   const requests: string[] = [];
@@ -29,11 +30,15 @@ test("web content extracts HTML articles without loading scripts or resources", 
   await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
-    const result = await runWebSearch({
-      action: "content",
-      apiKey: "unused-local-fixture",
-      url: `${base}/article`,
-    });
+    const result = await runWebSearchForTests(
+      {
+        action: "content",
+        apiKey: "unused-local-fixture",
+        url: `${base}/article`,
+      },
+      undefined,
+      { allowPrivateAddresses: true },
+    );
     expect(result.details.content).toMatch(/^# 2026\. Maintenance article\n\nA dependency/);
     expect(result.details.content).toContain(paragraph.trim());
     expect(result.details.content).toContain(`[maintenance guide](${base}/guide)`);
@@ -66,8 +71,11 @@ async function serve(handler: RequestListener, test: (base: string) => Promise<v
 }
 
 async function content(url: string, signal?: AbortSignal) {
-  return (await runWebSearch({ action: "content", url, apiKey: "fixture" }, signal)).details
-    .content;
+  return (
+    await runWebSearchForTests({ action: "content", url, apiKey: "fixture" }, signal, {
+      allowPrivateAddresses: true,
+    })
+  ).details.content;
 }
 
 test("stops oversized declared, chunked and gzip responses without parsing or retrying", async () => {
@@ -141,7 +149,9 @@ test("rejects oversized Brave responses and retains good siblings in includeCont
         mock.mockResolvedValueOnce(
           Response.json({ web: { results: [{ url: base + "/large" }, { url: base + "/small" }] } }),
         );
-        const result = await runWebSearch(search);
+        const result = await runWebSearchForTests(search, undefined, {
+          allowPrivateAddresses: true,
+        });
         expect(result.details.results?.map((row) => row.content)).toEqual([oversized, "complete"]);
         expect(result.text).toContain(oversized);
       },
@@ -170,9 +180,10 @@ test("cancels a full enrichment batch without starting queued downloads", async 
         const controller = new AbortController();
         const results = Array.from({ length: 20 }, (_, i) => ({ url: base + "/" + i }));
         mock.mockResolvedValueOnce(Response.json({ web: { results } }));
-        const pending = runWebSearch(
+        const pending = runWebSearchForTests(
           { apiKey: "fixture", action: "search", query: "many", count: 20, includeContent: true },
           controller.signal,
+          { allowPrivateAddresses: true },
         );
         await started.promise;
         controller.abort(new Error("stop search"));
@@ -295,11 +306,15 @@ test("web content extracts PDF text through the ESM worker and handles invalid d
   const base = `http://127.0.0.1:${address.port}`;
   try {
     for (const filename of ["valid.pdf", "invalid.pdf", "valid.pdf"]) {
-      const result = await runWebSearch({
-        action: "content",
-        apiKey: "unused-local-fixture",
-        url: `${base}/${filename}`,
-      });
+      const result = await runWebSearchForTests(
+        {
+          action: "content",
+          apiKey: "unused-local-fixture",
+          url: `${base}/${filename}`,
+        },
+        undefined,
+        { allowPrivateAddresses: true },
+      );
       if (filename === "valid.pdf") {
         expect(result.details.content).toContain("Dependency PDF extraction");
       } else {
@@ -312,4 +327,351 @@ test("web content extracts PDF text through the ESM worker and handles invalid d
       server.close((error) => (error ? reject(error) : resolve())),
     );
   }
+});
+
+test("isPublicIpAddress classifies public and non-public IPv4 and IPv6 ranges", () => {
+  const publicAddresses = [
+    "1.1.1.1",
+    "8.8.8.8",
+    "93.184.216.34",
+    "100.63.255.255",
+    "100.128.0.0",
+    "172.15.255.255",
+    "172.32.0.0",
+    "192.167.255.255",
+    "192.169.0.0",
+    "198.17.255.255",
+    "198.20.0.0",
+    "2606:4700:4700::1111",
+    "2001:4860:4860::8888",
+    "2a00:1450:4001:81b::200e",
+  ];
+  for (const address of publicAddresses) {
+    expect(isPublicIpAddress(address), address).toBe(true);
+  }
+
+  const blockedAddresses = [
+    "0.0.0.0",
+    "0.1.2.3",
+    "10.0.0.1",
+    "100.64.0.1",
+    "100.127.255.254",
+    "127.0.0.1",
+    "127.255.255.254",
+    "169.254.169.254",
+    "172.16.0.1",
+    "172.31.255.254",
+    "192.0.0.1",
+    "192.0.2.1",
+    "192.88.99.1",
+    "192.168.1.1",
+    "198.18.0.1",
+    "198.19.255.254",
+    "198.51.100.1",
+    "203.0.113.1",
+    "224.0.0.1",
+    "240.0.0.1",
+    "255.255.255.255",
+    "::",
+    "::1",
+    "fc00::1",
+    "fd12:3456:789a::1",
+    "fe80::1",
+    "fe80::1%eth0",
+    "fec0::1",
+    "ff02::1",
+    "::ffff:127.0.0.1",
+    "::ffff:7f00:1",
+    "::ffff:169.254.169.254",
+    "::ffff:8.8.8.8",
+    "64:ff9b::127.0.0.1",
+    "64:ff9b::8.8.8.8",
+    "64:ff9b:1::1",
+    "100::1",
+    "2001::1",
+    "2001:db8::1",
+    "2002:7f00:1::1",
+    "3fff::1",
+    "not-an-ip",
+  ];
+  for (const address of blockedAddresses) {
+    expect(isPublicIpAddress(address), address).toBe(false);
+  }
+});
+
+test("default runWebSearch blocks loopback, private, credentialed, and non-HTTP URLs", async () => {
+  let serverHits = 0;
+  await serve(
+    (_request, response) => {
+      serverHits++;
+      response.end("secret");
+    },
+    async (base) => {
+      const blockedUrls = [
+        `${base}/secret`,
+        base.replace("127.0.0.1", "localhost") + "/secret",
+        "http://[::1]/secret",
+        "http://[::ffff:127.0.0.1]/secret",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/admin",
+        "file:///etc/passwd",
+        "ftp://example.com/file.txt",
+        "http://user:pass@example.com/",
+      ];
+      for (const url of blockedUrls) {
+        const result = await runWebSearch({ action: "content", apiKey: "fixture", url });
+        expect(result.details.content, url).toMatch(/^Error: /);
+      }
+      expect(serverHits).toBe(0);
+    },
+  );
+});
+
+test("blocks redirects to non-public addresses and caps excessive redirect hops", async () => {
+  let internalHits = 0;
+  await serve(
+    (_request, response) => {
+      internalHits++;
+      response.end("internal-secret");
+    },
+    async (internalBase) => {
+      await serve(
+        (request, response) => {
+          if (request.url === "/to-internal") {
+            response.writeHead(302, { Location: `${internalBase}/secret` }).end();
+            return;
+          }
+          if (request.url?.startsWith("/loop")) {
+            const hop = Number(request.url.split("/")[2] ?? "0");
+            response.writeHead(302, { Location: `/loop/${hop + 1}` }).end();
+            return;
+          }
+          response.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
+        },
+        async (publicBase) => {
+          const redirected = await runWebSearchForTests(
+            { action: "content", apiKey: "fixture", url: `${publicBase}/to-internal` },
+            undefined,
+            { allowPrivateOrigins: [publicBase] },
+          );
+          expect(redirected.details.content).toContain("Blocked non-public address");
+          expect(internalHits).toBe(0);
+
+          const looped = await runWebSearchForTests(
+            { action: "content", apiKey: "fixture", url: `${publicBase}/loop/0` },
+            undefined,
+            { allowPrivateOrigins: [publicBase] },
+          );
+          expect(looped.details.content).toContain("Too many redirects");
+        },
+      );
+    },
+  );
+});
+
+test("blocks private destinations and browser redirects in Chromium fallback", async () => {
+  let internalHits = 0;
+  try {
+    await serve(
+      (_request, response) => {
+        internalHits++;
+        response.writeHead(200, { "Content-Type": "text/html" });
+        response.end("<article><h1>Internal Secret</h1><p>Should never be reached.</p></article>");
+      },
+      async (internalBase) => {
+        await serve(
+          (request, response) => {
+            if (request.headers["sec-fetch-dest"] !== "document") {
+              response.writeHead(403).end();
+              return;
+            }
+            if (request.url === "/browser-redirect") {
+              response.writeHead(302, { Location: `${internalBase}/secret` }).end();
+              return;
+            }
+            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            response.end(`<!doctype html><html><body>
+              <article><h1>Public Shell</h1><p>${"Visible public content. ".repeat(15)}</p></article>
+              <script>
+                fetch(${JSON.stringify(`${internalBase}/api`)}).catch(() => {});
+              </script>
+            </body></html>`);
+          },
+          async (publicBase) => {
+            const subresource = await runWebSearchForTests(
+              { action: "content", apiKey: "fixture", url: `${publicBase}/subresource` },
+              undefined,
+              { allowPrivateOrigins: [publicBase] },
+            );
+            expect(subresource.details.content).toContain("Public Shell");
+            expect(internalHits).toBe(0);
+
+            const browserRedirect = await runWebSearchForTests(
+              { action: "content", apiKey: "fixture", url: `${publicBase}/browser-redirect` },
+              undefined,
+              { allowPrivateOrigins: [publicBase] },
+            );
+            expect(browserRedirect.details.content).not.toContain("Internal Secret");
+            expect(internalHits).toBe(0);
+          },
+        );
+      },
+    );
+  } finally {
+    await closeSharedBrowser();
+  }
+}, 30_000);
+
+test("pins resolved DNS address on the HTTP connection without re-resolving", async () => {
+  await serve(
+    (request, response) => {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      response.end(`host=${request.headers.host}`);
+    },
+    async (base) => {
+      const port = new URL(base).port;
+      let lookups = 0;
+      const result = await runWebSearchForTests(
+        { action: "content", apiKey: "fixture", url: `http://pinned.invalid:${port}/check` },
+        undefined,
+        {
+          allowPrivateAddresses: true,
+          lookup: async (hostname) => {
+            expect(hostname).toBe("pinned.invalid");
+            lookups++;
+            return [{ address: "127.0.0.1", family: 4 }];
+          },
+        },
+      );
+      expect(result.details.content).toBe(`host=pinned.invalid:${port}`);
+      expect(lookups).toBe(1);
+    },
+  );
+});
+
+test("renders a DNS-pinned site, including a redirect and JavaScript subresource", async () => {
+  const hosts: string[] = [];
+  try {
+    await serve(
+      (req, res) => {
+        hosts.push(req.headers.host!);
+        if (hosts.length === 1) return void res.writeHead(403).end();
+        if (req.url === "/start") return void res.writeHead(302, { Location: "/end" }).end();
+        if (req.url === "/page.js") {
+          res.writeHead(200, { "Content-Type": "text/javascript" });
+          res.end('document.querySelector("h1").textContent = "Rendered article"');
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end(
+          "<article><h1></h1><p>" +
+            "Visible content. ".repeat(30) +
+            '</p></article><script src="/page.js"></script>',
+        );
+      },
+      async (base) => {
+        const host = "pinned.invalid:" + new URL(base).port;
+        const origin = "http://" + host;
+        const response = await runWebSearchForTests(
+          { action: "content", apiKey: "fixture", url: origin + "/start" },
+          undefined,
+          {
+            allowPrivateOrigins: [origin],
+            lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+          },
+        );
+        expect(response.text).toContain("Rendered article");
+        expect(hosts.length).toBeGreaterThanOrEqual(4);
+        expect(new Set(hosts)).toEqual(new Set([host]));
+      },
+    );
+  } finally {
+    await closeSharedBrowser();
+  }
+}, 30_000);
+
+test("the Chromium proxy pins CONNECT tunnels and rejects private DNS destinations", async () => {
+  await serve(
+    (_, res) => res.end("tunnel-ok"),
+    async (base) => {
+      const port = new URL(base).port;
+      let lookups = 0;
+      const network = await createWebProxy(AbortSignal.timeout(10_000), {
+        allowPrivateOrigins: ["https://fixture.invalid:" + port],
+        lookup: async () => {
+          lookups++;
+          return [{ address: "127.0.0.1", family: 4 }];
+        },
+      });
+      try {
+        const tunnel = (host: string) => {
+          const req = request(network.proxy.server, { method: "CONNECT", path: host + ":" + port });
+          req.end();
+          return once(req, "connect");
+        };
+        const [response, socket] = await tunnel("fixture.invalid");
+        expect(response.statusCode).toBe(200);
+        socket.write("GET / HTTP/1.1\r\nHost: fixture.invalid\r\nConnection: close\r\n\r\n");
+        const [data] = await once(socket, "data");
+        expect(data.toString()).toContain("tunnel-ok");
+        socket.destroy();
+        await expect(tunnel("private.invalid")).rejects.toThrow();
+        expect(lookups).toBe(2);
+      } finally {
+        network.close();
+      }
+    },
+  );
+});
+
+test("rejects a DNS change to a private address on a same-host redirect", async () => {
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.redirect("https://article.invalid/second"));
+  let lookups = 0;
+  try {
+    const response = await runWebSearchForTests(
+      { action: "content", apiKey: "fixture", url: "https://article.invalid/first" },
+      undefined,
+      {
+        lookup: async () => [
+          { address: ++lookups === 1 ? "93.184.216.34" : "127.0.0.1", family: 4 },
+        ],
+      },
+    );
+    expect(response.text).toContain("Blocked non-public address");
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(lookups).toBe(2);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+test("rejects a PDF over 25 MiB before parsing", async () => {
+  await serve(
+    (_, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/pdf",
+        "Content-Length": 25 * 1024 * 1024 + 1,
+      });
+      res.flushHeaders();
+    },
+    async (base) => {
+      expect(await content(base)).toContain("PDF exceeds the 25 MiB size limit");
+    },
+  );
+});
+
+test("rejects hostnames that resolve to mixed public and private DNS records", async () => {
+  const result = await runWebSearchForTests(
+    { action: "content", apiKey: "fixture", url: "http://rebind.invalid/secret" },
+    undefined,
+    {
+      lookup: async () => [
+        { address: "93.184.216.34", family: 4 },
+        { address: "127.0.0.1", family: 4 },
+      ],
+    },
+  );
+  expect(result.details.content).toBe("Error: Blocked non-public address for rebind.invalid");
 });

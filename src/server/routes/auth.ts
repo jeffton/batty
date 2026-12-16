@@ -1,7 +1,9 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
-import { createAuthToken, notifyAuthTokenLogout } from "../auth";
+import { createAuthToken, revokeAuthToken } from "../auth";
 import type { RouteContext } from "./context";
+
+const AUTH_ROUTE_BODY_LIMIT = 32 * 1024;
 
 export function requestOrigin(request: FastifyRequest): string {
   return new URL(`${request.protocol}://${request.host}`).origin;
@@ -13,7 +15,7 @@ export function requestRpId(request: FastifyRequest): string {
 
 function authRateLimitKey(
   request: FastifyRequest,
-  flow: "login-options" | "login" | "register",
+  flow: "login-options" | "login" | "register-options" | "register-verify",
 ): string {
   return `${flow}:${request.ip}`;
 }
@@ -35,21 +37,25 @@ function setAuthCookie(context: LoginContext, request: FastifyRequest, reply: Fa
 export function registerLoginRoutes(context: LoginContext): void {
   const { app, passkeys, authAttemptLimiter, routePath } = context;
 
-  app.post(routePath("/api/auth/login/options"), async (request, reply) => {
-    const rateLimitKey = authRateLimitKey(request, "login-options");
-    if (authAttemptLimiter.isLimited(rateLimitKey)) {
-      reply.code(429).send({ error: "Too many sign-in attempts. Try again in a minute." });
-      return;
-    }
-    authAttemptLimiter.recordFailure(rateLimitKey);
-    return passkeys.beginAuthentication(requestOrigin(request), requestRpId(request));
-  });
+  app.post(
+    routePath("/api/auth/login/options"),
+    { bodyLimit: AUTH_ROUTE_BODY_LIMIT },
+    async (request, reply) => {
+      const rateLimitKey = authRateLimitKey(request, "login-options");
+      if (!authAttemptLimiter.consume(rateLimitKey)) {
+        reply.code(429).send({ error: "Too many sign-in attempts. Try again in a minute." });
+        return;
+      }
+      return passkeys.beginAuthentication(requestOrigin(request), requestRpId(request));
+    },
+  );
 
   app.post<{ Body: { requestId?: string; response?: AuthenticationResponseJSON } }>(
     routePath("/api/auth/login/verify"),
+    { bodyLimit: AUTH_ROUTE_BODY_LIMIT },
     async (request, reply) => {
       const rateLimitKey = authRateLimitKey(request, "login");
-      if (authAttemptLimiter.isLimited(rateLimitKey)) {
+      if (!authAttemptLimiter.consume(rateLimitKey)) {
         reply.code(429).send({ error: "Too many sign-in attempts. Try again in a minute." });
         return;
       }
@@ -58,17 +64,12 @@ export function registerLoginRoutes(context: LoginContext): void {
         return;
       }
 
-      try {
-        await passkeys.finishAuthentication(
-          request.body.requestId,
-          request.body.response,
-          requestOrigin(request),
-          requestRpId(request),
-        );
-      } catch (error) {
-        authAttemptLimiter.recordFailure(rateLimitKey);
-        throw error;
-      }
+      await passkeys.finishAuthentication(
+        request.body.requestId,
+        request.body.response,
+        requestOrigin(request),
+        requestRpId(request),
+      );
 
       authAttemptLimiter.reset(rateLimitKey);
       authAttemptLimiter.reset(authRateLimitKey(request, "login-options"));
@@ -84,9 +85,10 @@ export function registerAuthRoutes(context: RouteContext): void {
 
   app.post<{ Body: { setupCode?: string } }>(
     routePath("/api/auth/register/options"),
+    { bodyLimit: AUTH_ROUTE_BODY_LIMIT },
     async (request, reply) => {
-      const rateLimitKey = authRateLimitKey(request, "register");
-      if (authAttemptLimiter.isLimited(rateLimitKey)) {
+      const rateLimitKey = authRateLimitKey(request, "register-options");
+      if (!authAttemptLimiter.consume(rateLimitKey)) {
         reply.code(429).send({ error: "Too many setup code attempts. Try again in a minute." });
         return;
       }
@@ -95,24 +97,20 @@ export function registerAuthRoutes(context: RouteContext): void {
         return;
       }
 
-      try {
-        return await passkeys.beginRegistration(
-          request.body.setupCode,
-          requestOrigin(request),
-          requestRpId(request),
-        );
-      } catch (error) {
-        authAttemptLimiter.recordFailure(rateLimitKey);
-        throw error;
-      }
+      return await passkeys.beginRegistration(
+        request.body.setupCode,
+        requestOrigin(request),
+        requestRpId(request),
+      );
     },
   );
 
   app.post<{ Body: { requestId?: string; response?: RegistrationResponseJSON } }>(
     routePath("/api/auth/register/verify"),
+    { bodyLimit: AUTH_ROUTE_BODY_LIMIT },
     async (request, reply) => {
-      const rateLimitKey = authRateLimitKey(request, "register");
-      if (authAttemptLimiter.isLimited(rateLimitKey)) {
+      const rateLimitKey = authRateLimitKey(request, "register-verify");
+      if (!authAttemptLimiter.consume(rateLimitKey)) {
         reply.code(429).send({ error: "Too many setup code attempts. Try again in a minute." });
         return;
       }
@@ -121,27 +119,29 @@ export function registerAuthRoutes(context: RouteContext): void {
         return;
       }
 
-      try {
-        await passkeys.finishRegistration(
-          request.body.requestId,
-          request.body.response,
-          requestOrigin(request),
-          requestRpId(request),
-        );
-      } catch (error) {
-        authAttemptLimiter.recordFailure(rateLimitKey);
-        throw error;
-      }
+      await passkeys.finishRegistration(
+        request.body.requestId,
+        request.body.response,
+        requestOrigin(request),
+        requestRpId(request),
+      );
 
       authAttemptLimiter.reset(rateLimitKey);
+      authAttemptLimiter.reset(authRateLimitKey(request, "register-options"));
       setAuthCookie(context, request, reply);
       reply.send({ ok: true });
     },
   );
 
-  app.post(routePath("/api/logout"), async (request, reply) => {
-    notifyAuthTokenLogout(config.authSecret, request.cookies[config.cookieName]);
-    reply.clearCookie(config.cookieName, { path: config.baseUrl });
-    reply.send({ ok: true });
-  });
+  app.post(
+    routePath("/api/logout"),
+    { bodyLimit: AUTH_ROUTE_BODY_LIMIT },
+    async (request, reply) => {
+      if (request.headers.origin !== requestOrigin(request))
+        return reply.code(403).send({ error: "Same-origin logout required" });
+      revokeAuthToken(config.authSecret, request.cookies[config.cookieName], config.battyDir);
+      reply.clearCookie(config.cookieName, { path: config.baseUrl });
+      reply.send({ ok: true });
+    },
+  );
 }

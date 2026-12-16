@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { RpcChannel, RpcError, type RpcHandler } from "../shared/rpc";
 import { authTokenExpiresAt, onAuthTokenLogout, verifyAuthToken } from "./auth";
 
-type OwnerCredentials = { authSecret: string; cookieName: string };
+type OwnerCredentials = { authSecret: string; cookieName: string; battyDir?: string };
 
 /** Owner and peer connections share framing, never their operation registries. */
 export function registerOwnerSocket(
@@ -18,7 +18,13 @@ export function registerOwnerSocket(
       preValidation: async (request, reply) => {
         if (request.headers.origin !== `${request.protocol}://${request.host}`)
           return reply.code(403).send({ error: "Same-origin socket required" });
-        if (!verifyAuthToken(credentials.authSecret, request.cookies[credentials.cookieName]))
+        if (
+          !verifyAuthToken(
+            credentials.authSecret,
+            request.cookies[credentials.cookieName],
+            credentials.battyDir,
+          )
+        )
           return reply.code(401).send({ error: "Authentication required" });
       },
     },
@@ -26,7 +32,7 @@ export function registerOwnerSocket(
       const token = request.cookies[credentials.cookieName]!;
       const channel = new RpcChannel(socket, {
         handle: async (operation, input, context) => {
-          if (!verifyAuthToken(credentials.authSecret, token))
+          if (!verifyAuthToken(credentials.authSecret, token, credentials.battyDir))
             throw new RpcError("UNAUTHORIZED", "Authentication required");
           return handle(operation, input, context);
         },
@@ -35,7 +41,7 @@ export function registerOwnerSocket(
       const stopLogout = onAuthTokenLogout(credentials.authSecret, token, () => channel.close());
       let expiryTimer: ReturnType<typeof setTimeout>;
       const expire = () => {
-        const expiresAt = authTokenExpiresAt(credentials.authSecret, token);
+        const expiresAt = authTokenExpiresAt(credentials.authSecret, token, credentials.battyDir);
         if (expiresAt === undefined) {
           channel.close();
           return;

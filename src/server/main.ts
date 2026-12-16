@@ -22,6 +22,7 @@ import { publishSystemNotification } from "./system-notification";
 import { registerDraftRoutes } from "./routes/drafts";
 import { registerSiteRoutes } from "./routes/sites";
 import { sendArtifactText } from "./artifact-text";
+import { applyFileResponseHeaders } from "./file-response";
 import { registerCloudBrowserRoutes } from "./routes/cloud-browser";
 import { cloudBrowserAvailable, registerCloudBrowserLauncher } from "./cloud-browser-launcher";
 import { Runtime, context } from "./runtime";
@@ -108,6 +109,7 @@ const closeCloudBrowsers = await registerCloudBrowserRoutes(
   app,
   runtime.tools.browserService,
   config.baseUrl,
+  config,
 );
 const browserAvailable = await cloudBrowserAvailable();
 registerCloudBrowserLauncher(
@@ -204,10 +206,12 @@ app.get<{ Params: { imageId: string }; Querystring: { preview?: string } }>(
       request.params.imageId,
       request.query.preview === "1",
     );
-    return reply
-      .header("Cache-Control", "no-store")
-      .type(file.mimeType)
-      .send(createReadStream(file.path));
+    reply.header("Cache-Control", "no-store");
+    applyFileResponseHeaders(reply, {
+      mimeType: file.mimeType,
+      filename: `${request.params.imageId}.${file.mimeType.split("/")[1]?.replace(/[^a-z0-9]+/gi, "") || "bin"}`,
+    });
+    return reply.send(createReadStream(file.path));
   },
 );
 app.get<{
@@ -227,21 +231,24 @@ app.get<{
       file.path,
     );
   if (request.query.download === "1") {
-    return reply
-      .header(
-        "Content-Disposition",
-        `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file.path))}`,
-      )
-      .header("X-Content-Type-Options", "nosniff")
-      .type(file.mimeType)
-      .send(createReadStream(file.path));
+    applyFileResponseHeaders(reply, {
+      mimeType: file.mimeType,
+      filename: path.basename(file.path),
+      forceDownload: true,
+    });
+    return reply.send(createReadStream(file.path));
   }
   if (request.query.preview === "1" && file.mimeType.startsWith("image/"))
     return reply
+      .header("X-Content-Type-Options", "nosniff")
       .type("image/webp")
       .header("Cache-Control", "no-store")
       .send(await imagePreview(file.path, uploadedPreviewPath(config.uploadsDir, file.path)));
-  return reply.type(file.mimeType).send(createReadStream(file.path));
+  applyFileResponseHeaders(reply, {
+    mimeType: file.mimeType,
+    filename: path.basename(file.path),
+  });
+  return reply.send(createReadStream(file.path));
 });
 app.get<{
   Params: { workspaceId: string; sessionId: string; toolCallId: string; fileId: string };
@@ -255,15 +262,15 @@ app.get<{
   if (request.query.text === "1") return sendArtifactText(reply, file.descriptor, file.storedPath);
   if (request.query.preview === "1" && file.descriptor.kind === "image")
     return reply
+      .header("X-Content-Type-Options", "nosniff")
       .type("image/webp")
       .header("Cache-Control", "no-store")
       .send(await imagePreview(file.storedPath));
-  reply.type(file.descriptor.mimeType);
-  if (request.query.download)
-    reply.header(
-      "Content-Disposition",
-      `attachment; filename*=UTF-8''${encodeURIComponent(file.descriptor.name)}`,
-    );
+  applyFileResponseHeaders(reply, {
+    mimeType: file.descriptor.mimeType,
+    filename: file.descriptor.name,
+    forceDownload: Boolean(request.query.download),
+  });
   if (file.descriptor.kind === "video")
     return reply.sendFile(path.basename(file.storedPath), path.dirname(file.storedPath), {
       cacheControl: false,

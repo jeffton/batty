@@ -426,8 +426,8 @@ test.each(iphoneSafeAreaLayouts)(
     try {
       const sites = [descriptor("light", "Light site"), descriptor("dark", "Dark site")];
       await siteFixture(page, sites, []);
-      await page.route("**/sites/*/?batty_preview=*", (route) => {
-        const dark = new URL(route.request().url()).pathname.endsWith("/dark/");
+      await page.route("**/site-popover/*/*/entry/", (route) => {
+        const dark = new URL(route.request().url()).pathname.includes("/site-popover/dark/");
         return route.fulfill({
           contentType: "text/html",
           body: `<!doctype html><style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { imageViewerUrl } from "@/client/lib/file-preview";
 import { Cog, FileDiff, PanelRightOpen } from "@lucide/vue";
 import { computed, useId } from "vue";
 import { marked } from "marked";
@@ -63,7 +64,9 @@ const emojiOnly = computed(() => {
 });
 
 function imageUrl(block: Extract<UiContentBlock, { type: "image" }>): string {
-  return block.url ?? `data:${block.mimeType};base64,${block.data ?? ""}`;
+  return block.url && block.previewUrl
+    ? imageViewerUrl(block, block.url)
+    : (block.url ?? `data:${block.mimeType};base64,${block.data ?? ""}`);
 }
 
 function toolStateFor(toolCallId: string): ToolDisplayState | undefined {

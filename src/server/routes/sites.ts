@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { appBasePath } from "../app-shell";
-import { SITE_CLIENT_SCRIPT } from "@/shared/site-functions";
+import { SITE_CLIENT_SCRIPT, SITE_POPOVER_PATH } from "@/shared/site-functions";
 import { executeSiteFunction } from "../site-functions";
 import { closeSiteFunctionRuntime } from "../site-isolation";
 import { resolveSiteFile } from "../sites";
@@ -42,12 +42,12 @@ export function registerSiteRoutes({
     return `${appBasePath(config.baseUrl)}${requestPath.slice(1)}`;
   }
 
+  function encodeSitePath(requestPath: string): string {
+    return requestPath.split("/").map(encodeURIComponent).join("/");
+  }
+
   function capabilityUrl(siteId: string, accessToken: string, requestPath: string): string {
-    const encodedPath = requestPath
-      .split("/")
-      .map((segment) => encodeURIComponent(segment))
-      .join("/");
-    return `${publicPath("/site-preview")}/${encodeURIComponent(siteId)}/${encodeURIComponent(accessToken)}/${encodedPath}`;
+    return `${publicPath("/site-preview")}/${encodeURIComponent(siteId)}/${encodeURIComponent(accessToken)}/${encodeSitePath(requestPath)}`;
   }
 
   async function serveSite(
@@ -56,6 +56,7 @@ export function registerSiteRoutes({
     siteId: string,
     requestPath: string,
     capabilityToken?: string,
+    popoverPath?: string,
   ) {
     const resolved = await resolveSiteFile(config.sitesDir, config.baseUrl, siteId, requestPath);
     const hasCapability = capabilityToken === resolved.accessToken;
@@ -72,7 +73,10 @@ export function registerSiteRoutes({
     if (!resolved.descriptor.public && request.auth && !hasCapability) {
       const queryIndex = request.url.indexOf("?");
       const query = queryIndex === -1 ? "" : request.url.slice(queryIndex);
-      return reply.redirect(capabilityUrl(siteId, resolved.accessToken, requestPath) + query);
+      const destination = popoverPath
+        ? `${popoverPath}/${resolved.accessToken}/${encodeSitePath(requestPath)}`
+        : capabilityUrl(siteId, resolved.accessToken, requestPath);
+      return reply.redirect(destination + query);
     }
 
     const stats = await fs.stat(resolved.filePath);
@@ -103,6 +107,25 @@ export function registerSiteRoutes({
     (request, reply) => serveSite(request, reply, request.params.siteId, request.params["*"]),
   );
 
+  app.get<{ Params: { siteId: string; nonce: string; access: string; "*": string } }>(
+    routePath(`/${SITE_POPOVER_PATH}/:siteId/:nonce/:access/*`),
+    (request, reply) => {
+      const { siteId, nonce, access, "*": requestPath } = request.params;
+      if (!/^[0-9a-f]{32}$/.test(nonce)) return reply.code(404).send({ error: "Site not found" });
+      reply.header("Referrer-Policy", "no-referrer").header("Cache-Control", "no-store");
+      const popoverPath = publicPath(
+        `/${SITE_POPOVER_PATH}/${encodeURIComponent(siteId)}/${nonce}`,
+      );
+      return serveSite(
+        request,
+        reply,
+        siteId,
+        requestPath,
+        access === "entry" ? undefined : access,
+        popoverPath,
+      );
+    },
+  );
   app.get<{ Params: { siteId: string; accessToken: string } }>(
     routePath("/site-preview/:siteId/:accessToken"),
     (request, reply) => reply.redirect(withTrailingSlash(request.url)),

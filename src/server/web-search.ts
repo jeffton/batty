@@ -1,3 +1,4 @@
+import { createWebProxy, fetchPublicPage, type WebNetworkPolicy } from "./web-network";
 import {
   awaitWithContext,
   BACKGROUND_CONTEXT,
@@ -64,6 +65,9 @@ export interface WebSearchResult {
     content?: string;
   };
 }
+
+type WebSearchTestOverrides = WebNetworkPolicy;
+const DEFAULT_NETWORK_POLICY: WebNetworkPolicy = {};
 
 export function resetWebSearchStateForTests(): void {
   resetSharedBrowserStateForTests();
@@ -232,95 +236,104 @@ function parse<J extends WebParserJob>(job: J, signal: AbortSignal): Promise<Par
 async function renderPage(
   url: string,
   deadline: AbortSignal,
+  policy: WebSearchTestOverrides,
 ): Promise<string | Extract<WebParserJob, { kind: "html" | "text" }>> {
-  for (let attempt = 0; ; attempt++) {
-    let browser: Browser | undefined;
-    let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
-    const close = () => void context?.close().catch(() => {});
-    try {
-      deadline.throwIfAborted();
-      browser = await getSharedBrowser();
-      deadline.throwIfAborted();
-      context = await browser.newContext({
-        userAgent: DEFAULT_USER_AGENT,
-        locale: "en-US",
-        extraHTTPHeaders: {
-          Accept: DEFAULT_ACCEPT,
-          "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
-        },
-      });
-      deadline.throwIfAborted();
-      deadline.addEventListener("abort", close, { once: true });
+  const network = await createWebProxy(deadline, policy);
+  try {
+    for (let attempt = 0; ; attempt++) {
+      let browser: Browser | undefined;
+      let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
+      const close = () => void context?.close().catch(() => {});
+      try {
+        deadline.throwIfAborted();
+        browser = await getSharedBrowser();
+        deadline.throwIfAborted();
+        context = await browser.newContext({
+          proxy: network.proxy,
+          serviceWorkers: "block",
+          userAgent: DEFAULT_USER_AGENT,
+          locale: "en-US",
+          extraHTTPHeaders: {
+            Accept: DEFAULT_ACCEPT,
+            "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
+          },
+        });
+        deadline.throwIfAborted();
+        deadline.addEventListener("abort", close, { once: true });
 
-      const page = await context.newPage();
-      page.setDefaultNavigationTimeout(PAGE_FETCH_TIMEOUT_MS);
-      page.setDefaultTimeout(PAGE_FETCH_TIMEOUT_MS);
+        const page = await context.newPage();
+        page.setDefaultNavigationTimeout(PAGE_FETCH_TIMEOUT_MS);
+        page.setDefaultTimeout(PAGE_FETCH_TIMEOUT_MS);
 
-      await page.route("**/*", async (route) => {
-        const resourceType = route.request().resourceType();
-        if (resourceType === "image" || resourceType === "media" || resourceType === "font") {
-          await route.abort();
-          return;
+        await context.route("**/*", (route) => {
+          const type = route.request().resourceType();
+          return (
+            ["image", "media", "font"].includes(type) ? route.abort() : route.continue()
+          ).catch(() => {});
+        });
+
+        const response = await page.goto(url, { waitUntil: "domcontentloaded" });
+        const contentType = response?.headers()["content-type"];
+
+        if (isPdfContentType(contentType)) {
+          return "Error: PDF text extraction is unavailable through the browser fallback";
         }
-
-        await route.continue();
-      });
-
-      const response = await page.goto(url, { waitUntil: "domcontentloaded" });
-      const contentType = response?.headers()["content-type"];
-
-      if (isPdfContentType(contentType)) {
-        return "Error: PDF text extraction is unavailable through the browser fallback";
-      }
-      if (!response || !isTextContentType(contentType))
-        return formatUnsupportedContentType(contentType);
-      if (!isHtmlContentType(contentType)) {
-        await response.finished();
-        const size = await page.evaluate(
-          () =>
-            (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming)
-              .decodedBodySize,
-        );
-        if (size > MAX_PAGE_BYTES) throw new Error(PAGE_TOO_LARGE);
-        if (!size) {
-          if (response.headers()["content-length"] === "0") return "";
-          throw new Error("Cannot determine rendered response size");
+        if (!response || !isTextContentType(contentType))
+          return formatUnsupportedContentType(contentType);
+        if (!isHtmlContentType(contentType)) {
+          await response.finished();
+          const size = await page.evaluate(
+            () =>
+              (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming)
+                .decodedBodySize,
+          );
+          if (size > MAX_PAGE_BYTES) throw new Error(PAGE_TOO_LARGE);
+          if (!size) {
+            if (response.headers()["content-length"] === "0") return "";
+            throw new Error("Cannot determine rendered response size");
+          }
+          const data = await response.body();
+          if (data.byteLength > MAX_PAGE_BYTES) throw new Error(PAGE_TOO_LARGE);
+          return { kind: "text", data: new Uint8Array(data) };
         }
-        const data = await response.body();
-        if (data.byteLength > MAX_PAGE_BYTES) throw new Error(PAGE_TOO_LARGE);
-        return { kind: "text", data: new Uint8Array(data) };
+        await page
+          .waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS })
+          .catch(() => {});
+        await page.waitForTimeout(250);
+        const body = await page.evaluate((limit) => {
+          const value = document.documentElement.outerHTML;
+          return value.length > limit || new TextEncoder().encode(value).length > limit
+            ? null
+            : value;
+        }, MAX_PAGE_BYTES);
+        if (body === null) throw new Error(PAGE_TOO_LARGE);
+        return { kind: "html", data: body, maxBytes: MAX_PAGE_BYTES, url: page.url() };
+      } catch (error) {
+        deadline.throwIfAborted();
+        if (attempt === 0 && ((browser && !browser.isConnected()) || isClosedBrowserError(error))) {
+          if (browser) await discardSharedBrowser(browser);
+          continue;
+        }
+        throw error;
+      } finally {
+        deadline.removeEventListener("abort", close);
+        await context?.close().catch(() => {});
       }
-      await page
-        .waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS })
-        .catch(() => {});
-      await page.waitForTimeout(250);
-      const body = await page.evaluate((limit) => {
-        const value = document.documentElement.outerHTML;
-        return value.length > limit || new TextEncoder().encode(value).length > limit
-          ? null
-          : value;
-      }, MAX_PAGE_BYTES);
-      if (body === null) throw new Error(PAGE_TOO_LARGE);
-      return { kind: "html", data: body, maxBytes: MAX_PAGE_BYTES, url: page.url() };
-    } catch (error) {
-      deadline.throwIfAborted();
-      if (attempt === 0 && ((browser && !browser.isConnected()) || isClosedBrowserError(error))) {
-        if (browser) await discardSharedBrowser(browser);
-        continue;
-      }
-      throw error;
-    } finally {
-      deadline.removeEventListener("abort", close);
-      await context?.close().catch(() => {});
     }
+  } finally {
+    network.close();
   }
 }
 
-async function fetchPageViaBrowser(url: string, signal: AbortSignal): Promise<string> {
+async function fetchPageViaBrowser(
+  url: string,
+  signal: AbortSignal,
+  policy: WebSearchTestOverrides,
+): Promise<string> {
   const job = await withBrowserFallbackSlot(signal, () => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]);
     return awaitWithContext(
-      renderPage(url, deadline),
+      renderPage(url, deadline, policy),
       withAbortSignal(deadline, BACKGROUND_CONTEXT),
     );
   });
@@ -330,21 +343,29 @@ async function fetchPageViaBrowser(url: string, signal: AbortSignal): Promise<st
   return content;
 }
 
-function fetchPageContent(url: string, signal: AbortSignal) {
-  return withPageSlot(signal, () => loadPage(url, signal));
+function fetchPageContent(url: string, signal: AbortSignal, policy: WebSearchTestOverrides) {
+  return withPageSlot(signal, () => loadPage(url, signal, policy));
 }
 
-async function loadPage(url: string, signal: AbortSignal): Promise<string> {
+async function loadPage(
+  url: string,
+  signal: AbortSignal,
+  policy: WebSearchTestOverrides,
+): Promise<string> {
   let browserReason: string;
+  let targetUrl = url;
   try {
-    const response = await fetch(url, {
-      headers: {
+    const response = await fetchPublicPage(
+      url,
+      {
         "User-Agent": DEFAULT_USER_AGENT,
         Accept: DEFAULT_ACCEPT,
         "Accept-Language": DEFAULT_ACCEPT_LANGUAGE,
       },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]),
-    });
+      AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]),
+      policy,
+    );
+    targetUrl = response.url || url;
 
     const contentType = response.headers.get("content-type") ?? undefined;
     if (!response.ok) {
@@ -377,7 +398,7 @@ async function loadPage(url: string, signal: AbortSignal): Promise<string> {
   }
 
   try {
-    return await fetchPageViaBrowser(url, signal);
+    return await fetchPageViaBrowser(targetUrl, signal, policy);
   } catch (error) {
     signal.throwIfAborted();
     return `${browserReason}\nBrowser fallback failed: ${errorMessage(error)}`;
@@ -406,6 +427,7 @@ async function fetchBraveResults(
     `https://api.search.brave.com/res/v1/web/search?${params.toString()}`,
     {
       signal: AbortSignal.any([signal, AbortSignal.timeout(PAGE_FETCH_TIMEOUT_MS)]),
+      redirect: "error",
       headers: {
         Accept: "application/json",
         "Accept-Encoding": "gzip",
@@ -442,9 +464,10 @@ function formatSearchResults(results: WebSearchResultItem[]): string {
     .join("\n");
 }
 
-export async function runWebSearch(
+async function executeWebSearch(
   options: WebSearchOptions,
-  signal = new AbortController().signal,
+  signal: AbortSignal,
+  policy: WebSearchTestOverrides,
 ): Promise<WebSearchResult> {
   signal.throwIfAborted();
   const apiKey = options.apiKey.trim();
@@ -459,7 +482,7 @@ export async function runWebSearch(
     if (!url) {
       throw new Error("url is required for web_search content");
     }
-    const content = await fetchPageContent(url, signal);
+    const content = await fetchPageContent(url, signal, policy);
     return {
       text: content,
       details: {
@@ -486,7 +509,7 @@ export async function runWebSearch(
   if (includeContent) {
     await Promise.all(
       results.map(async (result) => {
-        result.content = await fetchPageContent(result.link, signal);
+        result.content = await fetchPageContent(result.link, signal, policy);
       }),
     );
   }
@@ -503,4 +526,19 @@ export async function runWebSearch(
       results,
     },
   };
+}
+
+export function runWebSearch(
+  options: WebSearchOptions,
+  signal = new AbortController().signal,
+): Promise<WebSearchResult> {
+  return executeWebSearch(options, signal, DEFAULT_NETWORK_POLICY);
+}
+
+export function runWebSearchForTests(
+  options: WebSearchOptions,
+  signal = new AbortController().signal,
+  overrides: WebSearchTestOverrides = {},
+): Promise<WebSearchResult> {
+  return executeWebSearch(options, signal, overrides);
 }

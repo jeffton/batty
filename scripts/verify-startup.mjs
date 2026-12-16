@@ -232,8 +232,19 @@ for (const baseUrl of ["/", "/batty"]) {
     const transportId = "40e2202c-d2f0-4888-9205-c970394476e0";
     const transportName = "Capture.mts";
     await fs.writeFile(path.join(attachmentDir, transportName), Buffer.alloc(188, 0x47));
+    const svgId = crypto.randomUUID();
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/><script>void 0</script></svg>';
     const uploads = path.join(root, ".batty/uploads/1/smoke");
     await fs.mkdir(uploads, { recursive: true });
+    const transcript = path.join(root, ".batty/transcript-images");
+    const imageId = "a".repeat(64);
+    await fs.mkdir(transcript, { recursive: true });
+    await fs.writeFile(path.join(uploads, "fixture.svg"), svg);
+    await fs.writeFile(path.join(uploads, "fixture.html"), "<h1>Download only</h1>");
+    await fs.writeFile(path.join(attachmentDir, "fixture.svg"), svg);
+    await fs.writeFile(path.join(transcript, imageId + ".mime"), "image/svg+xml");
+    await fs.writeFile(path.join(transcript, imageId + ".original"), svg);
     await fs.writeFile(path.join(uploads, "source.ts"), "export const value = 'æøå';\n");
     await fs.writeFile(path.join(uploads, "transport.ts"), Buffer.from([0, 255, 20]));
     await fs.writeFile(
@@ -244,6 +255,14 @@ for (const baseUrl of ["/", "/batty"]) {
         toolCallId,
         createdAt: Date.now(),
         files: [
+          {
+            id: svgId,
+            name: "fixture.svg",
+            storedName: "fixture.svg",
+            size: Buffer.byteLength(svg),
+            mimeType: "image/svg+xml",
+            kind: "image",
+          },
           {
             id: attachmentId,
             name: attachmentName,
@@ -280,6 +299,31 @@ for (const baseUrl of ["/", "/batty"]) {
       }),
     );
     const attachmentRoute = `/api/sent-files/assistant/123/${encodeURIComponent(toolCallId)}/${attachmentId}`;
+    for (const route of [
+      "/api/uploads/1/smoke/fixture.svg",
+      attachmentRoute.replace(attachmentId, svgId),
+      `/api/transcript-images/${imageId}`,
+      "/api/uploads/1/smoke/fixture.html",
+    ]) {
+      const raw = await get(route, { headers: { cookie } });
+      assert.equal(raw.status, 200);
+      assert.equal(raw.headers.get("content-type"), "application/octet-stream");
+      assert.equal(raw.headers.get("content-security-policy"), "sandbox");
+      assert.equal(raw.headers.get("x-content-type-options"), "nosniff");
+      assert.match(raw.headers.get("content-disposition"), /^attachment;/);
+      if (route.endsWith(".html")) {
+        assert.equal(await raw.text(), "<h1>Download only</h1>");
+        continue;
+      }
+      assert.equal(await raw.text(), svg);
+      const thumb = await get(route + "?preview=1", { headers: { cookie } });
+      assert.equal(thumb.headers.get("content-type"), "image/webp");
+      assert.equal((await sharp(Buffer.from(await thumb.arrayBuffer())).metadata()).width, 48);
+    }
+    const inline = await get(attachmentRoute, { headers: { cookie } });
+    assert.equal(inline.headers.get("content-disposition"), null);
+    assert.equal(inline.headers.get("content-type"), "image/jpeg");
+    assert.deepEqual(Buffer.from(await inline.arrayBuffer()), original);
     for (const query of ["preview=1", "download=1"])
       assert.equal((await get(`${attachmentRoute}?${query}`)).status, 401);
     const preview = await get(`${attachmentRoute}?preview=1`, { headers: { cookie } });

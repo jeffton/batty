@@ -4,6 +4,7 @@ import { RpcError } from "../../shared/rpc";
 import path from "node:path";
 import { battyIcons } from "../../../scripts/batty-icons";
 import { DEFAULT_APPEARANCE } from "../../shared/appearance";
+import { manifest } from "../../server/app-shell";
 import fs from "node:fs/promises";
 import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser } from "patchright";
@@ -39,6 +40,7 @@ test("the assistant preview, toolbar and page icon follow costume and color on d
     await fixtureOperation(server, page, "settings.appearance", (patch) => ({
       value: {
         appearance: Object.assign(appearance, patch),
+        braveSearchConfigured: false,
         memoryModel: "fixture/memory",
         memoryReasoning: "high",
         memoryLanguage: "English",
@@ -47,7 +49,22 @@ test("the assistant preview, toolbar and page icon follow costume and color on d
         defaultThinkingLevel: "medium",
       },
     }));
+    await page.route("**/manifest.webmanifest", (route) =>
+      route.fulfill({
+        contentType: "application/manifest+json",
+        json: manifest("/", appearance, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"),
+        headers: { "Cache-Control": "no-cache" },
+      }),
+    );
+    const cdp = await page.context().newCDPSession(page);
+    const installIcon = async () => {
+      const result = await cdp.send("Page.getAppManifest");
+      return JSON.parse(result.data!).icons.find(
+        (icon: { purpose: string }) => icon.purpose === "maskable",
+      ).src;
+    };
     await page.goto(`${url}?shell`);
+    expect(await installIcon()).toBe("/assets/batty/neutral-none-dock.png");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const assistant = page.getByRole("textbox", { name: "Assistant name" });
     await assistant.fill("Roy");
@@ -68,6 +85,7 @@ test("the assistant preview, toolbar and page icon follow costume and color on d
       await expect
         .poll(() => page.locator('link[rel="icon"]').getAttribute("href"))
         .toBe(stem + "-96.png");
+      expect(await installIcon()).toBe(stem + "-dock.png");
       expect(await logo.getAttribute("src")).toBe(stem + "-96.png");
       expect(await logo.getAttribute("style")).toContain(stem + "-hdr.png");
       const previews = page.locator(".settings-popover__costumes img");
@@ -85,6 +103,8 @@ test("the assistant preview, toolbar and page icon follow costume and color on d
         await page.screenshot({ path: `tmp/ui-screenshots/assistant-${width}-${colorScheme}.png` });
       }
     }
+    await page.getByText("Teal", { exact: true }).click();
+    await expect.poll(installIcon).toBe("/assets/batty/teal-top-hat-v3-dock.png");
     await page.getByRole("radio", { name: "Top hat" }).focus();
     for (const costume of ["Squid", "Shades"]) {
       await page.keyboard.press("ArrowRight");
@@ -97,6 +117,7 @@ test("the assistant preview, toolbar and page icon follow costume and color on d
           .evaluate((el) => el === document.activeElement),
       ).toBe(true);
     }
+    expect(await installIcon()).toBe("/assets/batty/teal-shades-dock.png");
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await logo.evaluate((image) => (image as HTMLImageElement).decode());
   } finally {

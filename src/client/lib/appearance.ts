@@ -19,10 +19,20 @@ export function applyAppAppearance(appearance: AppAppearance): void {
 
   root.style.setProperty("--color-instance-light", color.light);
   root.style.setProperty("--color-instance-dark", color.dark);
+  const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')!;
+  const icon = logoUrl(appearance, "96");
+  if (
+    document.title !== appearance.assistantName ||
+    favicon.href !== new URL(icon, document.baseURI).href
+  ) {
+    // Chromium keeps the parsed install manifest for the lifetime of the link element.
+    const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!;
+    manifest.replaceWith(manifest.cloneNode());
+  }
   document.title = appearance.assistantName;
   document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]')!.content =
     appearance.assistantName;
-  document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href = logoUrl(appearance, "96");
+  favicon.href = icon;
   document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]')!.href = logoUrl(
     appearance,
     "apple",

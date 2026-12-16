@@ -46,7 +46,7 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}", "assets/batty/*-sleep.webp"],
         globIgnores: [
           "index.html",
-          "assets/batty/*-{apple,512,maskable}.png",
+          "assets/batty/*-{apple,512,dock,maskable}.png",
           "maintenance.html",
           "assets/maintenance-*",
           "assets/logo-maintenance-*",

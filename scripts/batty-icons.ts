@@ -45,13 +45,14 @@ export async function composeLogo({ color, costume }: Logo) {
     .replace('<g id="costume"/>', () => `<g id="costume">${overlay}</g>`);
 }
 
-function fullBleed(svg: string, maskable: boolean) {
+function fullBleed(svg: string, variant: "apple" | "dock" | "maskable") {
   const filled = svg.replaceAll('<use xlink:href="#batty-tile"', '<rect width="748" height="748"');
-  if (!maskable) return filled;
-  return filled
+  if (variant === "apple") return filled;
+  const large = filled.replace('width="748" height="748"', 'width="1024" height="1024"');
+  if (variant === "dock") return large;
+  return large
     .replace('<g id="face"', '<g transform="translate(82.28 82.28) scale(.78)"><g id="face"')
-    .replace(/<\/svg>\s*$/, "</g></svg>")
-    .replace('width="748" height="748"', 'width="1024" height="1024"');
+    .replace(/<\/svg>\s*$/, "</g></svg>");
 }
 
 function sleeping(svg: string) {
@@ -80,8 +81,9 @@ export async function renderIcons(logo: Logo) {
     hdr: await hdrLogo(small),
     "192": await resize(192),
     "512": await resize(512),
-    apple: await raster(fullBleed(svg, false), 180),
-    maskable: await raster(fullBleed(svg, true), 1024),
+    apple: await raster(fullBleed(svg, "apple"), 180),
+    dock: await raster(fullBleed(svg, "dock"), 1024),
+    maskable: await raster(fullBleed(svg, "maskable"), 1024),
     sleep: await sharp(Buffer.from(sleeping(svg)))
       .resize(512)
       .webp({ quality: 95 })

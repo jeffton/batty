@@ -10,8 +10,13 @@ Safari 26 supports HDR images on iOS/iPadOS/macOS, including HDR PNG, and the `n
 
 `pnpm build` renders the layers in `src/client/assets/batty` with `scripts/batty-icons.ts`. The HDR pass in `scripts/logo-hdr.ts` uses the 96 px SDR icon as its input.
 
+## Installed icons
+
+The macOS Dock uses a full-bleed 1024 px `maskable` icon with the same face scale as the regular 192/512 px and Apple touch icons. Other platforms get a separate 1024 px composition that fits the costumes within the circular maskable safe zone. The manifest varies by user agent; the app ID, scope and start URL are identical.
+
 References:
 
+- [WebKit: macOS web app icons](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/#web-apps)
 - [WebKit: HDR images and dynamic-range-limit in Safari 26](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/#hdr-images)
 - [W3C: Using the ITU BT.2100 PQ EOTF with PNG](https://www.w3.org/TR/png-hdr-pq/)
 - [cICP in PNG](https://svgees.us/blog/cICP.html)

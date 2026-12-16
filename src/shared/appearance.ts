@@ -45,7 +45,16 @@ export function appColorOption(color: AppColor): (typeof APP_COLOR_OPTIONS)[numb
   return APP_COLOR_OPTIONS.find((option) => option.id === color)!;
 }
 
-export const ICON_VARIANTS = ["96", "hdr", "192", "512", "apple", "maskable", "sleep"] as const;
+export const ICON_VARIANTS = [
+  "96",
+  "hdr",
+  "192",
+  "512",
+  "apple",
+  "dock",
+  "maskable",
+  "sleep",
+] as const;
 export type IconVariant = (typeof ICON_VARIANTS)[number];
 
 export function iconPath(

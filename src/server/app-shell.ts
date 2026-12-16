@@ -30,7 +30,7 @@ export function renderAppShell(html: string, baseUrl: string, appearance: AppApp
     .replace("<title>Batty</title>", () => `<title>${name}</title>`);
 }
 
-export function manifest(baseUrl: string, appearance: AppAppearance) {
+export function manifest(baseUrl: string, appearance: AppAppearance, userAgent?: string) {
   const base = appBasePath(baseUrl);
   const theme = appColorOption(appearance.color);
   return {
@@ -46,7 +46,7 @@ export function manifest(baseUrl: string, appearance: AppAppearance) {
       { src: base + iconPath(appearance, "192"), sizes: "192x192", type: "image/png" },
       { src: base + iconPath(appearance, "512"), sizes: "512x512", type: "image/png" },
       {
-        src: base + iconPath(appearance, "maskable"),
+        src: base + iconPath(appearance, userAgent?.includes("Macintosh") ? "dock" : "maskable"),
         sizes: "1024x1024",
         type: "image/png",
         purpose: "maskable",

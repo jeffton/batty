@@ -274,11 +274,12 @@ app.get<{
 
 const template = await fs.readFile(path.join(config.publicDir, "index.html"), "utf8");
 const index = () => renderAppShell(template, config.baseUrl, config.appearance);
-app.get("/manifest.webmanifest", async (_request, reply) =>
+app.get("/manifest.webmanifest", async (request, reply) =>
   reply
     .type("application/manifest+json")
     .header("Cache-Control", "no-cache")
-    .send(manifest(config.baseUrl, config.appearance)),
+    .header("Vary", "User-Agent")
+    .send(manifest(config.baseUrl, config.appearance, request.headers["user-agent"])),
 );
 const sendIndex = (reply: import("fastify").FastifyReply) =>
   reply.type("text/html").header("Cache-Control", "no-cache").send(index());

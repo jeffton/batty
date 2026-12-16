@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import App from "./App.vue";
+import { DEFAULT_APPEARANCE } from "@/shared/appearance";
 import type { WorkingHours } from "@/shared/working-hours";
 
 const mocks = vi.hoisted(() => ({ store: {} as any, replace: vi.fn() }));
@@ -27,7 +28,10 @@ beforeEach(() => {
     bootstrapped: true,
     authenticated: true,
     bootstrapFailed: false,
-    settings: { workingHours: undefined as WorkingHours | undefined },
+    settings: {
+      appearance: DEFAULT_APPEARANCE,
+      workingHours: undefined as WorkingHours | undefined,
+    },
     bootstrap: vi.fn(() => pending),
     closeStream: vi.fn(),
     pauseReadingCache: vi.fn(),
@@ -68,12 +72,18 @@ test("offline cached schedule still gates after failed refresh; override makes n
   expect(wrapper.find("#routed-action").exists()).toBe(true);
   // Resume/bootstrap replaces settings with a fresh JSON object. That is not a
   // reload or a new local day and must not revoke the explicit override.
-  mocks.store.settings = { workingHours: { ...schedule, days: [...schedule.days].reverse() } };
+  mocks.store.settings = {
+    appearance: DEFAULT_APPEARANCE,
+    workingHours: { ...schedule, days: [...schedule.days].reverse() },
+  };
   await flushPromises();
   expect(wrapper.find("#routed-action").exists()).toBe(true);
   expect(mocks.store.bootstrap).toHaveBeenCalledTimes(1);
   expect(mocks.store.recoverConnection).not.toHaveBeenCalled();
-  mocks.store.settings = { workingHours: { ...schedule, end: "16:00" } };
+  mocks.store.settings = {
+    appearance: DEFAULT_APPEARANCE,
+    workingHours: { ...schedule, end: "16:00" },
+  };
   await flushPromises();
   expect(wrapper.text()).toContain("Off the clock.");
   expect(wrapper.find("#routed-action").exists()).toBe(false);

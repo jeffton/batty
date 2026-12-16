@@ -88,8 +88,8 @@ async function siteFixture(page: Page, initialSites: SiteDescriptor[], initialRe
     saves.push([siteId, isPublic]);
     return { value: site };
   });
-  await page.route(/\/nested\/app\/sites\/[^/]+\//, (route) => {
-    const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
+  await page.route(`**${baseUrl}/site-popover/*/*/entry/`, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-4)!;
     const site = sites.find((site) => site.id === id)!;
     loaded.push(id);
     return route.fulfill({
@@ -503,7 +503,7 @@ test.each(["dark", "light"] as const)(
     try {
       const site = descriptor("slow-site", "Slow site");
       await siteFixture(page, [site], []);
-      await page.route(`**${site.url}?*`, async (route) => {
+      await page.route(`**${baseUrl}/site-popover/${site.id}/*/entry/`, async (route) => {
         requested.resolve();
         await release.promise;
         await route.fulfill({

@@ -139,6 +139,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       assert.equal(id, "native");
       assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "deny" } });
       if (steps) return void raceInput().catch(() => process.exit(1));
+      if (boundaryMode === "idle") return;
       void useTool();
       if (parallel) void useTool(9);
   }
@@ -162,6 +163,21 @@ async function readOptional(path: string) {
   }
 }
 
+const idleTimer = `import { mock } from "node:test";
+mock.timers.enable({ apis: ["setTimeout"] });
+const schedule = globalThis.setTimeout;
+let expired = false;
+globalThis.setTimeout = (run, ms, ...args) =>
+  schedule((...values) => {
+    if (ms >= 30_000) expired = true;
+    run(...values);
+  }, ms, ...args);
+process.on("message", (ms) => {
+  mock.timers.tick(ms);
+  process.send(expired);
+  if (expired) process.disconnect();
+});`;
+
 const keeperArgs = (directory: string) => [
   "--import",
   "tsx",
@@ -174,6 +190,7 @@ async function withKeeper(
   run: (keeper: {
     directory: string;
     keeperPid: number;
+    advanceTime: (ms: number) => Promise<boolean>;
     pendingTool: () => Promise<Extract<KeeperEvent, { type: "tool" }>>;
     events: () => Promise<KeeperEvent[]>;
     readReceipt: () => Promise<KeeperReceipt | undefined>;
@@ -185,8 +202,10 @@ async function withKeeper(
   const stop = join(directory, KEEPER_STOP);
   await writeFile(executable, fixture, { mode: 0o700 });
   if (mode === "pre-stop") await writeFile(stop, "");
-  const child = spawn(process.execPath, keeperArgs(directory), {
-    stdio: ["pipe", "ignore", "inherit"],
+  const idle = mode === "idle";
+  const preload = idle ? ["--import", `data:text/javascript,${encodeURIComponent(idleTimer)}`] : [];
+  const child = spawn(process.execPath, [...preload, ...keeperArgs(directory)], {
+    stdio: idle ? ["pipe", "ignore", "inherit", "ipc"] : ["pipe", "ignore", "inherit"],
   });
   const exit = once(child, "exit");
   const request: KeeperRequest = {
@@ -199,7 +218,7 @@ async function withKeeper(
     effort: "test-effort",
     tools: [{ name: "fixture", description: "", inputSchema: { type: "object" } }],
   };
-  child.stdin.end(JSON.stringify(request));
+  child.stdin!.end(JSON.stringify(request));
   async function events() {
     const data = (await readOptional(join(directory, KEEPER_EVENTS))) ?? "";
     return data
@@ -211,6 +230,11 @@ async function withKeeper(
     await run({
       directory,
       keeperPid: child.pid!,
+      advanceTime: async (ms) => {
+        const advanced = once(child, "message");
+        child.send(ms);
+        return (await advanced)[0] as boolean;
+      },
       events,
       pendingTool: () => waitFor(async () => (await events()).find((e) => e.type === "tool")),
       readReceipt: async () => {
@@ -227,11 +251,26 @@ async function withKeeper(
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       await writeFile(stop, "");
+      if (child.connected) child.disconnect();
       await exit;
     }
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+test.skipIf(process.platform === "win32")(
+  "cancels a silent Antigravity prompt after five idle minutes",
+  () =>
+    withKeeper("idle", async ({ advanceTime, events, readReceipt }) => {
+      await waitFor(async () => (await events())[0]);
+      expect(await advanceTime(299_999)).toBe(false);
+      expect(await advanceTime(1)).toBe(true);
+      expect(await waitFor(readReceipt)).toEqual({
+        status: "failed",
+        error: "Antigravity stopped responding",
+      });
+    }),
+);
 
 test.skipIf(process.platform === "win32")(
   "holds early MCP calls until the last ACP input echo",

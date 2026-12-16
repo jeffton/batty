@@ -17,9 +17,9 @@ import {
   type KeeperToolReply,
 } from "./antigravity-keeper-protocol";
 import { externalMcpDeadline, startExternalMcpBridge } from "./external-mcp";
-import { MODEL_STREAM_IDLE_TIMEOUT_MS } from "./model-stream-timeout";
 import { previewToolOutput, readToolOutput } from "./tool-output-pages";
 
+const antigravityIdleTimeoutMs = 300_000;
 const spoolIntervalMs = 100;
 const boundaryStop = Symbol("Batty turn boundary");
 const userStop = Symbol("User requested Stop");
@@ -78,7 +78,7 @@ async function runTurn(
     if (!activeCalls.size && !signal.aborted) {
       idle = setTimeout(
         () => abortTurn(new Error("Antigravity stopped responding")),
-        MODEL_STREAM_IDLE_TIMEOUT_MS,
+        antigravityIdleTimeoutMs,
       ).unref();
     }
   }

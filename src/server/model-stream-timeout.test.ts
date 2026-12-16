@@ -156,7 +156,7 @@ test("upstream errors remain errors and release the idle timer", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("Pi AI's Codex SSE adapter cancels a silent response body, not just its response headers", async () => {
+test("Codex cancels a silent SSE response body at the default 30-second idle deadline", async () => {
   vi.useFakeTimers();
   const cancel = vi.fn();
   const body = new ReadableStream<Uint8Array>({
@@ -177,11 +177,13 @@ test("Pi AI's Codex SSE adapter cancels a silent response body, not just its res
       normalizeContext(request),
       { ...options, apiKey, transport: "sse", fetch },
     ),
-  )(model, { messages: [] }, { timeoutMs: 1000 });
-  await vi.advanceTimersByTimeAsync(1000);
+  )(model, { messages: [] });
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(cancel).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
   expect(await output.result()).toMatchObject({
     stopReason: "error",
-    errorMessage: expect.stringContaining("stalled"),
+    errorMessage: expect.stringContaining("no provider progress for 30000 ms"),
   });
   await vi.advanceTimersByTimeAsync(0);
   expect(fetch).toHaveBeenCalledTimes(1);

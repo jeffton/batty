@@ -66,7 +66,9 @@ export const SITE_CLIENT_SCRIPT = `(() => {
         if (!call.sent) send(call);
       }
     });
-    parent.postMessage({ channel: '${SITE_READY_CHANNEL}' }, script.origin);
+    if (document.readyState === 'complete') {
+      parent.postMessage({ channel: '${SITE_READY_CHANNEL}' }, script.origin);
+    }
   }
   window.batty = Object.freeze({ call(name, input = null) {
     if (!nonce || parent === window) return Promise.reject(new Error('Open this site inside Batty to use backend functions.'));

@@ -32,13 +32,17 @@ test("sandboxed nested site previews call functions and reject stale-document re
   });
   await fs.writeFile(
     path.join(site.directory, "index.html"),
-    `<img src="photo.svg" alt="Fixture image"><script src="${prefix}/site-runtime.js"></script><button onclick="batty.call('echo', {message: 'blue animal'}).then(value => document.querySelector('output').textContent = value.message).catch(error => document.querySelector('output').textContent = error.message)">Generate</button><button onclick="batty.call('delay', {message: document.body.dataset.message, ms: Number(document.body.dataset.ms)}).then(value => document.querySelector('output').textContent = value)">Delayed</button><output></output><a href="next.html">Next page</a>`,
+    `<img src="photo.svg" alt="Fixture image"><script src="${prefix}/site-runtime.js"></script><button onclick="batty.call('echo', {message: 'blue animal'}).then(value => document.querySelector('output').textContent = value.message).catch(error => document.querySelector('output').textContent = error.message)">Generate</button><button onclick="batty.call('delay', {message: document.body.dataset.message, ms: Number(document.body.dataset.ms)}).then(value => document.querySelector('output').textContent = value)">Delayed</button><output></output><a href="plain.html">Next page</a>`,
+  );
+  await fs.writeFile(
+    path.join(site.directory, "plain.html"),
+    '<a href="next.html">Continue to app</a>',
   );
   await fs.writeFile(
     path.join(site.directory, "next.html"),
     `<output></output><script src="${prefix}/site-runtime.js"></script><script>
       batty.call("echo", { message: "next page" }).then(value => document.querySelector("output").textContent = value.message);
-    </script><a href="./">Home</a>`,
+    </script><img src="pending.svg"><a href="./">Home</a>`,
   );
   await fs.writeFile(
     path.join(site.directory, "photo.svg"),
@@ -156,7 +160,16 @@ test("sandboxed nested site previews call functions and reject stale-document re
       .toBe("BLUE ANIMAL");
     expect(await page.locator("iframe").getAttribute("sandbox")).not.toContain("allow-same-origin");
     await frame.getByRole("link", { name: "Next page" }).click();
-    await expect.poll(() => frame.locator("output").textContent()).toBe("NEXT PAGE");
+    // A site may enter its SDK from a document that never claimed a port.
+    // Keep the new load pending after the startup script queues its call.
+    await page.route("**/pending.svg", async (route) => {
+      await frame.getByRole("link", { name: "Home" }).waitFor();
+      await route.fulfill({ contentType: "image/svg+xml", body: "<svg/>" });
+    });
+    await frame.getByRole("link", { name: "Continue to app" }).click();
+    await expect
+      .poll(() => frame.locator("output").textContent(), { timeout: 10000 })
+      .toBe("NEXT PAGE");
     await frame.getByRole("link", { name: "Home" }).click();
     await frame.getByRole("button", { name: "Generate" }).waitFor();
     await registerSiteFunction(sitesDir, site.descriptor.id, "delay", {
@@ -244,7 +257,9 @@ test("sandboxed nested site previews call functions and reject stale-document re
       await open.click();
       expect(await page.locator("iframe").getAttribute("src")).not.toBe(previewSrc);
       await frame.getByRole("button", { name: "Generate" }).click();
-      await expect.poll(() => frame.locator("output").textContent()).toBe("BLUE ANIMAL");
+      await expect
+        .poll(() => frame.locator("output").textContent(), { timeout: 10000 })
+        .toBe("BLUE ANIMAL");
     } finally {
       await new Promise<void>((resolve) => {
         externalServer.close(() => resolve());

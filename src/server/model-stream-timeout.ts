@@ -2,7 +2,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 
-export const MODEL_STREAM_IDLE_TIMEOUT_MS = 300_000;
+export const MODEL_STREAM_IDLE_TIMEOUT_MS = 30_000;
 
 /** Provider timeouts may cover only response headers. Bound silence through completion,
  * not total reasoning time, tool execution, or durable/offline waits. */

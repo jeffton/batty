@@ -24,17 +24,13 @@ function pending(options: SimpleStreamOptions = {}) {
     providerOptions = received;
     return source;
   });
-  const output = withModelStreamTimeout(start)(
-    model,
-    { messages: [] },
-    { timeoutMs: 1000, ...options },
-  );
+  const output = withModelStreamTimeout(start)(model, { messages: [] }, options);
   return { source, output, start, options: () => providerOptions! };
 }
 
 test("silent provider is canceled and partial text survives without executing its unfinished tool call", async () => {
   vi.useFakeTimers();
-  const state = pending();
+  const state = pending({ timeoutMs: 1000 });
   const partial = fauxAssistantMessage([fauxText("Already streamed")]);
   state.source.push({ type: "text_delta", contentIndex: 0, delta: "Already streamed", partial });
   await vi.advanceTimersByTimeAsync(1000);
@@ -58,7 +54,7 @@ test("silent provider is canceled and partial text survives without executing it
 test("reasoning and raw provider progress extend the idle deadline beyond total request duration", async () => {
   vi.useFakeTimers();
   const callback = vi.fn();
-  const state = pending({ onProviderStreamEvent: callback });
+  const state = pending({ timeoutMs: 1000, onProviderStreamEvent: callback });
   let finished = false;
   void state.output.result().then(() => {
     finished = true;
@@ -89,13 +85,23 @@ test("reasoning and raw provider progress extend the idle deadline beyond total 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("transport heartbeat does not conceal a stalled model", async () => {
+test("tool arguments reset the default 30-second idle deadline but transport pings do not", async () => {
   vi.useFakeTimers();
   const state = pending();
-  await vi.advanceTimersByTimeAsync(750);
-  await state.options().onProviderStreamEvent!({ type: "ping" }, model);
-  await vi.advanceTimersByTimeAsync(250);
-  expect((await state.output.result()).stopReason).toBe("error");
+  const progress = state.options().onProviderStreamEvent!;
+  await vi.advanceTimersByTimeAsync(29_000);
+  await progress({ type: "response.function_call_arguments.delta", delta: "part" }, model);
+  await vi.advanceTimersByTimeAsync(29_000);
+  await progress({ type: "ping" }, model);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(state.options().signal!.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.options().signal!.aborted).toBe(true);
+  expect(await state.output.result()).toMatchObject({
+    stopReason: "error",
+    errorMessage: expect.stringContaining("no provider progress for 30000 ms"),
+  });
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test.each([false, true])(
@@ -212,7 +218,6 @@ test("durable run exposes a timeout and does not execute a completed tool call f
       return source;
     }),
   );
-  // The production default is five minutes; shorten only the test's provider options.
   const stream = state.models.streamSimple.bind(state.models);
   state.models.streamSimple = (model, request, options) =>
     stream(model, request, { ...options, timeoutMs: 30 });

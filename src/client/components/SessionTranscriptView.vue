@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import ChatTranscript from "@/client/components/ChatTranscript.vue";
 import { withoutRenderedToolCalls } from "@/client/lib/active-assistant";
 import { buildTranscriptDisplayEntries } from "@/client/lib/transcript-display";
-import { rewindableReplies } from "@/client/lib/rewind-reply";
 import { splitHistoryAndTail } from "@/client/lib/transcript-tail";
 import {
   buildToolStateLookup,
@@ -124,18 +123,11 @@ function addTimestampVisibility(entries: TranscriptDisplayEntry[]): TranscriptDi
   });
 }
 
-const canRewindReply = computed(() =>
-  rewindableReplies(
-    props.session,
-    Boolean(props.allowRewind && props.optimisticMessages.length === 0),
-  ),
-);
 const transcriptDisplay = computed(() =>
   buildTranscriptDisplayEntries(rawTranscriptEntries.value, {
     alwaysShowDetails: props.alwaysShowDetails,
     openDetailsSectionKey: openDetailsSectionKey.value,
     isStreaming: props.session?.isStreaming,
-    canRewindReply: canRewindReply.value,
   }),
 );
 const transcriptEntries = computed<TranscriptDisplayEntry[]>(() =>

@@ -1,6 +1,5 @@
 import { expect, test } from "vite-plus/test";
 import { rewindableReplies } from "./rewind-reply";
-import { buildTranscriptDisplayEntries } from "./transcript-display";
 import type { SessionState, UiAssistantMessage, UiMessage } from "@/shared/types";
 const reply = (id: string, changes: Partial<UiAssistantMessage> = {}): UiAssistantMessage => ({
   id,
@@ -17,7 +16,6 @@ const user = (id: string): UiMessage => ({
   timestamp: 1,
   blocks: [{ type: "text", text: "Next" }],
 });
-const view = (message: UiMessage) => ({ message, toolStatesByCallId: new Map() });
 const session = (messages: UiMessage[], changes: Partial<SessionState> = {}) =>
   ({ messages, isStreaming: false, pendingMessageCount: 0, ...changes }) as SessionState;
 test("eligible terminal replies with later active user or genuine reply, not passive or rewound", () => {
@@ -60,22 +58,4 @@ test("eligible terminal replies with later active user or genuine reply, not pas
   expect(
     cases.map((message) => rewindableReplies(session([message, extra]), true)(message)),
   ).toEqual([true, true, false, false, false, false, false]);
-});
-test("each reply gets its own toggle even within one section and always-show-details", () => {
-  const entries = [view(user("1")), view(reply("2")), view(reply("3")), view(user("4"))];
-  const canRewindReply = rewindableReplies(session(entries.map((entry) => entry.message)), true);
-  for (const alwaysShowDetails of [false, true]) {
-    const result = buildTranscriptDisplayEntries(entries, {
-      canRewindReply,
-      alwaysShowDetails,
-      openDetailsSectionKey: "reply:2",
-    });
-    const replies = result.entries.filter(
-      (entry) => entry.kind === "message" && entry.entry.message.role === "assistant",
-    );
-    expect(replies.map((entry) => entry.kind === "message" && entry.detailsToggle)).toEqual([
-      { sectionKey: "reply:2", expanded: true, rewind: true },
-      { sectionKey: "reply:3", expanded: false, rewind: true },
-    ]);
-  }
 });

@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { Check, Copy } from "@lucide/vue";
-defineProps<{ copied: boolean }>();
-const emit = defineEmits<{ copy: [] }>();
+import { Check, Copy, Rewind } from "@lucide/vue";
+defineProps<{ copied: boolean; canRewind?: boolean }>();
+const emit = defineEmits<{ copy: []; rewind: [] }>();
 </script>
 
 <template>
   <div class="reply-actions">
+    <button
+      v-if="canRewind"
+      type="button"
+      aria-label="Rewind to this reply"
+      title="Rewind to this reply"
+      aria-haspopup="dialog"
+      @click="emit('rewind')"
+    >
+      <Rewind :size="22" aria-hidden="true" />
+    </button>
     <button
       type="button"
       :aria-label="copied ? 'Copied reply markdown' : 'Copy reply as markdown'"

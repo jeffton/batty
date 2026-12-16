@@ -40,6 +40,7 @@ const props = withDefaults(
     toolStatesByCallId?: Map<string, ToolDisplayState>;
     showTimestamp?: boolean;
     allowSessionPopovers?: boolean;
+    canRewind?: boolean;
   }>(),
   {
     toolStatesByCallId: () => new Map(),
@@ -47,6 +48,7 @@ const props = withDefaults(
     allowSessionPopovers: true,
   },
 );
+const emit = defineEmits<{ rewind: [] }>();
 
 const emojiOnly = computed(() => {
   if (props.message.role !== "user" && props.message.role !== "assistant") return false;
@@ -448,11 +450,12 @@ async function copyAssistantMarkdown(): Promise<void> {
           <ReplyActions
             v-if="segmentIndex === replySegmentIndex"
             :copied="copied"
+            :can-rewind="props.canRewind"
             @copy="copyAssistantMarkdown"
+            @rewind="emit('rewind')"
           >
             <slot name="assistant-actions" />
           </ReplyActions>
-          <slot v-if="segmentIndex === replySegmentIndex" name="reply-leading" />
 
           <template
             v-for="(block, blockIndex) in segment.blocks"
@@ -519,10 +522,14 @@ async function copyAssistantMarkdown(): Promise<void> {
         v-if="hasReplyAttachments && lastAttachmentSegmentIndex < 0"
         class="message__segment message__segment--bubble message__attachments"
       >
-        <ReplyActions :copied="copied" @copy="copyAssistantMarkdown">
+        <ReplyActions
+          :copied="copied"
+          :can-rewind="props.canRewind"
+          @copy="copyAssistantMarkdown"
+          @rewind="emit('rewind')"
+        >
           <slot name="assistant-actions" />
         </ReplyActions>
-        <slot name="reply-leading" />
         <AttachedFilesList v-if="attachedFiles.length > 0" :files="attachedFiles" />
         <SharedSitesList
           v-if="sharedSites.length > 0"
@@ -888,8 +895,7 @@ async function copyAssistantMarkdown(): Promise<void> {
 }
 
 .message__diff-button,
-.message__notice-btn,
-:slotted(.message__reply-action) {
+.message__notice-btn {
   justify-self: start;
   display: inline-flex;
   align-items: center;
@@ -916,8 +922,7 @@ async function copyAssistantMarkdown(): Promise<void> {
 }
 
 .message__diff-button:focus-visible,
-.message__notice-btn:focus-visible,
-:slotted(.message__reply-action:focus-visible) {
+.message__notice-btn:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
@@ -925,7 +930,6 @@ async function copyAssistantMarkdown(): Promise<void> {
 @media (hover: hover) {
   .message__diff-button:hover,
   .message__notice-btn:hover,
-  :slotted(.message__reply-action:hover),
   .message__notice-sites :deep(.shared-sites__open:hover) {
     background: color-mix(in srgb, var(--color-bg-inline-code) 90%, currentColor);
   }

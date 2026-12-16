@@ -64,7 +64,9 @@
         }),
         user(9, "Next question"),
       ];
-      const failure = new URLSearchParams(location.search).has("failure");
+      const query = new URLSearchParams(location.search);
+      const failure = query.has("failure");
+      const worker = query.has("worker");
       const messages = failure
         ? [
             ...transcript.slice(-3),
@@ -79,9 +81,20 @@
             }),
           ]
         : transcript;
+      if (query.has("details")) {
+        messages.push(
+          reply(10, "", {
+            turnPhase: "intermediate",
+            blocks: [
+              { type: "toolCall", id: "only-tool", name: "bash", arguments: { command: "true" } },
+            ],
+          }),
+          user(11, "Another question"),
+        );
+      }
       const session = reactive({
-        id: "main",
-        sessionId: "1",
+        id: worker ? "worker" : "main",
+        sessionId: worker ? "2" : "1",
         isStreaming: false,
         pendingMessageCount: 0,
         messages,
@@ -98,7 +111,8 @@
         render: () =>
           h(SessionTranscriptView, {
             session,
-            allowRewind: true,
+            allowRewind: !worker,
+            alwaysShowDetails: worker,
             loadOlderMessages: async () => {},
             style: { width: "100%" },
           }),

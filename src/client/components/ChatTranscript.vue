@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown, Rewind } from "@lucide/vue";
+import { ArrowDown } from "@lucide/vue";
 import { Virtualizer } from "virtua/vue";
 import { computed, ref } from "vue";
 import { rewoundRangeLookup } from "@/client/lib/rewound-ranges";
@@ -102,30 +102,14 @@ defineExpose({
               :tool-states-by-call-id="displayEntry.entry.toolStatesByCallId"
               :show-timestamp="displayEntry.showTimestamp"
               :allow-session-popovers="props.allowSessionPopovers"
+              :can-rewind="canRewind(displayEntry.entry.message)"
+              @rewind="selectRewind(displayEntry.entry.message)"
             >
               <template v-if="displayEntry.detailsToggle" #assistant-actions>
                 <TranscriptDetailsButton
                   :expanded="displayEntry.detailsToggle.expanded"
                   @toggle="emit('toggleDetails', displayEntry.detailsToggle.sectionKey)"
                 />
-              </template>
-              <template
-                v-if="
-                  displayEntry.detailsToggle?.expanded &&
-                  displayEntry.detailsToggle.rewind &&
-                  canRewind(displayEntry.entry.message)
-                "
-                #reply-leading
-              >
-                <button
-                  type="button"
-                  class="message__reply-action transcript__rewind"
-                  aria-haspopup="dialog"
-                  @click="selectRewind(displayEntry.entry.message)"
-                >
-                  <Rewind :size="16" aria-hidden="true" />
-                  Rewind to this reply
-                </button>
               </template>
             </ChatMessage>
             <div v-else class="transcript__details-actions">
@@ -155,30 +139,14 @@ defineExpose({
             :tool-states-by-call-id="displayEntry.entry.toolStatesByCallId"
             :show-timestamp="displayEntry.showTimestamp"
             :allow-session-popovers="props.allowSessionPopovers"
+            :can-rewind="canRewind(displayEntry.entry.message)"
+            @rewind="selectRewind(displayEntry.entry.message)"
           >
             <template v-if="displayEntry.detailsToggle" #assistant-actions>
               <TranscriptDetailsButton
                 :expanded="displayEntry.detailsToggle.expanded"
                 @toggle="emit('toggleDetails', displayEntry.detailsToggle.sectionKey)"
               />
-            </template>
-            <template
-              v-if="
-                displayEntry.detailsToggle?.expanded &&
-                displayEntry.detailsToggle.rewind &&
-                canRewind(displayEntry.entry.message)
-              "
-              #reply-leading
-            >
-              <button
-                type="button"
-                class="message__reply-action transcript__rewind"
-                aria-haspopup="dialog"
-                @click="selectRewind(displayEntry.entry.message)"
-              >
-                <Rewind :size="16" aria-hidden="true" />
-                Rewind to this reply
-              </button>
             </template>
           </ChatMessage>
           <div v-else class="transcript__details-actions">
@@ -228,10 +196,6 @@ defineExpose({
   overflow-anchor: none;
   padding: 0.6rem calc(var(--safe-area-right) + 0.8rem) 0.2rem calc(var(--safe-area-left) + 0.8rem);
   background: var(--color-bg-app);
-}
-
-.transcript__rewind {
-  margin-bottom: 0.45rem;
 }
 
 .transcript__run-failure {

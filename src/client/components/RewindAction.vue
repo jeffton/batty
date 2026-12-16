@@ -94,14 +94,14 @@ defineExpose({ canSelect, select });
       class="rewind-dialog"
       floating
       role="dialog"
-      aria-label="Rewind"
+      :aria-labelledby="`${popoverId}-title`"
       @toggle="
         (event: Event) => {
           if ((event as ToggleEvent).newState === 'closed') clear();
         }
       "
     >
-      <h2>Rewind</h2>
+      <h2 :id="`${popoverId}-title`">Rewind to this reply</h2>
       <p>
         This reply stays. Future requests skip the conversation after it. History and direct notices
         stay; nothing is undone. Active subagents keep working.

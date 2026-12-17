@@ -206,8 +206,9 @@ overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.4.2000
 
 patchedDependencies:
+  '@earendil-works/pi-ai@1.10.0': eded96e0a6f60a1fbe08d02d463fd01f05b1c18bc71fa7ad659c76ef28e2facb
   '@earendil-works/pi-coding-agent@1.10.0': 78790c7caf97fed98e9275e52d90289d48cf4694053d53bcb9dad1492ef87ab5
-  '@earendil-works/pi-durable@1.10.0': 9f9a9ad06faeb2d859a1ca2e35aaac20fff2662c2c35fbea826c121b45f4353a
+  '@earendil-works/pi-durable@1.10.0': 410017de9b93d4911043e3cfa8985f648592772dc0e2d1d1651fedb8d95e3c06
 
 importers:
 
@@ -221,7 +222,7 @@ importers:
         version: 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
       '@earendil-works/pi-ai':
         specifier: 1.10.0
-        version: 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
+        version: 1.10.0(patch_hash=eded96e0a6f60a1fbe08d02d463fd01f05b1c18bc71fa7ad659c76ef28e2facb)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
       '@earendil-works/pi-codemode':
         specifier: 1.10.0
         version: 1.10.0
@@ -230,7 +231,7 @@ importers:
         version: 1.10.0(patch_hash=78790c7caf97fed98e9275e52d90289d48cf4694053d53bcb9dad1492ef87ab5)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.2)
       '@earendil-works/pi-durable':
         specifier: 1.10.0
-        version: 1.10.0(patch_hash=9f9a9ad06faeb2d859a1ca2e35aaac20fff2662c2c35fbea826c121b45f4353a)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
+        version: 1.10.0(patch_hash=410017de9b93d4911043e3cfa8985f648592772dc0e2d1d1651fedb8d95e3c06)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
       '@earendil-works/pi-mcp':
         specifier: 1.10.0
         version: 1.10.0
@@ -5763,7 +5764,7 @@ snapshots:
 
   '@earendil-works/pi-agent-core@1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)':
     dependencies:
-      '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
+      '@earendil-works/pi-ai': 1.10.0(patch_hash=eded96e0a6f60a1fbe08d02d463fd01f05b1c18bc71fa7ad659c76ef28e2facb)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
       '@earendil-works/pi-schema': 1.10.0
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -5778,7 +5779,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)':
+  '@earendil-works/pi-ai@1.10.0(patch_hash=eded96e0a6f60a1fbe08d02d463fd01f05b1c18bc71fa7ad659c76ef28e2facb)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -5811,7 +5812,7 @@ snapshots:
   '@earendil-works/pi-coding-agent@1.10.0(patch_hash=78790c7caf97fed98e9275e52d90289d48cf4694053d53bcb9dad1492ef87ab5)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.2)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
-      '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
+      '@earendil-works/pi-ai': 1.10.0(patch_hash=eded96e0a6f60a1fbe08d02d463fd01f05b1c18bc71fa7ad659c76ef28e2facb)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
       '@earendil-works/pi-codemode': 1.10.0
       '@earendil-works/pi-mcp': 1.10.0
       '@earendil-works/pi-schema': 1.10.0
@@ -5845,10 +5846,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.10.0(patch_hash=9f9a9ad06faeb2d859a1ca2e35aaac20fff2662c2c35fbea826c121b45f4353a)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)':
+  '@earendil-works/pi-durable@1.10.0(patch_hash=410017de9b93d4911043e3cfa8985f648592772dc0e2d1d1651fedb8d95e3c06)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)':
     dependencies:
       '@earendil-works/chord': 1.10.0(esbuild@0.28.2)(ws@8.23.2)
-      '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
+      '@earendil-works/pi-ai': 1.10.0(patch_hash=eded96e0a6f60a1fbe08d02d463fd01f05b1c18bc71fa7ad659c76ef28e2facb)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)
       '@earendil-works/pi-codemode': 1.10.0
       '@earendil-works/pi-images': 0.1.1
       '@earendil-works/pi-schema': 1.10.0

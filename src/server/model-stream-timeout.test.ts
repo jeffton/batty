@@ -261,7 +261,7 @@ test("Codex cancels a silent SSE response body at the default 30-second idle dea
 });
 
 test.each(["websocket", "sse"] as const)(
-  "Codex %s ignores transport and provider keepalives after a partial subagent request",
+  "Codex %s credits sequenced argument bytes but rejects replay and keepalives",
   async (transport) => {
     const events = [
       { type: "response.created", response: { id: "fixture" } },
@@ -315,19 +315,40 @@ test.each(["websocket", "sse"] as const)(
           { ...options, transport, apiKey, fetch },
         ),
       )(model, { messages: [] }, { onProviderStreamEvent: () => received.resolve() });
+      const deltas: string[] = [];
       const read = (async () => {
         for await (const event of output) {
-          if (event.type === "toolcall_delta") started.resolve();
+          if (event.type === "toolcall_delta") {
+            deltas.push(event.delta);
+            started.resolve();
+          }
         }
       })();
       await started.promise;
       await vi.advanceTimersByTimeAsync(0);
+      async function packet(event: object) {
+        received = Promise.withResolvers<void>();
+        send(event);
+        await received.promise;
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      const argument = (sequence_number: number, delta: string) => ({
+        type: "response.function_call_arguments.delta",
+        output_index: 0,
+        sequence_number,
+        delta,
+      });
+      const chunks = ["\\u", "0", "0", "4", "1", "x"];
+      for (const [seq, chunk] of chunks.entries()) {
+        await vi.advanceTimersByTimeAsync(12_000);
+        await packet(argument(seq + 3, chunk));
+      }
       for (const type of ["heartbeat", "ping", "response.in_progress"]) {
         await vi.advanceTimersByTimeAsync(9_000);
-        received = Promise.withResolvers<void>();
-        send!({ type });
-        await received.promise;
+        await packet(argument(8, "x"));
+        await packet({ type });
       }
+      expect(deltas.slice(1)).toEqual(chunks);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(await output.result()).toMatchObject({
         stopReason: "error",

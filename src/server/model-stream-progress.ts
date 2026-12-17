@@ -35,17 +35,14 @@ export function modelStreamProgress() {
       lastSequence = sequence;
     }
     if (type === "response.created" || type === "response.completed") return once(type);
-    if (typeof delta !== "string" || !delta.trim()) return false;
+    if (typeof delta !== "string" || delta.length === 0) return false;
     switch (type) {
       case "response.reasoning.delta":
       case "response.reasoning_text.delta":
       case "response.reasoning_summary_text.delta":
       case "response.reasoning_encrypted_content.delta":
-        break;
       case "response.function_call_arguments.delta":
       case "response.custom_tool_call_input.delta":
-        // Once Pi has opened the tool, require its parsed input to advance.
-        if (milestones.has("tool")) return false;
         break;
       default:
         return false;
@@ -60,7 +57,6 @@ export function modelStreamProgress() {
     const { type, contentIndex, partial } = event;
     const block = partial.content[contentIndex];
     if (type.endsWith("_end")) return once(`${contentIndex}:${type}`);
-    if (type === "toolcall_start") milestones.add("tool");
     const size =
       block?.type === "toolCall"
         ? argumentSize(block.arguments)

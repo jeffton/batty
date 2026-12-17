@@ -369,7 +369,7 @@ index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8
      compacted?: TaskId<CompactionResult>;
      model: ModelRef;
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8168d8987 100644
+index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b20e394b69 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -1,17 +1,20 @@
@@ -738,7 +738,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
      if (policy !== "continue")
          return { policy };
      return { policy, boundary: await prepareBoundary(tx, runtime.conversationId, settings) };
-@@ -533,6 +716,67 @@ export async function convertPartial(tx, live, conversationId) {
+@@ -533,6 +716,74 @@ export async function convertPartial(tx, live, conversationId) {
      const message = copyJson(partial);
      await appendAssistant(tx, conversationId, { ...message, stopReason: "aborted" });
  }
@@ -759,15 +759,22 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
 +            }, timeoutMs);
 +        }
 +    };
-+    const guarded = scopedRuntime(runtime, bounded.abortSignal, (change, ctx, options) =>
-+        runtime.commit(async (tx, current) => {
++    const guarded = scopedRuntime(runtime, bounded.abortSignal, (change, ctx, options) => {
++        let checkpoint = false;
++        return runtime.commit(async (tx, current) => {
 +            bounded.abortSignal.throwIfAborted();
 +            const next = await change(tx, current);
-+            bounded.abortSignal.throwIfAborted();
-+            if (next !== undefined)
-+                watch();
++            checkpoint = next !== undefined;
 +            return next;
-+        }, ctx, options));
++        }, ctx, {
++            ...options,
++            beforeAdmission() {
++                bounded.abortSignal.throwIfAborted();
++                if (checkpoint)
++                    watch();
++            },
++        });
++    });
 +    watch("request");
 +    try {
 +        await awaitWithContext(run(guarded, bounded, watch), bounded);
@@ -806,7 +813,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
  /** The `beforeProviderRequest` replacement chain over one provider request body. */
  async function providerPayload(runtime, model, payload, context) {
      let current = payload;
-@@ -550,7 +794,7 @@ async function providerPayload(runtime, model, payload, context) {
+@@ -550,7 +801,7 @@ async function providerPayload(runtime, model, payload, context) {
   * thinking grew by and applies the argument changes since the last one (`PartialChanges`), so its cost follows the new
   * text, not the strings' length.
   */
@@ -815,7 +822,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
      const interval = runtime.settings.progress.partialIntervalMs;
      let pending;
      let timer;
-@@ -593,7 +837,9 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+@@ -593,7 +844,9 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
          });
      };
      try {
@@ -825,7 +832,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
          for await (const event of events) {
              // A partial without content, such as pi-ai's opening `start` event, shows nothing; a deferred response
              // never gets past it, so it never leaves a partial.
-@@ -604,6 +850,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+@@ -604,6 +857,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
              if (timer === undefined && inFlight === undefined)
                  timer = runtime.setTimer(flush, interval);
          }
@@ -833,7 +840,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
          return await events.result();
      }
      finally {
-@@ -873,10 +1120,10 @@ function prepareHookTasks(runtime, requests, prepared) {
+@@ -873,10 +1127,10 @@ function prepareHookTasks(runtime, requests, prepared) {
          throw new AggregateError(rejected, `${rejected.length} hook task requests were rejected`);
  }
  /** Create the tasks hooks asked for, prepared by `prepareHookTasks()`, as children of the generation. */
@@ -846,7 +853,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
      }
      return tasks;
  }
-@@ -995,7 +1242,7 @@ async function roundSlots(runtime, context) {
+@@ -995,7 +1249,7 @@ async function roundSlots(runtime, context) {
   * (`turn_limit`), end it at a queued reset, or hand it to the next generation at the `postTools` boundary, in the
   * handoff's new context when there is one (spec §8.5).
   */
@@ -855,7 +862,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
      const conversationId = runtime.conversationId;
      const controls = new Map();
      const outcomes = await runtime.outcomes(tools, context);
-@@ -1065,7 +1312,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1065,7 +1319,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
                  delete live.nestedTools;
                  if (live.run?.taskId === runtime.taskId)
                      live.run.inputs.push(...users);
@@ -865,7 +872,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1092,8 +1340,9 @@ export async function startRun(tx, conversationId, live, run, options) {
+@@ -1092,8 +1347,9 @@ export async function startRun(tx, conversationId, live, run, options) {
          delete live.runFailure;
  }
  /** A generation owned by its conversation. */
@@ -1216,3 +1223,54 @@ index c89a7ae2ac851a1a3b1020be2532cd6179291dd2..ccbd4d8a46303a94c4433fbcfd4ff6be
  export { UsageDoc, type UsageState } from "./harness/usage.ts";
  export type { ConversationView, ConversationWindow } from "./harness/view.ts";
  export { createSession } from "./session/session.ts";
+diff --git a/dist/session/session.js b/dist/session/session.js
+index 9167948312733935634f5fa1a34c6e74b778103e..e69dec4730fe33c052836b1f18273c382efd4b88 100644
+--- a/dist/session/session.js
++++ b/dist/session/session.js
+@@ -328,7 +328,7 @@ export class SessionImpl {
+         catch (error) {
+             return Promise.reject(error);
+         }
+-        return this.#enqueue((index) => this.#runCommit(change, context, scope, withinMs, index));
++        return this.#enqueue((index) => this.#runCommit(change, context, scope, withinMs, index, options?.beforeAdmission));
+     }
+     /**
+      * Internal: `commitWith()` for a commit of the scheduler's own whose outcome goes only to scheduler code. When it
+@@ -787,7 +787,7 @@ export class SessionImpl {
+                 this.#touchDocument(addressId);
+         };
+     }
+-    async #runCommit(change, context, scope, withinMs, index) {
++    async #runCommit(change, context, scope, withinMs, index, beforeAdmission) {
+         this.#assertHealthy();
+         context.abortSignal?.throwIfAborted();
+         const tx = new Transaction(this.#host, context, scope);
+@@ -823,9 +823,20 @@ export class SessionImpl {
+             throw new ReadOnlySession("a commit with writes");
+         }
+         const discard = () => tx.discard();
++        const admit = () => {
++            try {
++                beforeAdmission?.();
++            }
++            catch (error) {
++                tx.discard();
++                this.#sweepDocuments();
++                throw error;
++            }
++        };
+         if (withinMs !== undefined) {
+             const held = tx.holdable();
+             if (held !== undefined) {
++                admit();
+                 // Adopted in memory when the commits before it are published, as a part of no storage call.
+                 const part = this.#writer.admit({
+                     index,
+@@ -850,6 +861,7 @@ export class SessionImpl {
+                 throw error;
+             }
+         }
++        admit();
+         // Logical admission. Held changes leave their queue only here, once nothing but Storage can fail; a commit never
+         // stores a hold adopted after it in line order. Taken before the keys, so the documents it stores held changes of
+         // are its writes too: a later job that reads one waits for it instead of storing them again.

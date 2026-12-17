@@ -1,0 +1,25 @@
+diff --git a/dist/api/openai-codex-responses.js b/dist/api/openai-codex-responses.js
+index 0f4e1a03accdd250f79d1221e54e90b4dd18e995..33c7b00bd9587128861a23ceca6fc75ea62ca5d9 100644
+--- a/dist/api/openai-codex-responses.js
++++ b/dist/api/openai-codex-responses.js
+@@ -548,6 +548,7 @@ function extractCodexEventError(event) {
+     };
+ }
+ async function* mapCodexEvents(events, output, model, onProviderStreamEvent) {
++    let lastDeltaSequence = -1;
+     for await (const event of events) {
+         try {
+             await onProviderStreamEvent?.(event, model);
+@@ -559,6 +560,12 @@ async function* mapCodexEvents(events, output, model, onProviderStreamEvent) {
+         const type = typeof event.type === "string" ? event.type : undefined;
+         if (!type)
+             continue;
++        // A replay must not be appended to the response or reported as fresh normalized progress.
++        if (type.endsWith(".delta") && typeof event.sequence_number === "number") {
++            if (event.sequence_number <= lastDeltaSequence)
++                continue;
++            lastDeltaSequence = event.sequence_number;
++        }
+         if (type === "error") {
+             const { code, message } = extractCodexEventError(event);
+             throw new CodexApiError(`Codex error: ${message || code || JSON.stringify(event)}`, {

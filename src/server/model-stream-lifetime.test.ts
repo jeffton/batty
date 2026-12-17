@@ -187,6 +187,64 @@ test.each(["provider", "finalization"] as const)(
   15_000,
 );
 
+test("stalled membership resolution cannot admit a late tool checkpoint", async () => {
+  await withRuntime(async (runtime, provider) => {
+    type Transaction = { stagedTasks(): { state: { checkpoint?: { phase: string } } }[] };
+    const harness = runtime.harness as unknown as {
+      membershipKeys(tx: Transaction): string[] | Promise<string[]>;
+    };
+    const membership = harness.membershipKeys.bind(harness);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const stream = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    vi.spyOn(harness, "membershipKeys").mockImplementation(async (tx) => {
+      if (tx.stagedTasks().some((task) => task.state.checkpoint?.phase === "tools")) {
+        entered.resolve();
+        await release.promise;
+      }
+      return membership(tx);
+    });
+    provider.setResponses([
+      async () => {
+        ready.resolve();
+        await stream.promise;
+        return tool("subagent", { action: "run", prompt: "never admit" });
+      },
+      () => fauxAssistantMessage("queue drained"),
+    ]);
+    try {
+      const first = await runtime.main.submit({ type: "input", content: "start worker" }, context);
+      await ready.promise;
+      const next = await runtime.main.submit(
+        { type: "input", content: "follow-up", whenBusy: "followUp" },
+        context,
+      );
+      stream.resolve();
+      await entered.promise;
+      await delay(shortDeadlineMs * 2);
+      release.resolve();
+      expect(await first.wait(context)).toMatchObject({
+        status: "unanswered",
+        reason: "model_error",
+        detail: expect.stringContaining("no finalization progress"),
+      });
+      expect((await next.wait(context)).status).toBe("done");
+      await runtime.main.waitForIdle(context);
+      const state = await runtime.state();
+      expect(
+        state.messages.filter((m) => m.role === "assistant" && m.stopReason === "error"),
+      ).toHaveLength(1);
+      expect(state.messages.some((m) => m.role === "toolResult")).toBe(false);
+      expect(await runtime.orchestration.listRunning()).toHaveLength(0);
+      expect(provider.state.callCount).toBe(2);
+    } finally {
+      stream.resolve();
+      release.resolve();
+    }
+  }, shortDeadlineMs);
+}, 15_000);
+
 test.skipIf(process.platform === "win32")(
   "the main Codex watchdog releases a completed model stream while real Bash runs",
   async () => {

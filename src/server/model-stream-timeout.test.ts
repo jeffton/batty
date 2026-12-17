@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { once } from "node:events";
+import { WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -6,7 +8,13 @@ import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { streamSimple as codexStream } from "@earendil-works/pi-ai/api/openai-codex-responses";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
-import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
 import { withModelStreamTimeout } from "./model-stream-timeout";
 import { recoverNetwork } from "./network-recovery";
 import { fixture } from "./orchestration-test-fixture";
@@ -62,13 +70,16 @@ test("reasoning and raw provider progress extend the idle deadline beyond total 
   for (let i = 0; i < 4; i++) {
     await vi.advanceTimersByTimeAsync(750);
     if (i % 2)
-      await state.options().onProviderStreamEvent!({ type: "response.in_progress" }, model);
+      await state.options().onProviderStreamEvent!(
+        { type: "response.reasoning_text.delta", sequence_number: i, delta: "a" },
+        model,
+      );
     else
       state.source.push({
         type: "thinking_delta",
         contentIndex: 0,
         delta: "thinking",
-        partial: fauxAssistantMessage([]),
+        partial: fauxAssistantMessage([fauxThinking("thinking".repeat(i + 1))]),
       });
   }
   await vi.advanceTimersByTimeAsync(750);
@@ -103,6 +114,65 @@ test("tool arguments reset the default 30-second idle deadline but transport pin
   });
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("status events, duplicate deltas and unchanged tool arguments cannot extend a partial call", async () => {
+  vi.useFakeTimers();
+  const state = pending();
+  const raw = state.options().onProviderStreamEvent!;
+  const call = fauxToolCall("subagent", { action: "resume", sessionId: "42", prompt: "a" });
+  const partial = fauxAssistantMessage([call]);
+  state.source.push({ type: "toolcall_start", contentIndex: 0, partial });
+  for (let i = 0; i < 3; i++) {
+    await vi.advanceTimersByTimeAsync(29_000);
+    call.arguments.prompt += "a";
+    state.source.push({ type: "toolcall_delta", contentIndex: 0, partial, delta: "a" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.options().signal!.aborted).toBe(false);
+  }
+  for (const type of [
+    "ping",
+    "heartbeat",
+    "response.in_progress",
+    "codex.rate_limits",
+    "response.function_call_arguments.delta",
+  ]) {
+    await vi.advanceTimersByTimeAsync(5999);
+    await raw({ type, delta: "a", sequence_number: 12 }, model);
+    state.source.push({ type: "toolcall_delta", contentIndex: 0, partial, delta: "a" });
+  }
+  await vi.advanceTimersByTimeAsync(5);
+  expect(await state.output.result()).toMatchObject({
+    stopReason: "error",
+    rawStopReason: "model_stream_stalled",
+    content: [],
+  });
+});
+
+test.each(["done", "end"])(
+  "the provider cannot strand result() after %s or dispatch late tools",
+  async (end) => {
+    vi.useFakeTimers();
+    const state = pending();
+    const completed = fauxAssistantMessage(
+      [fauxToolCall("subagent", { action: "run", prompt: "should never run" })],
+      { stopReason: "toolUse" },
+    );
+    const late = Promise.withResolvers<typeof completed>();
+    vi.spyOn(state.source, "result").mockReturnValue(late.promise);
+    if (end === "done") state.source.push({ type: "done", message: completed, reason: "toolUse" });
+    else state.source.end();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await state.output.result()).toMatchObject({
+      stopReason: "error",
+      rawStopReason: "model_stream_stalled",
+      content: [],
+    });
+    late.resolve(completed);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.options().signal!.aborted).toBe(true);
+    expect((await state.output.result()).stopReason).toBe("error");
+  },
+);
 
 test.each([false, true])(
   "user cancellation is aborted, including cancellation before dispatch (%s)",
@@ -189,6 +259,90 @@ test("Codex cancels a silent SSE response body at the default 30-second idle dea
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(cancel).toHaveBeenCalledTimes(1);
 });
+
+test.each(["websocket", "sse"] as const)(
+  "Codex %s ignores transport and provider keepalives after a partial subagent request",
+  async (transport) => {
+    const events = [
+      { type: "response.created", response: { id: "fixture" } },
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { type: "function_call", id: "a", call_id: "b", name: "subagent", arguments: "" },
+      },
+      {
+        type: "response.function_call_arguments.delta",
+        output_index: 0,
+        delta: '{"action":"resume","sessionId":"42","prompt":"still generating',
+      },
+    ];
+    const ws = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(ws, "listening");
+    const address = ws.address() as { port: number };
+    const started = Promise.withResolvers<void>();
+    let received = Promise.withResolvers<void>();
+    let send: (event: object) => void;
+    ws.on("connection", (peer) => {
+      peer.once("message", () => {
+        send = (event) => peer.send(JSON.stringify(event));
+        events.forEach(send);
+      });
+    });
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              send = (event) =>
+                controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+              events.forEach(send);
+            },
+          }),
+        ),
+    );
+    const apiKey = `test.${btoa(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "test" } }))}.test`;
+    try {
+      vi.useFakeTimers();
+      const output = withModelStreamTimeout((_model, request, options) =>
+        codexStream(
+          {
+            ...model,
+            api: "openai-codex-responses",
+            provider: "openai-codex",
+            baseUrl: `http://127.0.0.1:${address.port}`,
+          },
+          normalizeContext(request),
+          { ...options, transport, apiKey, fetch },
+        ),
+      )(model, { messages: [] }, { onProviderStreamEvent: () => received.resolve() });
+      const read = (async () => {
+        for await (const event of output) {
+          if (event.type === "toolcall_delta") started.resolve();
+        }
+      })();
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(0);
+      for (const type of ["heartbeat", "ping", "response.in_progress"]) {
+        await vi.advanceTimersByTimeAsync(9_000);
+        received = Promise.withResolvers<void>();
+        send!({ type });
+        await received.promise;
+      }
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await output.result()).toMatchObject({
+        stopReason: "error",
+        rawStopReason: "model_stream_stalled",
+        content: [],
+      });
+      await read;
+      expect(fetch).toHaveBeenCalledTimes(transport === "sse" ? 1 : 0);
+    } finally {
+      vi.useRealTimers();
+      for (const peer of ws.clients) peer.terminate();
+      await new Promise<void>((resolve) => ws.close(() => resolve()));
+    }
+  },
+);
 
 test("durable run exposes a timeout and does not execute a completed tool call from an incomplete response", async () => {
   const state = await fixture();

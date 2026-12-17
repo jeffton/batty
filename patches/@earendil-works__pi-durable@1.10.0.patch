@@ -369,11 +369,18 @@ index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8
      compacted?: TaskId<CompactionResult>;
      model: ModelRef;
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb797ac889 100644
+index e456da6c6d234a6898d34e230f16862e3ea074d0..c2d94a1c2c1967accf6b4cbe7d3dabb8168d8987 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
-@@ -6,7 +6,8 @@ import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.j
+@@ -1,17 +1,20 @@
+ import { copyJson } from "@earendil-works/chord/json";
++import { awaitWithContext, withAbortSignal } from "@earendil-works/chord/context";
+ import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
+ import { isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai/utils/retry";
+ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+ import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.js";
  import { defineTask } from "../tasks.js";
++import { ROOT_CONVERSATION_ID } from "../types.js";
  import { addTools, agentHooks, sectionExtension } from "./agent.js";
  import { CompactionTask, compactionPolicy, createCompaction, estimateContext, selectCut } from "./compaction.js";
 -import { applyBoundary, hasQueuedReset, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
@@ -382,7 +389,13 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
  import { cutOffCount, cutOffTooOften, endRun, LiveDoc, PROGRESS_COMMIT, salvageable, } from "./live.js";
  import { PartialChanges } from "./partial-changes.js";
  import { planSystemEntry, renderSections, replaySections } from "./prompt.js";
-@@ -45,8 +46,9 @@ export const GenerationTask = defineTask({
+ import { ensureProviderSessionId } from "./provider.js";
+-import { endedByCrashes } from "./scheduler.js";
++import { endedByCrashes, scopedRuntime } from "./scheduler.js";
+ import { appendToolResult, harnessError, ToolTask } from "./tool.js";
+ import { recordUsage } from "./usage.js";
+ import { optionalExtension } from "./util.js";
+@@ -45,8 +48,9 @@ export const GenerationTask = defineTask({
              const agent = await runtime.agent(context);
              const settings = runtime.settings;
              const { model, thinkingLevel } = agent;
@@ -394,7 +407,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
                  return failNoModel(runtime, model, context);
              const { attempt, compacted, overflow, threshold: blocked } = task.state.checkpoint;
              if (compacted !== undefined && overflow !== undefined) {
-@@ -63,7 +65,12 @@ export const GenerationTask = defineTask({
+@@ -63,7 +67,12 @@ export const GenerationTask = defineTask({
                      return failModelError(runtime, compactionFailure(outcome), context);
                  }
              }
@@ -408,7 +421,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
              // The model owes an answer only to a context ending in a user message or tool results; system messages say
              // nothing it answers. Otherwise, as for a continue after an answer or in an empty conversation, end the run
              // before any request.
-@@ -86,7 +93,7 @@ export const GenerationTask = defineTask({
+@@ -86,7 +95,7 @@ export const GenerationTask = defineTask({
                  ...optionalExtension(sectionExtension(agent, section.key)),
              }), context);
              const entry = planSystemEntry(view, desired, agent.tools, runtime.now());
@@ -417,7 +430,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
                  ? thresholdCompaction(view, entry, resolved.contextWindow, compactionPolicy(settings, model, agent.compaction))
                  : undefined;
              if (threshold === "blocking") {
-@@ -114,29 +121,45 @@ export const GenerationTask = defineTask({
+@@ -114,48 +123,70 @@ export const GenerationTask = defineTask({
                      thinkingLevel,
                      streamOptions: settings.stream,
                      cutoff,
@@ -474,18 +487,72 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
 +            }
 +            if (external ? adapter?.matches(ref) !== true : model === undefined)
                  return failNoModel(runtime, ref, context);
-             const view = await runtime.context(conversationId, context, { at: cutoff });
-             let messages = view.messages;
-@@ -145,6 +168,8 @@ export const GenerationTask = defineTask({
-                 if (replaced !== undefined)
-                     messages = replaced.messages;
+-            const view = await runtime.context(conversationId, context, { at: cutoff });
+-            let messages = view.messages;
+-            await runtime.hooks.each("beforeRequest", async (hook) => {
+-                const replaced = await hook({ messages }, runtime, context);
+-                if (replaced !== undefined)
+-                    messages = replaced.messages;
++            await guardRequest(runtime, context, ref, external ? undefined : streamOptions.timeoutMs, async (runtime, context, watch) => {
++                const view = await runtime.context(conversationId, context, { at: cutoff });
++                let messages = view.messages;
++                await runtime.hooks.each("beforeRequest", async (hook) => {
++                    const replaced = await hook({ messages }, runtime, context);
++                    if (replaced !== undefined)
++                        messages = replaced.messages;
++                });
++                if (external)
++                    return requestExternal(runtime, adapter, task, view, messages, context);
++                const options = {
++                    ...streamOptions,
++                    signal: runtime.signal,
++                    telemetry: context.telemetry,
++                    sessionId: await ensureProviderSessionId(runtime, context),
++                    ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
++                    onPayload: (payload) => providerPayload(runtime, model, payload, context),
++                };
++                const message = await streamResponse(runtime, model, messages, options, attempt, context, watch);
++                if (conversationId === ROOT_CONVERSATION_ID && message.rawStopReason === "model_stream_stalled")
++                    return settleStall(runtime, ref, message.errorMessage, context, message);
++                const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
++                await classify(runtime, request, message, context);
              });
-+            if (external)
-+                return requestExternal(runtime, adapter, task, view, messages, context);
-             const options = {
-                 ...streamOptions,
-                 signal: runtime.signal,
-@@ -304,6 +329,8 @@ export const GenerationTask = defineTask({
+-            const options = {
+-                ...streamOptions,
+-                signal: runtime.signal,
+-                telemetry: context.telemetry,
+-                sessionId: await ensureProviderSessionId(runtime, context),
+-                ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
+-                onPayload: (payload) => providerPayload(runtime, model, payload, context),
+-            };
+-            const message = await streamResponse(runtime, model, messages, options, attempt, context);
+-            const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
+-            await classify(runtime, request, message, context);
+         },
+         /** After the backoff's sleep; a run before `until` (an early wake, or a record of an earlier version) sleeps again. */
+         retry: async (task, runtime, context) => {
+@@ -194,12 +225,15 @@ export const GenerationTask = defineTask({
+             const model = runtime.models.getModel(ref.provider, ref.modelId);
+             if (model === undefined)
+                 return failNoModel(runtime, ref, context);
+-            const message = await runtime.models.fetchDeferred(model, handle, {
+-                signal: runtime.signal,
+-                telemetry: context.telemetry,
++            await guardRequest(runtime, context, ref, runtime.settings.stream.timeoutMs, async (runtime, context, watch) => {
++                const message = await runtime.models.fetchDeferred(model, handle, {
++                    signal: runtime.signal,
++                    telemetry: context.telemetry,
++                });
++                watch("finalization");
++                const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, pollAt };
++                await classify(runtime, request, message, context);
+             });
+-            const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, pollAt };
+-            await classify(runtime, request, message, context);
+         },
+         tools: async (task, runtime, context) => {
+             if (cutOffTooOften(task, runtime))
+@@ -304,6 +338,8 @@ export const GenerationTask = defineTask({
      },
      abort: async (task, runtime, context) => {
          const checkpoint = task.state.checkpoint;
@@ -494,7 +561,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
          const polled = deferredOf(checkpoint);
          if (polled !== undefined)
              await cancelDeferred(runtime, polled, context);
-@@ -333,6 +360,154 @@ export const GenerationTask = defineTask({
+@@ -333,6 +369,154 @@ export const GenerationTask = defineTask({
          }, context);
      },
  });
@@ -649,7 +716,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
  /** The calls `callIds` of the assistant entry, in the given order. */
  async function readCalls(runtime, assistant, callIds, context) {
      const message = (await runtime.entry(AssistantEntry, assistant, context))?.model?.[0];
-@@ -340,8 +515,8 @@ async function readCalls(runtime, assistant, callIds, context) {
+@@ -340,8 +524,8 @@ async function readCalls(runtime, assistant, callIds, context) {
      return callIds.flatMap((id) => calls.filter((call) => call.id === id).slice(0, 1));
  }
  /** A tool task for call `callId`, owned by the generation; `unoffered` for a call to a tool its request did not offer. */
@@ -660,7 +727,113 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
  }
  /**
   * Which threshold compaction preparation starts before its request (spec §8.3): `blocking` above
-@@ -873,10 +1048,10 @@ function prepareHookTasks(runtime, requests, prepared) {
+@@ -500,9 +684,8 @@ async function failNothingToAnswer(runtime, context) {
+         return { status: "terminal", outcome: { status: "failed", error } };
+     }, context);
+ }
+-async function prepareFailure(tx, runtime) {
++async function prepareFailure(tx, runtime, policy = runtime.settings.afterFailedRun) {
+     const settings = runtime.settings;
+-    const policy = settings.afterFailedRun;
+     if (policy !== "continue")
+         return { policy };
+     return { policy, boundary: await prepareBoundary(tx, runtime.conversationId, settings) };
+@@ -533,6 +716,67 @@ export async function convertPartial(tx, live, conversationId) {
+     const message = copyJson(partial);
+     await appendAssistant(tx, conversationId, { ...message, stopReason: "aborted" });
+ }
++// Native requests hand the deadline to the host stream while the provider runs
++// (including its offline policy). Only preparation and finalization run here.
++// Fence admission on the Session line; never race a write already admitted.
++async function guardRequest(runtime, context, model, timeoutMs, run) {
++    if (!timeoutMs || runtime.conversationId !== ROOT_CONVERSATION_ID || model.provider !== "openai-codex")
++        return run(runtime, context, () => {});
++    const controller = new AbortController();
++    const bounded = withAbortSignal(controller.signal, context);
++    let cancel;
++    const watch = (phase) => {
++        cancel?.();
++        if (phase && !bounded.abortSignal.aborted) {
++            cancel = runtime.setTimer(() => {
++                controller.abort(new Error(`Model stream stalled: no ${phase} progress for ${timeoutMs} ms (${model.provider}/${model.modelId})`));
++            }, timeoutMs);
++        }
++    };
++    const guarded = scopedRuntime(runtime, bounded.abortSignal, (change, ctx, options) =>
++        runtime.commit(async (tx, current) => {
++            bounded.abortSignal.throwIfAborted();
++            const next = await change(tx, current);
++            bounded.abortSignal.throwIfAborted();
++            if (next !== undefined)
++                watch();
++            return next;
++        }, ctx, options));
++    watch("request");
++    try {
++        await awaitWithContext(run(guarded, bounded, watch), bounded);
++    }
++    catch (error) {
++        runtime.signal.throwIfAborted();
++        if (!controller.signal.aborted || error !== controller.signal.reason)
++            throw error;
++        console.warn(error.message);
++        await settleStall(runtime, model, error.message, context);
++    }
++    finally {
++        cancel?.();
++    }
++}
++
++async function settleStall(runtime, model, detail, context, message) {
++    const { conversationId } = runtime;
++    await runtime.commit(async (tx) => {
++        const failure = await prepareFailure(tx, runtime, "continue");
++        const live = await tx.doc(LiveDoc, conversationId);
++        const partial = message ?? live.generation?.message;
++        const response = partial ? copyJson(partial) : {
++            role: "assistant", provider: model.provider, model: model.modelId,
++            api: runtime.models.getModel(model.provider, model.modelId).api, timestamp: runtime.now(),
++            content: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
++                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
++        };
++        response.content = response.content.filter((part) => part.type !== "toolCall");
++        await appendAssistant(tx, conversationId, { ...response, stopReason: "error", rawStopReason: "model_stream_stalled", errorMessage: detail });
++        await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "model_error", detail });
++        return { status: "terminal", outcome: { status: "failed", error: { message: detail, detail: { reason: "model_error" } } } };
++    }, context);
++}
++
+ /** The `beforeProviderRequest` replacement chain over one provider request body. */
+ async function providerPayload(runtime, model, payload, context) {
+     let current = payload;
+@@ -550,7 +794,7 @@ async function providerPayload(runtime, model, payload, context) {
+  * thinking grew by and applies the argument changes since the last one (`PartialChanges`), so its cost follows the new
+  * text, not the strings' length.
+  */
+-async function streamResponse(runtime, model, messages, options, attempt, context) {
++async function streamResponse(runtime, model, messages, options, attempt, context, watch) {
+     const interval = runtime.settings.progress.partialIntervalMs;
+     let pending;
+     let timer;
+@@ -593,7 +837,9 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+         });
+     };
+     try {
++        runtime.signal.throwIfAborted();
+         const events = runtime.models.streamSimple(model, { messages: [...messages] }, options);
++        watch();
+         for await (const event of events) {
+             // A partial without content, such as pi-ai's opening `start` event, shows nothing; a deferred response
+             // never gets past it, so it never leaves a partial.
+@@ -604,6 +850,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+             if (timer === undefined && inFlight === undefined)
+                 timer = runtime.setTimer(flush, interval);
+         }
++        watch("finalization");
+         return await events.result();
+     }
+     finally {
+@@ -873,10 +1120,10 @@ function prepareHookTasks(runtime, requests, prepared) {
          throw new AggregateError(rejected, `${rejected.length} hook task requests were rejected`);
  }
  /** Create the tasks hooks asked for, prepared by `prepareHookTasks()`, as children of the generation. */
@@ -673,7 +846,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
      }
      return tasks;
  }
-@@ -995,7 +1170,7 @@ async function roundSlots(runtime, context) {
+@@ -995,7 +1242,7 @@ async function roundSlots(runtime, context) {
   * (`turn_limit`), end it at a queued reset, or hand it to the next generation at the `postTools` boundary, in the
   * handoff's new context when there is one (spec §8.5).
   */
@@ -682,7 +855,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
      const conversationId = runtime.conversationId;
      const controls = new Map();
      const outcomes = await runtime.outcomes(tools, context);
-@@ -1065,7 +1240,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1065,7 +1312,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
                  delete live.nestedTools;
                  if (live.run?.taskId === runtime.taskId)
                      live.run.inputs.push(...users);
@@ -692,7 +865,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..13c9dcfdb29a25506bf494e3d51806bb
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1092,8 +1268,9 @@ export async function startRun(tx, conversationId, live, run, options) {
+@@ -1092,8 +1340,9 @@ export async function startRun(tx, conversationId, live, run, options) {
          delete live.runFailure;
  }
  /** A generation owned by its conversation. */
@@ -729,7 +902,7 @@ index 5881fa888ef51eec3c39e20bf75dbf30bafda05c..1ac19e14cfaf2b2e085404c1947dcebc
      readonly agent: (conversationId: ConversationId, snapshot: RegistrySnapshot, context: Context) => Promise<Agent>;
      /** Resolve the settings; read at each access. */
 diff --git a/dist/harness/scheduler.js b/dist/harness/scheduler.js
-index 64e6e6e8761cab44477f2477028851b64a03c475..76c962577c6c30a7919db2c2b5db0b6d583ed47b 100644
+index 64e6e6e8761cab44477f2477028851b64a03c475..f1367d5285dd9bb29b2284f60984eaf9f7fe0780 100644
 --- a/dist/harness/scheduler.js
 +++ b/dist/harness/scheduler.js
 @@ -81,6 +81,7 @@ export class TaskScheduler {
@@ -756,6 +929,19 @@ index 64e6e6e8761cab44477f2477028851b64a03c475..76c962577c6c30a7919db2c2b5db0b6d
              get models() {
                  return models();
              },
+@@ -2871,6 +2874,12 @@ const closeSignals = new WeakMap();
+ export function closeSignal(runtime) {
+     return closeSignals.get(runtime);
+ }
++export function scopedRuntime(runtime, signal, commit) {
++    const scoped = Object.create(runtime, { signal: { value: signal }, commit: { value: commit } });
++    providerSessionsByRuntime.set(scoped, providerSessionsByRuntime.get(runtime));
++    closeSignals.set(scoped, closeSignal(runtime));
++    return scoped;
++}
+ const REGISTRY = { kind: "host_error", callback: "registry" };
+ const SETTINGS = { kind: "host_error", callback: "settings" };
+ const ON_WAKE = { kind: "host_error", callback: "onWake" };
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
 index 9851ba7bee013b2edc3e0f6c3f8e166db36be9c7..27e71ef4b596d7c5cf926b0db3867c1d906a7e10 100644
 --- a/dist/harness/tool.js

@@ -1,6 +1,7 @@
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { modelStreamProgress } from "./model-stream-progress";
 
 export const MODEL_STREAM_IDLE_TIMEOUT_MS = 30_000;
 
@@ -14,15 +15,17 @@ export function withModelStreamTimeout(
     const timeoutMs = options?.timeoutMs ?? MODEL_STREAM_IDLE_TIMEOUT_MS;
     const controller = new AbortController();
     const output = new AssistantMessageEventStream();
+    const advances = modelStreamProgress();
     let partial: AssistantMessage | undefined;
     let settled = false;
+    let awaitingResult = false;
     let timer: ReturnType<typeof setTimeout>;
 
     const cleanup = () => {
       clearTimeout(timer);
       options?.signal?.removeEventListener("abort", onAbort);
     };
-    const fail = (error: unknown, aborted = false) => {
+    const fail = (error: unknown, reason: "error" | "aborted" | "stalled" = "error") => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -46,14 +49,22 @@ export function withModelStreamTimeout(
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
               },
             }),
-        stopReason: aborted ? "aborted" : "error",
+        stopReason: reason === "aborted" ? "aborted" : "error",
         errorMessage: error instanceof Error ? error.message : String(error),
       };
-      output.push({ type: "error", reason: aborted ? "aborted" : "error", error: message });
+      if (reason === "stalled") {
+        message.rawStopReason = "model_stream_stalled";
+        message.content = message.content.filter((block) => block.type !== "toolCall");
+      }
+      output.push({
+        type: "error",
+        reason: reason === "aborted" ? "aborted" : "error",
+        error: message,
+      });
       output.end();
       controller.abort(error);
     };
-    const onAbort = () => fail(options!.signal!.reason, true);
+    const onAbort = () => fail(options!.signal!.reason, "aborted");
     const progress = () => {
       if (settled) return;
       clearTimeout(timer);
@@ -62,7 +73,7 @@ export function withModelStreamTimeout(
           `Model stream stalled: no provider progress for ${timeoutMs} ms (${model.provider}/${model.id})`,
         );
         console.warn(error.message);
-        fail(error);
+        fail(error, "stalled");
       }, timeoutMs);
       timer.unref();
     };
@@ -80,16 +91,17 @@ export function withModelStreamTimeout(
         ...options,
         signal: controller.signal,
         onProviderStreamEvent: (event, eventModel) => {
-          // Parsed model events include reasoning/tool progress absent from normalized
-          // deltas. Transport pings are not progress toward completing a response.
-          const type = (event as { type?: string } | null)?.type;
-          if (type !== "ping" && type !== "heartbeat") progress();
+          if (!awaitingResult && advances.provider(event)) progress();
           return options?.onProviderStreamEvent?.(event, eventModel);
         },
       });
       for await (const event of source) {
         if (settled) return;
         if (event.type === "done" || event.type === "error") {
+          awaitingResult = true;
+          progress();
+          await source.result();
+          if (settled) return;
           settled = true;
           cleanup();
           output.push(event);
@@ -97,9 +109,10 @@ export function withModelStreamTimeout(
           return;
         }
         partial = event.partial;
-        progress();
+        if (advances.normalized(event)) progress();
         output.push(event);
       }
+      awaitingResult = true;
       const result = await source.result();
       if (settled) return;
       settled = true;

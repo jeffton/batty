@@ -127,6 +127,10 @@ const server = http.createServer(async (request, response) => {
   if (url.pathname === "/api/version") return json(response, { buildId: "dev" });
   if (url.pathname === "/api/drafts" && request.method === "GET")
     return json(response, { drafts: [] });
+  if (url.pathname.startsWith("/api/drafts/") && request.method === "DELETE") {
+    response.statusCode = 204;
+    return response.end();
+  }
   if (url.pathname.startsWith("/api/")) {
     unexpectedHttp.push(url.pathname);
     response.statusCode = 404;
@@ -273,6 +277,16 @@ try {
     await logo.evaluate((image) => image.decode());
     await page.locator("textarea").fill("An offline draft");
     assert(await page.getByRole("button", { name: "Send prompt", exact: true }).isDisabled());
+    const drafts = page.getByRole("button", { name: /^Drafts:/ });
+    const draftList = page.getByRole("dialog", { name: "Drafts" });
+    await drafts.click();
+    await draftList.getByRole("button", { name: "Save to drafts" }).click();
+    await page.getByRole("button", { name: "Drafts: 1 draft" }).waitFor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Drafts: 1 draft" }).click();
+    await draftList.getByRole("button", { name: "An offline draft", exact: true }).click();
+    await draftList.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("textarea").inputValue(), "An offline draft");
     assert.equal(await page.getByRole("status", { name: "Loading chat", exact: true }).count(), 0);
     assert(
       await page.evaluate(async (url) => (await fetch(url)).ok, previewUrl, {

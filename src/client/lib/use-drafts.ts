@@ -1,12 +1,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from "vue";
-import { syncDrafts } from "./draft-sync";
+import { DraftSyncError, syncDrafts } from "./draft-sync";
 import { draftStorageKey, listDraftRecords, type Draft } from "./drafts-db";
 
 const SYNC_INTERVAL_MS = 15_000;
 
 export function useDrafts(enabled: Readonly<Ref<boolean>>, online: Readonly<Ref<boolean>>) {
   const drafts = shallowRef<Draft[]>([]);
-  const syncError = ref("");
+  const localSyncError = ref("");
   const storageError = ref("");
   let channel: BroadcastChannel | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -39,10 +39,12 @@ export function useDrafts(enabled: Readonly<Ref<boolean>>, online: Readonly<Ref<
     syncing = controller;
     try {
       await syncDrafts(controller.signal);
-      syncError.value = "";
+      localSyncError.value = "";
     } catch (error) {
-      if (!controller.signal.aborted)
-        syncError.value = String(error instanceof Error ? error.message : error);
+      if (!controller.signal.aborted) {
+        if (error instanceof DraftSyncError) console.warn("Could not sync drafts:", error);
+        else localSyncError.value = `Could not update local drafts: ${String(error)}`;
+      }
     } finally {
       if (mounted && !controller.signal.aborted) {
         await refresh();
@@ -93,13 +95,14 @@ export function useDrafts(enabled: Readonly<Ref<boolean>>, online: Readonly<Ref<
     pause();
     clearInterval(timer);
     channel?.close();
+    channel = undefined;
     window.removeEventListener("online", wake);
     window.removeEventListener("offline", pause);
     document.removeEventListener("visibilitychange", wake);
   });
   return {
     drafts,
-    error: computed(() => storageError.value || syncError.value),
+    error: computed(() => storageError.value || localSyncError.value),
     changed,
     refresh,
     wake,

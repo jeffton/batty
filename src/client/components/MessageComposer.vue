@@ -68,7 +68,7 @@ const draftControl = ref<InstanceType<typeof DraftsControl>>();
 const draftsEnabled = computed(() => Boolean(props.draftsEnabled && props.sessionKey));
 const {
   drafts,
-  error: syncError,
+  error: draftStorageError,
   changed,
   refresh,
   wake,
@@ -743,7 +743,7 @@ defineExpose({ clear, restore, journalSubmission, recoverSubmission });
             :busy="draftBusy"
             :can-save="hasPayload && !props.disabled && !composeLocked && pendingFiles === 0"
             :can-take="!props.disabled && !composeLocked && pendingFiles === 0"
-            :error="syncError"
+            :error="draftStorageError"
             @save="moveDraft()"
             @open="recoverOldComposers"
             @select="moveDraft"

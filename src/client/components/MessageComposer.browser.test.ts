@@ -593,6 +593,102 @@ test("drafts preserve conflicts, attachments and failed messages across reload a
   }
 }, 45_000);
 
+test("failed draft sync leaves the popover usable and retries an in-flight deletion on reconnect", async () => {
+  const page = (await browser.newPage()) as Page;
+  const upload = Promise.withResolvers<string>();
+  const loseReply = Promise.withResolvers<void>();
+  let uploadedPath: string | undefined;
+  try {
+    let rejectDeletion = true;
+    const deletions: string[] = [];
+    await page.route("**/api/drafts/*", async (route) => {
+      const request = route.request();
+      const pathname = new URL(request.url()).pathname;
+      if (request.method() === "PUT") {
+        const response = await route.fetch();
+        if (response.status() !== 204) throw new Error(`Fixture upload: ${response.status()}`);
+        uploadedPath = pathname;
+        upload.resolve(pathname);
+        await loseReply.promise;
+        return route.abort();
+      }
+      if (request.method() === "DELETE") {
+        deletions.push(pathname);
+        if (rejectDeletion) return route.fulfill({ status: 503 });
+      }
+      return route.continue();
+    });
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Runtime.enable");
+    const warnings: string[] = [];
+    cdp.on("Runtime.consoleAPICalled", (event) => {
+      if (event.type === "warning")
+        warnings.push(event.args.map((arg) => arg.description ?? arg.value).join(" "));
+    });
+    await page.goto(`${url}?drafts`);
+    const open = page.getByRole("button", { name: /^Drafts:/ });
+    const dialog = page.getByRole("dialog", { name: "Drafts" });
+    const failures: Error[] = [];
+    page.on("pageerror", (error) => failures.push(error));
+    await page.getByRole("textbox", { name: "Chat message" }).fill("Delete during upload");
+    await open.click();
+    await dialog.getByRole("button", { name: "Save to drafts" }).click();
+    const id = (await upload.promise).split("/").at(-1)!;
+    const serverDrafts = async () =>
+      ((await api.inject("/api/drafts")).json().drafts as { id: string }[]).filter(
+        (draft) => draft.id === id,
+      );
+
+    expect(await serverDrafts()).toHaveLength(1);
+    await dialog.getByRole("button", { name: "Delete during upload", exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Delete draft: Delete during upload" }).click();
+    await dialog.getByText("No drafts.").waitFor();
+    loseReply.resolve();
+    await expect.poll(() => warnings.join("\n")).toContain("HTTP 503");
+    expect(warnings.join("\n")).toContain("Draft request failed");
+    await dialog.getByText("No drafts.").waitFor();
+    expect(await dialog.getByRole("status").count()).toBe(0);
+    expect(await serverDrafts()).toHaveLength(1);
+    expect(deletions).toEqual([`/api/drafts/${id}`]);
+
+    await page.context().setOffline(true);
+    await page.getByText("Offline", { exact: true }).waitFor();
+    rejectDeletion = false;
+    await page.context().setOffline(false);
+    await expect.poll(serverDrafts).toEqual([]);
+    await dialog.getByText("No drafts.").waitFor();
+    expect(await dialog.getByRole("status").count()).toBe(0);
+    expect(deletions).toEqual(Array(2).fill(`/api/drafts/${id}`));
+    expect(failures).toEqual([]);
+  } finally {
+    loseReply.resolve();
+    await page.close();
+    if (uploadedPath) await api.inject({ method: "DELETE", url: uploadedPath });
+  }
+}, 30_000);
+
+test("shows a real local read error in Drafts", async () => {
+  const page = (await browser.newPage()) as Page;
+  try {
+    await page.addInitScript(() => {
+      const getAll = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function (...args) {
+        if (this.name === "drafts")
+          throw new DOMException("Drafts read failed", "NotReadableError");
+        return getAll.apply(this, args);
+      };
+    });
+    await page.goto(`${url}?drafts`);
+    await page.getByRole("button", { name: /^Drafts:/ }).click();
+    const status = page.getByRole("dialog", { name: "Drafts" }).getByRole("status");
+    await status.waitFor();
+    expect(await status.textContent()).toContain("Could not read drafts: NotReadableError");
+  } finally {
+    await page.close();
+  }
+});
+
 test("refreshes a draft removed elsewhere without changing the message being composed", async () => {
   const page = (await browser.newPage()) as Page;
   try {

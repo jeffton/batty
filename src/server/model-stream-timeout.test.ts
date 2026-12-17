@@ -267,6 +267,7 @@ test.each(["websocket", "sse"] as const)(
       { type: "response.created", response: { id: "fixture" } },
       {
         type: "response.output_item.added",
+        sequence_number: 1,
         output_index: 0,
         item: { type: "function_call", id: "a", call_id: "b", name: "subagent", arguments: "" },
       },
@@ -316,8 +317,10 @@ test.each(["websocket", "sse"] as const)(
         ),
       )(model, { messages: [] }, { onProviderStreamEvent: () => received.resolve() });
       const deltas: string[] = [];
+      let starts = 0;
       const read = (async () => {
         for await (const event of output) {
+          if (event.type === "toolcall_start") starts++;
           if (event.type === "toolcall_delta") {
             deltas.push(event.delta);
             started.resolve();
@@ -345,9 +348,11 @@ test.each(["websocket", "sse"] as const)(
       }
       for (const type of ["heartbeat", "ping", "response.in_progress"]) {
         await vi.advanceTimersByTimeAsync(9_000);
-        await packet(argument(8, "x"));
+        send!(argument(8, "x"));
+        send!(events[1]!);
         await packet({ type });
       }
+      expect(starts).toBe(1);
       expect(deltas.slice(1)).toEqual(chunks);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(await output.result()).toMatchObject({

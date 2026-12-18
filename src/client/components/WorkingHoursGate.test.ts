@@ -49,6 +49,10 @@ test("disabled by default, starts inclusively and closes exactly on the end minu
 test("override survives hour changes, but expires at local midnight and never survives remount", async () => {
   gate("2026-11-16T18:00:00Z");
   await wrapper.get("button").trigger("click");
+  expect(wrapper.get("button").attributes("disabled")).toBeDefined();
+  await wrapper.get(".working-hours-eye").trigger("animationend");
+  expect(wrapper.find("#app-button").exists()).toBe(false);
+  await wrapper.get("main").trigger("animationend");
   expect(wrapper.find("#app-button").exists()).toBe(true);
   await resume("2026-11-16T22:59:59.999Z");
   expect(wrapper.find("#app-button").exists()).toBe(true);
@@ -58,6 +62,19 @@ test("override survives hour changes, but expires at local midnight and never su
   wrapper.unmount();
   gate("2026-11-16T23:00:01Z");
   expect(wrapper.find("#app-button").exists()).toBe(false);
+});
+
+test("a wake cannot carry across midnight or a schedule edit", async () => {
+  gate("2026-11-16T22:59:59Z");
+  await wrapper.get("button").trigger("click");
+  await vi.advanceTimersByTimeAsync(1000);
+  await wrapper.get("main").trigger("animationend");
+  expect(wrapper.get("button").attributes("disabled")).toBeUndefined();
+  await wrapper.get("button").trigger("click");
+  await wrapper.setProps({ schedule: { ...schedule, end: "16:00" } });
+  await wrapper.get("main").trigger("animationend");
+  expect(wrapper.find("#app-button").exists()).toBe(false);
+  expect(wrapper.get("button").attributes("disabled")).toBeUndefined();
 });
 
 test("visibility regain and pageshow recheck after sleep; overnight windows and DST use configured zone", async () => {

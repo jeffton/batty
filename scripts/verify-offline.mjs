@@ -431,8 +431,12 @@ try {
     await page.reload({ waitUntil: "domcontentloaded" });
     const sleeping = page.locator(".working-hours-logo");
     await sleeping.waitFor({ timeout: 5000 });
-    assert.equal(await sleeping.getAttribute("src"), "/assets/batty/blue-shades-sleep.webp");
+    assert.equal(await sleeping.getAttribute("src"), "/assets/batty/blue-none-sleep.webp");
+    await page.locator(".working-hours-shades").evaluate((image) => image.decode());
     await sleeping.evaluate((image) => image.decode());
+    const awake = page.locator(".working-hours-eye").first();
+    assert.equal(await awake.getAttribute("src"), "/assets/batty/blue-none-192.png");
+    await awake.evaluate((image) => image.decode());
     await context.close();
     previewsOnline = true;
     delayBootstrap = 0;

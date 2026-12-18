@@ -56,7 +56,7 @@ Merge this field with the installation's other options. Restart the server after
 
 Use an explicit IANA time zone, unique ISO weekdays (Monday `1` through Sunday `7`, at least one), and 24-hour `HH:mm` times. The start is inclusive and the end exclusive. Overnight windows belong to the start day: Friday `22:00`–`02:00` includes early Saturday. Equal start/end is invalid. Local wall-clock time follows the zone's daylight-saving changes; skipped times do not occur and repeated times are evaluated on each occurrence.
 
-Outside the window, the UI is blocked and push dispatch is suppressed for every workspace and completion channel. “Open anyway” restores UI access until reload or the next calendar day in the configured zone, whichever comes first; it does not enable push. The open UI follows schedule boundaries automatically. Suppressed pushes are discarded, not queued for reopening. API access, active agents and scheduled jobs continue. This is a focus aid, not an API authorization boundary. The schedule applies to the whole server installation, not individual users or workspaces.
+Outside the window, the UI is blocked and push dispatch is suppressed for every workspace and completion channel. “Wake up it's important” restores UI access until reload or the next calendar day in the configured zone, whichever comes first; it does not enable push. The open UI follows schedule boundaries automatically. Suppressed pushes are discarded, not queued for reopening. API access, active agents and scheduled jobs continue. This is a focus aid, not an API authorization boundary. The schedule applies to the whole server installation, not individual users or workspaces.
 
 ### Multiple installations on one hostname
 

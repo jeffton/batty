@@ -57,7 +57,7 @@ test("old/missing cached schedule cannot flash routed UI before fresh config arr
   mocks.store.settings.workingHours = schedule;
   finishBootstrap();
   await flushPromises();
-  expect(wrapper.text()).toContain("Off the clock.");
+  expect(wrapper.get("h1").text()).toBe("Batty is sleeping");
   expect(wrapper.find("#routed-action").exists()).toBe(false);
 });
 
@@ -67,8 +67,10 @@ test("offline cached schedule still gates after failed refresh; override makes n
   mocks.store.bootstrapFailed = true;
   finishBootstrap();
   await flushPromises();
-  expect(wrapper.text()).toContain("Off the clock.");
+  expect(wrapper.get("h1").text()).toBe("Batty is sleeping");
   await wrapper.get(".working-hours-override").trigger("click");
+  expect(wrapper.find("#routed-action").exists()).toBe(false);
+  await wrapper.get("main").trigger("animationend");
   expect(wrapper.find("#routed-action").exists()).toBe(true);
   // Resume/bootstrap replaces settings with a fresh JSON object. That is not a
   // reload or a new local day and must not revoke the explicit override.
@@ -85,7 +87,7 @@ test("offline cached schedule still gates after failed refresh; override makes n
     workingHours: { ...schedule, end: "16:00" },
   };
   await flushPromises();
-  expect(wrapper.text()).toContain("Off the clock.");
+  expect(wrapper.get("h1").text()).toBe("Batty is sleeping");
   expect(wrapper.find("#routed-action").exists()).toBe(false);
 });
 

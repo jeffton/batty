@@ -1,3 +1,9 @@
+# Antigravity CLI review — 2026-12-18
+
+The VPS uses [Antigravity CLI 1.6.0](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0). The [1.5.31](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31) model selection changes respect explicit reasoning levels; [1.5.32](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32) fixes ACP session listing and media validation. The 1.6.0 shared CLI server defaults to off and is not part of Batty's ACP launch.
+
+The authenticated ACP catalog advertises Gemini Helium as `antigravity/gemini-helium` with `low`, `medium`, `high` and `xhigh`. The existing model picker discovers it without a model table change. The staged binary retained the catalog and usage response, and Batty's ACP adapter resumed a synthetic 1.5.30 session and completed a Helium/low turn. The 38 focused ACP, settings, usage and keeper tests passed. The five-minute watchdog is unchanged.
+
 # Dependency review — 2026-12-14
 
 Reviewed the direct and development dependencies, catalogs, maintained-major overrides and pnpm against npm. The 24-hour cutoff is December 13 at 09:00 UTC. jsdom 31.3.0 was not eligible at that cutoff; jsdom 31.2.0 is selected.

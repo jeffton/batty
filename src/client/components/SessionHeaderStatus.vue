@@ -1,34 +1,11 @@
 <script setup lang="ts">
 import { LoaderCircle, Wifi, WifiOff } from "@lucide/vue";
 import { computed } from "vue";
-import { formatTokenCount } from "@/client/lib/formatting";
+import { describeStatus, type HeaderStatus } from "@/client/lib/header-status";
 
-const props = defineProps<{
-  contextTokens?: number | null;
-  contextWindow?: number | null;
-  contextPercent?: number | null;
-  connectionState: "online" | "connecting" | "offline";
-}>();
-
-const connectionDescription = computed(() => {
-  switch (props.connectionState) {
-    case "online":
-      return "Connected";
-    case "connecting":
-      return "Connecting";
-    default:
-      return "Offline";
-  }
-});
-const contextUsageLabel = computed(() => {
-  const tokensLabel = props.contextTokens == null ? "?" : formatTokenCount(props.contextTokens);
-  const windowLabel = props.contextWindow == null ? "?" : formatTokenCount(props.contextWindow);
-  const percentLabel = props.contextPercent == null ? "?" : `${props.contextPercent.toFixed(1)}%`;
-
-  return props.contextTokens == null || props.contextPercent == null
-    ? `Context usage unavailable · window ${windowLabel}`
-    : `Last completed model request: ${tokensLabel}/${windowLabel} · ${percentLabel}`;
-});
+const props = defineProps<HeaderStatus & { compact?: boolean }>();
+const connectionDescription = computed(() => describeStatus(props).connection);
+const contextUsageLabel = computed(() => describeStatus(props).context);
 const contextPercentValue = computed(() => {
   if (typeof props.contextPercent !== "number" || !Number.isFinite(props.contextPercent)) {
     return 0;
@@ -57,8 +34,8 @@ const contextArcClass = computed(() => {
 </script>
 
 <template>
-  <div class="session-header-status">
-    <div
+  <span class="session-header-status" :class="{ compact }">
+    <span
       class="session-header-status__context"
       :class="{ 'session-header-status__context--unknown': props.contextPercent == null }"
       :aria-label="contextUsageLabel"
@@ -75,15 +52,16 @@ const contextArcClass = computed(() => {
           r="15.9155"
         />
       </svg>
-    </div>
+    </span>
 
     <span
       class="session-header-status__connection"
       :aria-label="connectionDescription"
       :title="connectionDescription"
     >
+      <span v-if="compact" class="dot" :class="connectionState" />
       <Wifi
-        v-if="props.connectionState === 'online'"
+        v-else-if="props.connectionState === 'online'"
         :size="15"
         class="session-header-status__connection-icon--online"
       />
@@ -94,7 +72,7 @@ const contextArcClass = computed(() => {
       />
       <WifiOff v-else :size="15" class="session-header-status__connection-icon--offline" />
     </span>
-  </div>
+  </span>
 </template>
 
 <style scoped>
@@ -175,6 +153,49 @@ const contextArcClass = computed(() => {
   }
 }
 
+.compact {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+  pointer-events: none;
+}
+.compact .session-header-status__context,
+.compact .session-header-status__context-chart {
+  width: 36px;
+  height: 36px;
+}
+.compact .session-header-status__context-chart circle {
+  stroke-width: 2;
+}
+.compact .session-header-status__connection {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-bg-instance);
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+.dot.connecting {
+  border: 2px dotted var(--color-text-muted);
+  background: none;
+}
+.dot.offline {
+  background: var(--color-warning);
+}
+.dot.offline::before {
+  content: "";
+  display: block;
+  width: 6px;
+  margin: 3px 1px;
+  border-top: 2px solid var(--color-bg-instance);
+}
 @keyframes session-header-status-spin {
   to {
     transform: rotate(360deg);

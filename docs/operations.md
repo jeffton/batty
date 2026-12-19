@@ -52,7 +52,9 @@ Set optional global `workingHours` in `<data-root>/.batty/options.json`:
 }
 ```
 
-Merge this field with the installation's other options. Restart the server after editing it, as with other startup configuration; clients receive it in bootstrap `settings.workingHours`. Omit the field to disable working hours. Invalid configuration fails visibly rather than disabling the schedule.
+Edit the schedule live in **Wellbeing → Working hours**. When editing `options.json` directly, merge the field with the other options and restart the server. Omit the field to disable working hours. Invalid configuration fails visibly rather than disabling the schedule.
+
+A manual break applies to every signed-in client on the installation; agents and scheduled jobs keep running. Eligible pushes wait until the break ends and working hours allow delivery. Turning notifications off stops new pushes without changing browser permissions or subscriptions. Pending pushes wait for notifications to be turned back on.
 
 Use an explicit IANA time zone, unique ISO weekdays (Monday `1` through Sunday `7`, at least one), and 24-hour `HH:mm` times. The start is inclusive and the end exclusive. Overnight windows belong to the start day: Friday `22:00`–`02:00` includes early Saturday. Equal start/end is invalid. Local wall-clock time follows the zone's daylight-saving changes; skipped times do not occur and repeated times are evaluated on each occurrence.
 

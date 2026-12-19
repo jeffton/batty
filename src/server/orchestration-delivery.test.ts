@@ -118,6 +118,7 @@ test.each([
     const stop = registerPushCompletions(
       { harness, main, state: async () => ({ sessionId: String(main.id) }) } as unknown as Runtime,
       {
+        wellbeing: { pushMode: () => "send" } as WebPushService["wellbeing"],
         notifyAgentCompleted: async (state) => {
           if (!suppressAgentCompletionNotification(state)) delivered.push(state);
         },

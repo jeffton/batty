@@ -278,6 +278,190 @@ describe("WebPushService", () => {
     );
   });
 
+  function reply(id: string, text = id) {
+    const session = createSession();
+    session.messages = [
+      {
+        id,
+        role: "assistant",
+        turnPhase: "final",
+        stopReason: "stop",
+        timestamp: Date.now(),
+        blocks: [{ type: "text", text }],
+      },
+    ];
+    return session;
+  }
+
+  it("persists a break across restart and dispatches distinct replies once even with visible tabs", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const first = new WebPushService(createConfig(tempDir));
+    await first.initialize();
+    await first.upsertSubscription(subscription("https://fcm.googleapis.com/work"));
+    await first.upsertSubscription(subscription("https://web.push.apple.com/phone"));
+    const visible = vi.spyOn(first.foreground, "isVisible").mockResolvedValue(true);
+    const start = await first.wellbeing.change({ action: "start", minutes: 5 });
+    await first.notifyAgentCompleted(reply("a"));
+    await first.notifyAgentCompleted(reply("b"));
+    await first.notifyAgentCompleted(reply("b"));
+    await first.notifyAgentCompleted(reply("quiet", "NO_REPLY"));
+    expect(visible).not.toHaveBeenCalled();
+    await first.wellbeing.close();
+
+    const next = new WebPushService(createConfig(tempDir));
+    await next.initialize();
+    const foreground = vi.spyOn(next.foreground, "isVisible").mockResolvedValue(true);
+    expect(next.wellbeing.status()).toMatchObject({ queued: 2, breakUntil: start.breakUntil });
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([
+      next.wellbeing.change({ action: "resume", breakUntil: start.breakUntil }),
+      next.wellbeing.change({ action: "resume", breakUntil: start.breakUntil }),
+    ]);
+    await vi.waitFor(() => expect(next.wellbeing.status().queued).toBe(0));
+    expect(foreground).not.toHaveBeenCalled();
+    const sent = webPushMocks.sendNotification.mock.calls.map(([device, json]) => [
+      device.endpoint,
+      JSON.parse(json).tag,
+      JSON.parse(json).body,
+    ]);
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent.map(([device, tag]) => device + tag)).size).toBe(4);
+    expect(sent.map(([, , body]) => body)).toEqual(["a", "a", "b", "b"]);
+    await next.wellbeing.close();
+    const restarted = new WebPushService(createConfig(tempDir));
+    await restarted.initialize();
+    expect(restarted.wellbeing.status()).toMatchObject({ queued: 0, breakUntil: 0 });
+    await restarted.wellbeing.close();
+  });
+
+  it("holds queued pushes across a midnight closing and never saves muted or off-hours arrivals", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-11-16T22:59:30Z"));
+    const config = createConfig(tempDir);
+    config.workingHours = {
+      timeZone: "Europe/Stockholm",
+      days: [1, 2],
+      start: "22:00",
+      end: "00:00",
+    };
+    const service = new WebPushService(config);
+    await service.upsertSubscription(subscription("https://web.push.apple.com/phone"));
+    await service.wellbeing.change({ action: "start", minutes: 5 });
+    await service.notifyAgentCompleted(reply("inside"));
+    await service.wellbeing.change({ action: "notifications", enabled: false });
+    await service.notifyAgentCompleted(reply("muted"));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(service.wellbeing.status()).toMatchObject({
+      queued: 1,
+      breakUntil: 0,
+      notificationsEnabled: false,
+    });
+    expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+    await service.wellbeing.close();
+    const restarted = new WebPushService(config);
+    await restarted.initialize();
+    expect(restarted.wellbeing.status().notificationsEnabled).toBe(false);
+    await restarted.wellbeing.change({ action: "notifications", enabled: true });
+    await restarted.notifyAgentCompleted(reply("outside"));
+    expect(restarted.wellbeing.status().queued).toBe(1);
+    vi.setSystemTime(new Date("2026-11-17T20:59:00Z"));
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(restarted.wellbeing.status().queued).toBe(0));
+    expect(webPushMocks.sendNotification).toHaveBeenCalledOnce();
+    expect(JSON.parse(webPushMocks.sendNotification.mock.calls[0]![1]).body).toBe("inside");
+    await restarted.wellbeing.close();
+  });
+
+  it("holds a reply when a break starts during the foreground check and rechecks the endpoint on release", async () => {
+    const service = new WebPushService(createConfig(tempDir));
+    const phone = "https://web.push.apple.com/phone";
+    const desktop = "https://fcm.googleapis.com/desktop";
+    await service.upsertSubscription(subscription(phone));
+    await service.upsertSubscription(subscription(desktop));
+    vi.spyOn(service.foreground, "isVisible").mockImplementation(async () => {
+      await service.wellbeing.change({ action: "start", minutes: 15 });
+      return true;
+    });
+    await service.notifyAgentCompleted(reply("received"));
+    expect(service.wellbeing.status().queued).toBe(1);
+    await service.removeSubscription(phone);
+    await service.upsertSubscription(subscription(desktop));
+    await service.upsertSubscription(subscription("https://fcm.googleapis.com/new"));
+    const { breakUntil } = service.wellbeing.status();
+    await service.wellbeing.change({ action: "resume", breakUntil: breakUntil - 1 });
+    expect(service.wellbeing.status().breakUntil).toBe(breakUntil);
+    expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+    await service.wellbeing.change({ action: "resume", breakUntil });
+    await vi.waitFor(() => expect(service.wellbeing.status().queued).toBe(0));
+    expect(webPushMocks.sendNotification).toHaveBeenCalledOnce();
+    expect(webPushMocks.sendNotification.mock.calls[0]![0].endpoint).toBe(desktop);
+    await service.wellbeing.close();
+  });
+
+  it("releases a transiently failed endpoint after restart without repeating successful devices", async () => {
+    const service = new WebPushService(createConfig(tempDir));
+    await service.initialize();
+    const failure = vi.spyOn(console, "error").mockImplementation(() => {});
+    await service.upsertSubscription(subscription("https://fcm.googleapis.com/stale"));
+    await service.upsertSubscription(subscription("https://fcm.googleapis.com/ok"));
+    await service.upsertSubscription(subscription("https://fcm.googleapis.com/retry"));
+    webPushMocks.sendNotification.mockImplementation(async ({ endpoint }) => {
+      if (endpoint.endsWith("stale")) throw { statusCode: 410 };
+      if (endpoint.endsWith("retry")) throw new Error("temporary outage");
+    });
+    const { breakUntil } = await service.wellbeing.change({ action: "start", minutes: 30 });
+    await service.notifyAgentCompleted(reply("one"));
+    await service.wellbeing.change({ action: "resume", breakUntil });
+    await vi.waitFor(() => expect(failure).toHaveBeenCalled());
+    await service.wellbeing.close();
+    expect(service.wellbeing.status().queued).toBe(1);
+    expect(await persistedEndpoints()).toEqual([
+      "https://fcm.googleapis.com/ok",
+      "https://fcm.googleapis.com/retry",
+    ]);
+    const topic = webPushMocks.sendNotification.mock.calls[0]![2].topic;
+    expect(topic).toMatch(/^[a-zA-Z0-9_-]{32}$/);
+    webPushMocks.sendNotification.mockReset();
+    const restarted = new WebPushService(createConfig(tempDir));
+    await restarted.initialize();
+    await vi.waitFor(() => expect(restarted.wellbeing.status().queued).toBe(0));
+    expect(webPushMocks.sendNotification).toHaveBeenCalledOnce();
+    const [device, , options] = webPushMocks.sendNotification.mock.calls[0]!;
+    expect(device.endpoint).toBe("https://fcm.googleapis.com/retry");
+    expect(options.topic).toBe(topic);
+    await restarted.wellbeing.close();
+  });
+
+  it("stops an in-flight deferred request cleanly and retains it for restart", async () => {
+    const service = new WebPushService(createConfig(tempDir));
+    await service.initialize();
+    await service.upsertSubscription(subscription("https://fcm.googleapis.com/device"));
+    const { breakUntil } = await service.wellbeing.change({ action: "start", minutes: 5 });
+    await service.notifyAgentCompleted(reply("while paused"));
+    const sending = Promise.withResolvers<void>();
+    webPushMocks.sendNotification.mockImplementation(async (_subscription, _json, options) => {
+      const request = Promise.withResolvers<never>();
+      vi.spyOn(options.agent, "destroy").mockImplementation(() => {});
+      sending.resolve();
+      return request.promise;
+    });
+    await service.wellbeing.change({ action: "resume", breakUntil });
+    await sending.promise;
+    await service.close();
+    expect(service.wellbeing.status().queued).toBe(1);
+
+    webPushMocks.sendNotification.mockReset();
+    const restarted = new WebPushService(createConfig(tempDir));
+    await restarted.initialize();
+    await vi.waitFor(() => expect(restarted.wellbeing.status().queued).toBe(0));
+    expect(webPushMocks.sendNotification).toHaveBeenCalledOnce();
+    await restarted.close();
+  });
+
   it("uses the live assistant name and icon across workspaces", async () => {
     const config = createConfig(tempDir);
     config.baseUrl = "/work";

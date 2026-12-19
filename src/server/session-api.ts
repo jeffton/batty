@@ -153,6 +153,12 @@ export function createSessionOperations(
           main && services.buildId
             ? observeAppStatus(runtime, services.buildId, emit, signal, console.error)
             : undefined;
+        const stopWellbeing =
+          main && services.buildId && webPush
+            ? webPush.wellbeing.subscribe((status) => {
+                void emit({ type: "wellbeing", status });
+              })
+            : undefined;
         const stopForeground =
           main && webPush
             ? webPush.foreground.connect((...[type, data]) => {
@@ -163,6 +169,7 @@ export function createSessionOperations(
         return () => {
           stopSession();
           stopStatus?.();
+          stopWellbeing?.();
           stopForeground?.();
         };
       }),

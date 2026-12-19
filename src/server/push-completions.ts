@@ -6,23 +6,41 @@ export function registerPushCompletions(
   runtime: Runtime,
   webPush: WebPushService,
   reportError: (error: unknown) => void,
-): () => void {
-  let pending = Promise.resolve();
-  return runtime.harness.observeCommits({
+): () => Promise<void> {
+  let sending = Promise.resolve();
+  let capturing = Promise.resolve();
+  const observer = runtime.harness.observeCommits({
     advance: (publication) => {
       for (const change of publication.changes) {
         if (change.type !== "entry" || change.value.conversationId !== runtime.main.id) continue;
         const messages = entryMessages([change.value]);
         const assistant = messages.findLast((message) => message.role === "assistant");
         if (!assistant || !["stop", "length"].includes(assistant.stopReason ?? "")) continue;
-        pending = pending
-          .then(async () => {
-            const state = await runtime.state("main", undefined, false);
-            await webPush.notifyAgentCompleted({ ...state, messages });
-          })
-          .catch(reportError);
+        const admission = webPush.wellbeing.pushMode();
+        if (admission === "discard") continue;
+        if (admission === "defer") {
+          capturing = capturing
+            .then(() =>
+              webPush.notifyAgentCompleted(
+                { sessionId: String(runtime.main.id), messages },
+                admission,
+              ),
+            )
+            .catch(reportError);
+        } else {
+          sending = sending
+            .then(async () => {
+              const state = await runtime.state("main", undefined, false);
+              await webPush.notifyAgentCompleted({ ...state, messages }, admission);
+            })
+            .catch(reportError);
+        }
       }
     },
     end: () => {},
-  }).detach;
+  });
+  return () => {
+    observer.detach();
+    return capturing;
+  };
 }

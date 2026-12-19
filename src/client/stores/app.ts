@@ -47,8 +47,26 @@ let authenticationError: string | undefined;
 blockAppReload(() => uploads > 0);
 export const useAppStore = defineStore("app", {
   state: createAppState,
+  getters: {
+    workingHours: (state) =>
+      state.wellbeing ? state.wellbeing.workingHours : state.settings.workingHours,
+  },
   actions: {
     ...providerSettingsActions,
+    applyWellbeing(status: import("@/shared/wellbeing").WellbeingStatus) {
+      const previous = this.wellbeing;
+      if (
+        previous &&
+        (previous.serverNow > status.serverNow ||
+          (previous.serverNow === status.serverNow && previous.revision > status.revision))
+      )
+        return;
+      this.wellbeing = status;
+      this.serverClockOffset = status.serverNow - Date.now();
+    },
+    async updateWellbeing(command: import("@/shared/wellbeing").WellbeingCommand) {
+      this.applyWellbeing(await api.updateWellbeing(command));
+    },
     async bootstrap(payload?: BootstrapPayload) {
       if (bootstrapping) return bootstrapping;
       bootstrapping = this.loadBootstrap(payload).finally(() => {
@@ -121,6 +139,7 @@ export const useAppStore = defineStore("app", {
             this.authenticated = true;
             this.bootstrapped = true;
             this.settings = cached.bootstrap.settings;
+            this.wellbeing = cached.bootstrap.wellbeing;
             this.models = cached.bootstrap.models;
             this.antigravityDiscoveryError = cached.bootstrap.antigravityDiscoveryError;
             this.antigravityAliases = cached.bootstrap.antigravityAliases;
@@ -168,6 +187,8 @@ export const useAppStore = defineStore("app", {
         this.auth = payload.auth;
         this.providerAuth = payload.providerAuth;
         this.settings = payload.settings;
+        this.wellbeing = payload.wellbeing;
+        if (payload.wellbeing) this.applyWellbeing(payload.wellbeing);
         this.models = payload.models;
         this.antigravityDiscoveryError = payload.antigravityDiscoveryError;
         this.antigravityAliases = payload.antigravityAliases;
@@ -216,7 +237,7 @@ export const useAppStore = defineStore("app", {
       if (!cachedBootstrap || !this.authenticated || !this.activeSession) return true;
       try {
         await saveMainCache(
-          { ...cachedBootstrap, settings: this.settings },
+          { ...cachedBootstrap, settings: this.settings, wellbeing: this.wellbeing },
           this.activeSession,
           messages,
           page,
@@ -332,6 +353,10 @@ export const useAppStore = defineStore("app", {
           if (event.type === "build") {
             this.serverBuildId = event.buildId;
             void this.checkForUpdates(event.buildId);
+            return;
+          }
+          if (event.type === "wellbeing") {
+            this.applyWellbeing(event.status);
             return;
           }
           if (event.type === "appearance") {
@@ -461,7 +486,7 @@ export const useAppStore = defineStore("app", {
     ) {
       if (this.connectionState !== "online" || !navigator.onLine)
         throw new Error("Offline — sending is disabled");
-      this.primeNotifications();
+      if (this.wellbeing?.notificationsEnabled !== false) this.primeNotifications();
       uploads += 1;
       try {
         return await api.submitMainPrompt(mode, text, files, clientMessageId);

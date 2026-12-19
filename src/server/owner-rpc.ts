@@ -243,6 +243,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     runtime.providerUsage.setAntigravityEnabled(enabled);
     return settingsStatus();
   });
+  add("settings.wellbeing", (command) => webPush.wellbeing.change(command));
   add("settings.appearance", async (patch) => {
     config.appearance = await setAppearance(config.battyDir, patch);
     for (const listener of runtime.appearanceListeners) listener(config.appearance);

@@ -543,6 +543,7 @@ export interface McpAuthAttempt {
 export type { McpExposure, McpServerConfig };
 
 export interface BootstrapPayload extends ModelCatalog {
+  wellbeing?: import("./wellbeing").WellbeingStatus;
   authenticated: boolean;
   cacheScope?: string;
   draftScope?: string;
@@ -575,6 +576,7 @@ export type ServerEvent = (
   | { type: "orchestration-changed"; cron: boolean }
   | { type: "build"; buildId: string }
   | { type: "appearance"; appearance: AppAppearance }
+  | { type: "wellbeing"; status: import("./wellbeing").WellbeingStatus }
   | {
       type: "auth-attempts";
       provider: ProviderAuthAttemptStatus[];

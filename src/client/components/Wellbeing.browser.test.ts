@@ -1,0 +1,120 @@
+// @vitest-environment node
+import path from "node:path";
+import vue from "@vitejs/plugin-vue";
+import { battyIcons } from "../../../scripts/batty-icons";
+import { chromium, type Browser } from "playwright-core";
+import type { ViteDevServer } from "vite";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { fixtureOperation } from "../test/socket-fixture";
+import type { WellbeingCommand, WellbeingStatus } from "../../shared/wellbeing";
+
+let server: ViteDevServer;
+let browser: Browser;
+let url: string;
+
+beforeAll(async () => {
+  server = await createBrowserFixtureServer("src/client/components/Wellbeing.fixture.html", {
+    plugins: [vue(), battyIcons()],
+    define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
+    resolve: { alias: { "@": path.resolve("src") } },
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  url = `${server.resolvedUrls!.local[0]}src/client/components/Wellbeing.fixture.html`;
+  browser = await chromium.launch({ headless: true });
+}, 30_000);
+
+afterAll(async () => {
+  await browser?.close();
+  if (server) await closeBrowserFixtureServer(server);
+});
+
+test("narrow header, reminder, working hours and pause preserve the draft", async () => {
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 700 },
+    reducedMotion: "reduce",
+  });
+  const commands: WellbeingCommand[] = [];
+  let status: WellbeingStatus = {
+    serverNow: Date.now(),
+    revision: 1,
+    breakUntil: 0,
+    nudgeUntil: Date.now() + 600000,
+    notificationsEnabled: true,
+    queued: 0,
+    workingHours: {
+      timeZone: "Europe/Stockholm",
+      days: [1, 2, 3, 4, 5],
+      start: "06:00",
+      end: "22:50",
+    },
+  };
+  try {
+    await fixtureOperation(server, page, "settings.wellbeing", (input) => {
+      const command = input as WellbeingCommand;
+      commands.push(command);
+      status = { ...status, serverNow: Date.now(), revision: status.revision + 1 };
+      if (command.action === "hours") status.workingHours = command.schedule ?? undefined;
+      if (command.action === "start") {
+        status.breakUntil = Date.now() + command.minutes * 60000;
+        status.nudgeUntil = 0;
+      }
+      if (command.action === "resume") status.breakUntil = 0;
+      if (command.action === "dismiss") status.nudgeUntil = 0;
+      return { value: status };
+    });
+    await page.goto(url);
+    const draft = page.locator(".composer textarea");
+    await draft.fill("A draft that must survive");
+    await page.getByText("Time for a break?").waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    const trigger = page.getByRole("button", { name: "Wellbeing", exact: true });
+    const bounds = await trigger.boundingBox();
+    expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 320).toBe(true);
+    const nudge = page.getByText("Time for a break?");
+    const nudgeBounds = await nudge.boundingBox();
+    expect(nudgeBounds && nudgeBounds.x >= 0 && nudgeBounds.x + nudgeBounds.width <= 320).toBe(
+      true,
+    );
+    for (const name of ["Take a 5 minute break", "Dismiss break reminder"]) {
+      const button = page.getByRole("button", { name });
+      const rect = await button.boundingBox();
+      expect(rect && rect.x >= 0 && rect.x + rect.width <= 320).toBe(true);
+    }
+    await page.getByRole("button", { name: "Dismiss break reminder" }).click();
+    await nudge.waitFor({ state: "hidden" });
+    expect(commands[0]).toEqual({ action: "dismiss" });
+    await trigger.click();
+    const menu = page.getByRole("dialog", { name: "Wellbeing" });
+    await menu.getByRole("button", { name: /Working hours/ }).click();
+    await menu.getByLabel("Until").fill("21:45");
+    await menu.getByRole("button", { name: "Saturday" }).click();
+    await menu.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => commands.length).toBe(2);
+    expect(commands[1]).toEqual({
+      action: "hours",
+      schedule: {
+        timeZone: "Europe/Stockholm",
+        days: [1, 2, 3, 4, 5, 6],
+        start: "06:00",
+        end: "21:45",
+      },
+    });
+    await menu.getByText("06:00 – 21:45").waitFor();
+    expect(await draft.inputValue()).toBe("A draft that must survive");
+    await menu.getByRole("button", { name: "Pause for 5 minutes" }).click();
+    const dialog = page.getByRole("dialog", { name: /is taking a break/ });
+    await dialog.waitFor();
+    expect(commands[2]).toEqual({ action: "start", minutes: 5 });
+    const deadline = status.breakUntil;
+    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    expect(commands[3]).toEqual({ action: "resume", breakUntil: deadline });
+    expect(await draft.inputValue()).toBe("A draft that must survive");
+  } finally {
+    await page.close();
+  }
+});

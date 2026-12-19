@@ -182,10 +182,10 @@ test("keeps stream controls centered independently of the left and right compose
       const geometry = async () => {
         const [a, t, d, s, g] = await Promise.all([
           attach.boundingBox(),
-          (await tasks.count()) ? tasks.boundingBox() : null,
+          tasks.count().then((count) => (count ? tasks.boundingBox() : null)),
           drafts.boundingBox(),
           send.boundingBox(),
-          (await group.count()) ? group.boundingBox() : null,
+          group.count().then((count) => (count ? group.boundingBox() : null)),
         ]);
         return { a: a!, t, d: d!, s: s!, g };
       };
@@ -261,6 +261,7 @@ test("keeps stream controls centered independently of the left and right compose
       const cron = header.getByRole("button", { name: "Cron" });
       const tools = header.getByRole("button", { name: "Workspaces and tools" });
       const sites = header.getByRole("button", { name: "Sites", exact: true });
+      const wellbeing = header.getByRole("button", { name: "Wellbeing", exact: true });
       const usage = header.getByRole("button", { name: "Usage limits" });
       const contextUsage = header.locator(".session-header-status__context");
       const connection = header.locator(".session-header-status__connection");
@@ -269,10 +270,9 @@ test("keeps stream controls centered independently of the left and right compose
         [sites, browserButton],
         [browserButton, cron],
         [cron, tools],
-        [usage, contextUsage],
-        [contextUsage, connection],
+        [wellbeing, usage],
       ] as const) {
-        expect(await spacing(first, next)).toBeCloseTo(gap, 0);
+        expect(await spacing(first, next)).toBeCloseTo(width < 316 ? 0 : gap, 0);
       }
       const settingsX = (await settings.boundingBox())!.x;
       const connectionBox = (await connection.boundingBox())!;
@@ -281,8 +281,14 @@ test("keeps stream controls centered independently of the left and right compose
       const toolsBox = (await tools.boundingBox())!;
       const usageBox = (await usage.boundingBox())!;
       expect(toolsBox.x + toolsBox.width).toBeLessThanOrEqual(width - sideInset - 4);
-      if (usageBox.y === toolsBox.y) expect(await spacing(tools, usage)).toBeGreaterThanOrEqual(0);
-      else expect(usageBox.y).toBeGreaterThanOrEqual(toolsBox.y + toolsBox.height);
+      expect(usageBox.y).toBe(toolsBox.y);
+      expect(await spacing(tools, wellbeing)).toBeGreaterThanOrEqual(0);
+      const ring = (await contextUsage.boundingBox())!;
+      expect(ring.x + ring.width / 2).toBeCloseTo(usageBox.x + usageBox.width / 2, 0);
+      expect(connectionBox.x).toBeGreaterThan(ring.x + ring.width / 2);
+      expect(connectionBox.x + connectionBox.width).toBeLessThanOrEqual(
+        usageBox.x + usageBox.width,
+      );
       expect(active.g!.x).toBeGreaterThanOrEqual(active.t!.x + active.t!.width - 1);
       expect(active.g!.x + active.g!.width).toBeLessThanOrEqual(active.d.x + 1);
       expect(active.g!.x + active.g!.width / 2).toBeCloseTo(width / 2, 0);
@@ -386,9 +392,11 @@ test("keeps stream controls centered independently of the left and right compose
       await page.evaluate(() => window.dispatchEvent(new Event("fixture:hide-header-controls")));
       await browserButton.waitFor({ state: "hidden" });
       await usage.waitFor({ state: "hidden" });
-      expect(await spacing(settings, sites)).toBeCloseTo(gap, 0);
-      expect(await spacing(sites, cron)).toBeCloseTo(gap, 0);
-      expect(await spacing(contextUsage, connection)).toBeCloseTo(gap, 0);
+      expect(await spacing(settings, sites)).toBeCloseTo(width < 316 ? 0 : gap, 0);
+      expect(await spacing(sites, cron)).toBeCloseTo(width < 316 ? 0 : gap, 0);
+      const status = header.getByRole("button", { name: "Session status", exact: true });
+      expect(await status.boundingBox()).toEqual(usageBox);
+      expect(await contextUsage.boundingBox()).toEqual(ring);
       expect((await settings.boundingBox())!.x).toBe(settingsX);
       const compactConnectionBox = (await connection.boundingBox())!;
       expect(compactConnectionBox).toEqual({

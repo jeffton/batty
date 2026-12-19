@@ -35,6 +35,8 @@ export function createAppState() {
     providerUsage: undefined as ProviderUsageUpdate | undefined,
     antigravityUsage: undefined as AntigravityUsage | undefined,
     serverBuildId: undefined as string | undefined,
+    wellbeing: undefined as import("@/shared/wellbeing").WellbeingStatus | undefined,
+    serverClockOffset: 0,
     settings: {
       braveSearchConfigured: false,
       antigravityEnabled: false,

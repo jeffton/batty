@@ -37,7 +37,9 @@ import {
 import { registerReverseRemoteRoutes, registerRpcSocketTransport } from "./routes/reverse-remotes";
 import { resolveSentFile } from "./send-files";
 import { WebPushService } from "./web-push";
+import { logPushFailure } from "./wellbeing";
 import { registerPushCompletions } from "./push-completions";
+import { observeBreakActivity } from "./break-activity";
 
 const config = await loadConfig(resolveBattyDir());
 await fs.mkdir(stateDirPath(config.battyDir), { recursive: true });
@@ -51,12 +53,14 @@ if ((await readMaintenance(config.battyDir))?.phase === "offline") {
 }
 const webPush = new WebPushService(config);
 await webPush.initialize();
-let stopPushCompletions!: () => void;
+let stopPushCompletions!: () => Promise<void>;
+let stopBreakActivity!: () => void;
 const runtime = await Runtime.open(config, {
   resume: false,
   beforeStart: (runtime) => {
+    stopBreakActivity = observeBreakActivity(runtime, (at) => webPush.wellbeing.message(at));
     stopPushCompletions = registerPushCompletions(runtime, webPush, (error) =>
-      console.error("Push completions", error),
+      logPushFailure("Push completion", error),
     );
   },
 });
@@ -164,7 +168,11 @@ app.get("/api/version", async (_request, reply) => {
 app.get("/api/bootstrap", async (request) => ({
   authenticated: request.auth,
   ...(request.auth
-    ? { ...authCacheScope(config.authSecret, request.cookies[config.cookieName]!), draftScope }
+    ? {
+        ...authCacheScope(config.authSecret, request.cookies[config.cookieName]!),
+        draftScope,
+        wellbeing: webPush.wellbeing.status(),
+      }
     : {}),
   auth: request.auth
     ? await passkeys.getStatus()
@@ -307,10 +315,12 @@ let closing = false;
 async function shutdown() {
   if (closing) return;
   closing = true;
-  // Close the harness first: checkpoint work, do not drain or cancel admitted runs.
-  stopPushCompletions();
+  const closeWebPush = webPush.close();
   await closeCloudBrowsers();
   await runtime.close();
+  stopBreakActivity();
+  await stopPushCompletions();
+  await closeWebPush;
   await app.close();
   await releaseLock();
   process.exit(0);

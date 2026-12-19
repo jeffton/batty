@@ -3,10 +3,13 @@ import { computed, onUnmounted, ref, useId } from "vue";
 import BasePopover from "@/client/components/BasePopover.vue";
 import AntigravityUsageDetails from "./AntigravityUsageDetails.vue";
 import UsageWindowRows from "./UsageWindowRows.vue";
+import SessionHeaderStatus from "./SessionHeaderStatus.vue";
+import { describeStatus, type HeaderStatus } from "@/client/lib/header-status";
 import { usageWindowDisplay } from "@/client/lib/provider-usage";
 import type { AntigravityUsage, ProviderUsageUpdate } from "@/shared/types";
 
 const props = defineProps<{
+  status?: HeaderStatus;
   model?: string;
   update?: ProviderUsageUpdate;
   antigravityEnabled?: boolean;
@@ -30,7 +33,12 @@ const rows = computed(() => windows.value.map((window) => usageWindowDisplay(win
 const chartHeight = computed(() => Math.max(28, rows.value.length * 10 + 4));
 const popoverId = `usage-${useId()}`;
 const anchorName = `--${popoverId}`;
-const visible = computed(() => rows.value.length || error.value || props.antigravityEnabled);
+const hasUsage = computed(() => rows.value.length || error.value || props.antigravityEnabled);
+const visible = computed(() => hasUsage.value || props.status);
+const description = computed(() => props.status && describeStatus(props.status));
+const label = computed(() =>
+  !hasUsage.value ? "Session status" : error.value ? "Usage limits unavailable" : "Usage limits",
+);
 const clock = setInterval(() => {
   now.value = Date.now();
 }, 15_000);
@@ -42,11 +50,18 @@ onUnmounted(() => clearInterval(clock));
     v-if="visible"
     type="button"
     :class="['usage', 'chrome-button', 'chrome-button--icon', { 'usage--error': error }]"
-    :aria-label="error ? 'Usage limits unavailable' : 'Usage limits'"
+    :aria-label="label"
+    :title="description && [label, description.connection, description.context].join(' · ')"
+    :aria-description="description && [description.connection, description.context].join(' · ')"
     :popovertarget="popoverId"
     :style="{ 'anchor-name': anchorName }"
   >
-    <svg v-if="rows.length || !error" :viewBox="`0 0 28 ${chartHeight}`" aria-hidden="true">
+    <SessionHeaderStatus v-if="status" v-bind="status" compact />
+    <svg
+      v-if="hasUsage && (rows.length || !error)"
+      :viewBox="`0 0 28 ${chartHeight}`"
+      aria-hidden="true"
+    >
       <g v-if="!rows.length" class="usage__sketch">
         <rect x="3" y="5" width="22" height="4" rx="2" />
         <rect x="3" y="15" width="22" height="4" rx="2" />
@@ -72,7 +87,7 @@ onUnmounted(() => clearInterval(clock));
         />
       </g>
     </svg>
-    <span v-else aria-hidden="true">!</span>
+    <span v-else-if="error" aria-hidden="true">!</span>
   </button>
   <BasePopover
     v-if="visible"
@@ -82,8 +97,12 @@ onUnmounted(() => clearInterval(clock));
     anchor-down
     align-viewport-right
     :style="{ 'position-anchor': anchorName }"
-    aria-label="Usage limits"
+    :aria-label="label"
   >
+    <section v-if="description" class="usage-details__section">
+      <div class="usage-details__heading">Session · {{ description.connection }}</div>
+      <span>{{ description.context }}</span>
+    </section>
     <section v-if="rows.length || error" class="usage-details__section">
       <div class="usage-details__heading">OpenAI</div>
       <p v-if="error" class="usage-details__error">{{ error }}</p>
@@ -94,9 +113,14 @@ onUnmounted(() => clearInterval(clock));
 </template>
 
 <style scoped>
-.usage svg {
-  width: 1.6rem;
-  height: 1.6rem;
+.usage {
+  position: relative;
+  flex: none;
+}
+.usage > svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
 }
 .usage__sketch {
   fill: var(--color-text-subtle);

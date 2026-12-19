@@ -10,7 +10,8 @@ import SettingsPopover from "./SettingsPopover.vue";
 import ToolsPopover from "./ToolsPopover.vue";
 import CronPopover from "./CronPopover.vue";
 import SiteSwitcherPopover from "./SiteSwitcherPopover.vue";
-import SessionHeaderStatus from "./SessionHeaderStatus.vue";
+import WellbeingControl from "./WellbeingControl.vue";
+import WellbeingNudge from "./WellbeingNudge.vue";
 import ProviderUsageIndicator from "./ProviderUsageIndicator.vue";
 const store = useAppStore();
 const cloudBrowser = ref<BrowserDescriptor>();
@@ -104,20 +105,22 @@ async function logout() {
       :browser-id="cloudBrowser.browserId"
       title="Cloud browser"
     />
-    <div class="header__controls">
+    <div class="header__controls header__status">
+      <WellbeingControl />
       <ProviderUsageIndicator
+        :status="{
+          contextTokens: store.activeSession?.contextTokens,
+          contextWindow: store.activeSession?.contextWindow,
+          contextPercent: store.activeSession?.contextPercent,
+          connectionState: store.connectionState,
+        }"
         :model="store.activeSession?.model"
         :update="store.providerUsage"
         :antigravity-enabled="store.settings.antigravityEnabled"
         :antigravity-usage="store.antigravityUsage"
       />
-      <SessionHeaderStatus
-        :context-tokens="store.activeSession?.contextTokens"
-        :context-window="store.activeSession?.contextWindow"
-        :context-percent="store.activeSession?.contextPercent"
-        :connection-state="store.connectionState"
-      />
     </div>
+    <WellbeingNudge />
     <SettingsPopover popover-id="settings-popover" @logout="logout" />
     <ToolsPopover popover-id="tools-popover" />
     <CronPopover popover-id="workers-popover" />
@@ -126,6 +129,13 @@ async function logout() {
 </template>
 <style scoped>
 .header {
+  --side-padding: 0.65rem;
+  --toolbar-room: calc(
+    100vw - var(--side-padding) * 2 - var(--safe-area-left) - var(--safe-area-right)
+  );
+  --header-gap: clamp(0px, (var(--toolbar-room) - 308px) / 6, var(--chrome-action-gap));
+  --button-size: min(44px, var(--toolbar-room) / 7);
+
   position: sticky;
   top: 0;
   z-index: 2;
@@ -133,8 +143,8 @@ async function logout() {
   flex-wrap: wrap;
   align-items: center;
   min-width: 0;
-  padding: calc(var(--safe-area-top) + 0.5rem) calc(var(--safe-area-right) + 0.65rem) 0.5rem
-    calc(var(--safe-area-left) + 0.65rem);
+  padding: calc(var(--safe-area-top) + 0.5rem) calc(var(--safe-area-right) + var(--side-padding))
+    0.5rem calc(var(--safe-area-left) + var(--side-padding));
   background: var(--color-bg-instance);
   box-shadow: var(--color-shadow-header);
   border-bottom: 1px solid var(--color-chrome-border);
@@ -142,9 +152,9 @@ async function logout() {
 .header__controls {
   display: flex;
   align-items: center;
-  column-gap: var(--chrome-action-gap);
+  column-gap: var(--header-gap);
 }
-.header__controls:last-of-type {
+.header__status {
   margin-inline-start: auto;
 }
 .header__brand img {
@@ -167,8 +177,7 @@ async function logout() {
 }
 @media (max-width: 360px) {
   .header {
-    padding-right: calc(var(--safe-area-right) + 4px);
-    padding-left: calc(var(--safe-area-left) + 4px);
+    --side-padding: 4px;
   }
 }
 </style>

@@ -1,16 +1,18 @@
 import fs from "node:fs/promises";
-import { isWithinWorkingHours } from "@/shared/working-hours";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { Agent } from "node:https";
 import path from "node:path";
 import * as webpush from "web-push";
 import { iconPath } from "@/shared/appearance";
 import { appBasePath } from "./app-shell";
 import { PushForeground } from "./push-foreground";
+import { Wellbeing, type DeferredPush, type PushMode } from "./wellbeing";
 import {
   buildAgentCompletionNotificationContent,
+  latestAssistantMessage,
   suppressAgentCompletionNotification,
+  type NotificationSession,
 } from "@/shared/agent-notification";
-import type { SessionState } from "@/shared/types";
 import type { AppConfig } from "./config";
 
 interface StoredPushSubscription {
@@ -34,7 +36,7 @@ interface PersistedSubscriptions {
   subscriptions: StoredPushSubscription[];
 }
 
-interface PushNotificationPayload {
+export interface PushNotificationPayload {
   title: string;
   body: string;
   tag: string;
@@ -43,7 +45,7 @@ interface PushNotificationPayload {
   data: {
     url: string;
     sessionId: string;
-    workspaceId: string;
+    workspaceId?: string;
   };
 }
 
@@ -151,10 +153,13 @@ function isInvalidSubscriptionError(error: unknown): boolean {
 
 export class WebPushService {
   readonly foreground = new PushForeground();
+  readonly wellbeing: Wellbeing;
 
   private readonly vapidKeysPath: string;
   private readonly subscriptionsPath: string;
   private readonly subject: string;
+  private readonly deferredAgent = new Agent({ keepAlive: false });
+  private readonly shutdown = new AbortController();
   private vapidKeys?: VapidKeys;
   private subscriptionsQueue: Promise<unknown> = Promise.resolve();
 
@@ -169,11 +174,20 @@ export class WebPushService {
     this.vapidKeysPath = path.join(config.webPushDir, "vapid-keys.json");
     this.subscriptionsPath = path.join(config.webPushDir, "subscriptions.json");
     this.subject = config.webPushSubject;
+    this.wellbeing = new Wellbeing(config, (item) => this.release(item));
   }
 
   async initialize(): Promise<void> {
     this.vapidKeys = await this.loadVapidKeys();
     webpush.setVapidDetails(this.subject, this.vapidKeys.publicKey, this.vapidKeys.privateKey);
+    this.wellbeing.publish();
+  }
+
+  close(): Promise<void> {
+    const stopped = this.wellbeing.close();
+    this.shutdown.abort();
+    this.deferredAgent.destroy();
+    return stopped;
   }
 
   getPublicKey(): string {
@@ -215,68 +229,81 @@ export class WebPushService {
     });
   }
 
-  async notifyAgentCompleted(session: SessionState): Promise<void> {
-    if (!isWithinWorkingHours(this.config.workingHours, new Date())) return;
-    if (suppressAgentCompletionNotification(session)) {
-      console.info("Skipping web push notification for suppressed completion", {
-        sessionId: session.sessionId,
-        workspaceId: session.workspaceId,
-      });
-      return;
-    }
-
+  async notifyAgentCompleted<T extends NotificationSession>(
+    session: T,
+    admission: PushMode = this.wellbeing.pushMode(),
+  ): Promise<void> {
+    if (admission === "discard" || suppressAgentCompletionNotification(session)) return;
     const subscriptions = await this.serializeSubscriptions(() => this.readSubscriptions());
-    if (subscriptions.length === 0 || (await this.foreground.isVisible())) {
-      return;
-    }
+    if (!subscriptions.length) return;
 
-    const { appearance } = this.config;
-    const icon = appBasePath(this.config.baseUrl) + iconPath(appearance, "192");
-    const content = buildAgentCompletionNotificationContent(session, appearance.assistantName);
+    const { appearance, baseUrl } = this.config;
+    const icon = appBasePath(baseUrl) + iconPath(appearance, "192");
     const payload: PushNotificationPayload = {
-      ...content,
+      ...buildAgentCompletionNotificationContent(session, appearance.assistantName),
       icon,
       badge: icon,
       data: {
-        url: appBasePath(this.config.baseUrl),
+        url: appBasePath(baseUrl),
         sessionId: session.sessionId,
         workspaceId: session.workspaceId,
       },
     };
+    const defer = () =>
+      this.wellbeing.enqueue({
+        payload: { ...payload, tag: payload.tag + ":" + latestAssistantMessage(session)!.id },
+        endpoints: subscriptions.map(({ endpoint }) => endpoint),
+      });
+    if (admission === "defer" || this.wellbeing.pushMode() === "defer") return defer();
+    const visible = await this.foreground.isVisible();
+    if (this.wellbeing.pushMode() === "defer") return defer();
+    if (!visible) await this.dispatch(subscriptions, payload, false);
+  }
 
+  private async release({ payload, endpoints }: DeferredPush) {
+    const current = await this.serializeSubscriptions(() => this.readSubscriptions());
+    const subscriptions = current.filter(({ endpoint }) => endpoints.includes(endpoint));
+    for (const endpoint of endpoints) {
+      if (!subscriptions.some((subscription) => subscription.endpoint === endpoint))
+        this.wellbeing.acknowledge(payload.tag, endpoint);
+    }
+    await this.dispatch(subscriptions, payload, true);
+  }
+
+  private async dispatch(
+    subscriptions: StoredPushSubscription[],
+    payload: PushNotificationPayload,
+    deferred: boolean,
+  ) {
     const staleSubscriptions = new Map<string, StoredPushSubscription>();
+    const ttl = 60;
+    const topic = deferred
+      ? createHash("sha256").update(payload.tag).digest("base64url").slice(0, 32)
+      : undefined;
+    const options: webpush.RequestOptions = deferred
+      ? { TTL: ttl, urgency: "high", timeout: ttl * 1000, agent: this.deferredAgent, topic }
+      : { TTL: ttl, urgency: "high" };
     const results = await Promise.allSettled(
       subscriptions.map(async (subscription) => {
+        if (!this.wellbeing.canDispatch()) return;
         try {
-          // Recheck after subscription I/O and foreground probing, at actual dispatch.
-          // Suppressed notifications are discarded, not deferred until the next window.
-          if (!isWithinWorkingHours(this.config.workingHours, new Date())) return;
-          // web-push uses https.request and rejects non-2xx responses without
-          // following redirects. Regression tests cover this transport behavior.
-          await webpush.sendNotification(
+          const request = webpush.sendNotification(
             toWebPushSubscription(subscription),
             JSON.stringify(payload),
-            {
-              TTL: 60,
-              urgency: "high",
-            },
+            options,
           );
-          console.info("Sent web push notification", {
-            endpoint: subscription.endpoint,
-            tag: payload.tag,
-            sessionId: session.sessionId,
-          });
+          if (deferred) await this.waitForDeferred(request, ttl * 1000);
+          else await request;
         } catch (error) {
           const statusCode =
             typeof error === "object" && error && "statusCode" in error
-              ? Number((error as { statusCode?: unknown }).statusCode)
+              ? Number(error.statusCode)
               : undefined;
           if (statusCode === 404 || statusCode === 410 || isInvalidSubscriptionError(error)) {
             staleSubscriptions.set(subscription.endpoint, subscription);
-            return;
-          }
-          throw error;
+          } else throw error;
         }
+        if (deferred) this.wellbeing.acknowledge(payload.tag, subscription.endpoint);
       }),
     );
 
@@ -292,6 +319,21 @@ export class WebPushService {
     }
     const failure = results.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
+  }
+
+  private async waitForDeferred(request: Promise<unknown>, timeout: number) {
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(timeout)]);
+    signal.throwIfAborted();
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+    });
+    try {
+      await Promise.race([request, cancelled]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   }
 
   private async loadVapidKeys(): Promise<VapidKeys> {

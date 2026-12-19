@@ -2,10 +2,13 @@
 import LoadingIndicator from "@/client/components/LoadingIndicator.vue";
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import WorkingHoursGate from "@/client/components/WorkingHoursGate.vue";
+import BreakScreen from "@/client/components/BreakScreen.vue";
+import { useDeadline } from "@/client/lib/wellbeing";
 import { useRouter } from "vue-router";
 import { useAppStore } from "@/client/stores/app";
 const store = useAppStore();
 const router = useRouter();
+const onBreak = useDeadline("breakUntil");
 // A cached bootstrap can render before the network config arrives. Keep the
 // entire routed UI unmounted until that first config request has settled.
 const configurationReady = ref(false);
@@ -54,12 +57,9 @@ watch(
       </template>
       <LoadingIndicator :label="store.bootstrapFailed ? undefined : 'Booting Batty'" large />
     </div>
-    <WorkingHoursGate
-      v-else
-      :schedule="store.settings.workingHours"
-      :appearance="store.settings.appearance"
-    >
+    <WorkingHoursGate v-else :schedule="store.workingHours" :appearance="store.settings.appearance">
       <RouterView />
     </WorkingHoursGate>
+    <BreakScreen v-if="configurationReady && store.authenticated && onBreak" />
   </div>
 </template>

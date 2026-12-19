@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h } from "vue";
+      import { createPinia } from "pinia";
+      import { useAppStore } from "../stores/app";
+      import { useDeadline } from "../lib/wellbeing";
+      import ChatHeader from "./ChatHeader.vue";
+      import MessageComposer from "./MessageComposer.vue";
+      import BreakScreen from "./BreakScreen.vue";
+      import "../styles.css";
+
+      const pinia = createPinia();
+      const store = useAppStore(pinia);
+      store.workspaces = [
+        { id: "assistant", label: "Assistant", path: "/fixture", isAssistant: true },
+      ];
+      store.settings.cloudBrowserAvailable = true;
+      store.settings.memoryLanguage = "English";
+      store.settings.memoryModel = "fixture/model";
+      store.settings.memoryReasoning = "medium";
+      store.models = [
+        {
+          id: "fixture/model",
+          label: "Sol",
+          provider: "fixture",
+          reasoning: true,
+          thinkingLevels: ["medium"],
+          supportsImages: true,
+        },
+      ];
+      store.settings.workingHours = {
+        timeZone: "Europe/Stockholm",
+        days: [1, 2, 3, 4, 5],
+        start: "06:00",
+        end: "22:50",
+      };
+      store.wellbeing = {
+        serverNow: Date.now(),
+        revision: 1,
+        breakUntil: 0,
+        nudgeUntil: Date.now() + 600000,
+        notificationsEnabled: true,
+        queued: 0,
+        workingHours: store.settings.workingHours,
+      };
+      createApp({
+        setup() {
+          const paused = useDeadline("breakUntil");
+          return () => [
+            h(ChatHeader),
+            h(MessageComposer, { streaming: false, subagents: [] }),
+            paused.value ? h(BreakScreen) : null,
+          ];
+        },
+      })
+        .use(pinia)
+        .mount("#app");
+    </script>
+  </body>
+</html>

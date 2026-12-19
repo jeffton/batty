@@ -25,14 +25,27 @@ test("committed replies notify without a session-event subscriber, excluding too
     const main = await harness.root(context, {
       agent: { model: { provider: "faux", modelId: "test" } },
     });
-    const notifyAgentCompleted = vi.fn(async (state) => {
-      if (!suppressAgentCompletionNotification(state)) delivered.push(state);
+    const priorNetworkRequest = Promise.withResolvers<void>();
+    let pausing = false;
+    const captured: typeof delivered = [];
+    const notifyAgentCompleted = vi.fn(async (state, admission) => {
+      if (suppressAgentCompletionNotification(state)) return;
+      if (admission === "defer") {
+        captured.push(state);
+        return;
+      }
+      delivered.push(state);
+      if (delivered.length === 2) await priorNetworkRequest.promise;
     });
     const delivered: Array<{ messages: Array<{ id: string }> }> = [];
     const reportError = vi.fn();
+    const state = vi.fn(async () => ({ sessionId: String(main.id) }));
     const stop = registerPushCompletions(
-      { harness, main, state: async () => ({ sessionId: String(main.id) }) } as unknown as Runtime,
-      { notifyAgentCompleted } as unknown as WebPushService,
+      { harness, main, state } as unknown as Runtime,
+      {
+        notifyAgentCompleted,
+        wellbeing: { pushMode: () => (pausing ? "defer" : "send") },
+      } as unknown as WebPushService,
       reportError,
     );
     const append = async (conversationId: typeof main.id, text: string, stopReason = "stop") => {
@@ -54,8 +67,14 @@ test("committed replies notify without a session-event subscriber, excluding too
     await vi.waitFor(() => expect(delivered).toHaveLength(2));
     expect(notifyAgentCompleted).toHaveBeenCalledTimes(3);
     expect(delivered[0]!.messages[0]!.id).not.toEqual(delivered[1]!.messages[0]!.id);
+    pausing = true;
+    state.mockRejectedValue(new Error("runtime is closing"));
+    await append(main.id, "Reply during a break");
+    await stop();
+    expect(captured).toHaveLength(1);
+    expect(delivered).toHaveLength(2);
+    priorNetworkRequest.resolve();
     expect(reportError).not.toHaveBeenCalled();
-    stop();
   } finally {
     await harness.close(context);
     await rm(directory, { recursive: true, force: true });

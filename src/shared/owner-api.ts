@@ -66,6 +66,7 @@ export interface OwnerInputs {
   "settings.brave-search": { apiKey: string };
   "settings.antigravity": { enabled: boolean };
   "settings.appearance": Partial<import("./appearance").AppAppearance>;
+  "settings.wellbeing": import("./wellbeing").WellbeingCommand;
   "settings.default-model": { modelId: string; thinkingLevel?: string };
   "settings.memory-language": { language: string };
   "settings.memory-model": { modelId: string; thinkingLevel?: string };
@@ -174,6 +175,7 @@ export interface OwnerOutputs {
   "settings.brave-search": Ui.AppSettingsStatus;
   "settings.antigravity": Ui.AppSettingsStatus;
   "settings.appearance": Ui.AppSettingsStatus;
+  "settings.wellbeing": import("./wellbeing").WellbeingStatus;
   "settings.default-model": Ui.AppSettingsStatus;
   "settings.memory-language": Ui.AppSettingsStatus;
   "settings.memory-model": Ui.AppSettingsStatus;

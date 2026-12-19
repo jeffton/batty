@@ -21,7 +21,10 @@ test("owner's local notification commits a visible reply and push exactly once w
   const notify = vi.fn<WebPushService["notifyAgentCompleted"]>();
   const stop = registerPushCompletions(
     { harness, main, state: async () => ({ sessionId: String(main.id) }) } as unknown as Runtime,
-    { notifyAgentCompleted: notify } as unknown as WebPushService,
+    {
+      notifyAgentCompleted: notify,
+      wellbeing: { pushMode: () => "send" },
+    } as unknown as WebPushService,
     (error) => {
       throw error;
     },

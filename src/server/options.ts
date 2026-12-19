@@ -347,6 +347,10 @@ export function setDefaultModel(
   }));
 }
 
+export function setWorkingHours(projectRoot: string, workingHours?: WorkingHours) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, workingHours }));
+}
+
 export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {
   return updateAppOptions(projectRoot, (options) => ({ ...options, memoryLanguage }));
 }

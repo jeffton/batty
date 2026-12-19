@@ -2,6 +2,11 @@ import type { SessionState, UiContentBlock, UiMessage } from "@/shared/types";
 
 export const NO_REPLY_SENTINEL = "NO_REPLY";
 
+export type NotificationSession = Pick<
+  SessionState,
+  "messages" | "sessionId" | "isSubagentSession" | "isCronSession"
+> & { workspaceId?: string };
+
 const MAX_NOTIFICATION_BODY_LENGTH = 180;
 
 function normalizeWhitespace(value: string): string {
@@ -56,7 +61,7 @@ function textFromBlocks(blocks: UiContentBlock[]): string {
 }
 
 export function latestAssistantMessage(
-  session: SessionState,
+  session: Pick<NotificationSession, "messages">,
 ): Extract<UiMessage, { role: "assistant" }> | undefined {
   return session.messages.findLast((message) => message.role === "assistant");
 }
@@ -67,7 +72,7 @@ export function assistantNotificationText(
   return assistant ? textFromBlocks(assistant.blocks) : "";
 }
 
-export function suppressAgentCompletionNotification(session: SessionState): boolean {
+export function suppressAgentCompletionNotification(session: NotificationSession): boolean {
   if (session.isSubagentSession || session.isCronSession) {
     return true;
   }
@@ -94,7 +99,7 @@ export interface AgentCompletionNotificationContent {
 }
 
 export function buildAgentCompletionNotificationContent(
-  session: SessionState,
+  session: NotificationSession,
   assistantName: string,
 ): AgentCompletionNotificationContent {
   const assistant = latestAssistantMessage(session);

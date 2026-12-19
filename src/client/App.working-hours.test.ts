@@ -32,6 +32,9 @@ beforeEach(() => {
       appearance: DEFAULT_APPEARANCE,
       workingHours: undefined as WorkingHours | undefined,
     },
+    get workingHours() {
+      return this.settings.workingHours;
+    },
     bootstrap: vi.fn(() => pending),
     closeStream: vi.fn(),
     pauseReadingCache: vi.fn(),

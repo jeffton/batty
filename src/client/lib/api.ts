@@ -311,6 +311,9 @@ export function setMemoryModel(modelId: string, thinkingLevel?: string) {
 export function setDefaultModel(modelId: string, thinkingLevel?: string) {
   return value("settings.default-model", { modelId, thinkingLevel });
 }
+export function updateWellbeing(command: OwnerInputs["settings.wellbeing"]) {
+  return value("settings.wellbeing", command);
+}
 export function setAppearance(appearance: Partial<AppAppearance>) {
   return value("settings.appearance", appearance);
 }

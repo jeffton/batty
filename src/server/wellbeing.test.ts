@@ -4,6 +4,8 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { loadConfig, type AppConfig } from "./config";
 import { Wellbeing } from "./wellbeing";
+import { createOwnerRpcHandler, type OwnerRpcServices } from "./owner-rpc";
+import type { Runtime } from "./runtime";
 
 let root: string;
 let config: AppConfig;
@@ -72,6 +74,64 @@ test("only qualifying messages trigger a nudge; dismissal, expiry and breaks res
   vi.advanceTimersByTime(600_001);
   expect(wellbeing.status().nudgeUntil).toBe(0);
   message(0);
+  expect(wellbeing.status().nudgeUntil).toBe(0);
+  await wellbeing.close();
+});
+
+test("owner interaction marks join the same durable activity window and ignore stale marks after dismissal", async () => {
+  vi.useFakeTimers();
+  const wellbeing = new Wellbeing(config, vi.fn());
+  const handler = createOwnerRpcHandler(
+    { config, tools: {} } as Runtime,
+    { webPush: { wellbeing } } as OwnerRpcServices,
+  );
+  const rpc = { signal: new AbortController().signal };
+  const start = Date.now();
+  const mark = async (elapsed: number) => {
+    vi.setSystemTime(start + elapsed);
+    await handler("wellbeing.activity", { at: Date.now() }, rpc);
+  };
+  await mark(0);
+  await mark(9 * 60_000);
+  await mark(18 * 60_000);
+  expect(wellbeing.status().nudgeUntil).toBe(0);
+  await mark(25 * 60_000);
+  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
+  await wellbeing.change({ action: "dismiss" });
+  await handler("wellbeing.activity", { at: start + 24 * 60_000 }, rpc);
+  expect(wellbeing.status().nudgeUntil).toBe(0);
+  await mark(26 * 60_000);
+  await mark(36 * 60_000);
+  await mark(46 * 60_000);
+  await mark(51 * 60_000);
+  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
+  await wellbeing.close();
+
+  const reloaded = new Wellbeing(config, vi.fn());
+  expect(reloaded.status().nudgeUntil).toBeGreaterThan(Date.now());
+  reloaded.message(Date.now() + 10 * 60_000 + 1);
+  expect(reloaded.status().nudgeUntil).toBe(0);
+  await reloaded.close();
+});
+
+test("a delayed tab interaction bridges two windows in timestamp order across restart", async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  let wellbeing = new Wellbeing(config, vi.fn());
+  wellbeing.message(start);
+  vi.setSystemTime(start + 10 * 60_000 + 100);
+  wellbeing.message(Date.now());
+  await wellbeing.close();
+
+  wellbeing = new Wellbeing(config, vi.fn());
+  wellbeing.message(start + 10 * 60_000 - 200);
+  vi.setSystemTime(start + 20 * 60_000);
+  wellbeing.message(Date.now());
+  vi.setSystemTime(start + 25 * 60_000);
+  wellbeing.message(Date.now());
+  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
+  await wellbeing.change({ action: "dismiss" });
+  wellbeing.message(start + 10 * 60_000);
   expect(wellbeing.status().nudgeUntil).toBe(0);
   await wellbeing.close();
 });

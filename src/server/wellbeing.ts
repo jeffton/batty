@@ -22,6 +22,8 @@ export interface DeferredPush {
 
 interface SavedState {
   activity?: { start: number; last: number };
+  previousActivity?: { start: number; last: number };
+  activityResetAt?: number;
   notificationsEnabled: boolean;
   breakUntil: number;
   pending: DeferredPush[];
@@ -80,9 +82,28 @@ export class Wellbeing {
   }
 
   message(at: number) {
-    if (at < this.state.breakUntil) return;
-    const activity = advanceBreakActivity(this.state.activity, at);
-    this.persist({ ...this.state, activity });
+    if (at < this.state.breakUntil || at <= (this.state.activityResetAt ?? 0)) return;
+    let { activity, previousActivity } = this.state;
+    if (activity && at < activity.start) {
+      if (previousActivity && at <= previousActivity.last + BREAK_GAP_MS) {
+        if (at >= previousActivity.start - BREAK_GAP_MS)
+          previousActivity = {
+            start: Math.min(at, previousActivity.start),
+            last: Math.max(at, previousActivity.last),
+          };
+        if (activity.start - previousActivity.last <= BREAK_GAP_MS) {
+          activity = { start: previousActivity.start, last: activity.last };
+          previousActivity = undefined;
+        }
+      } else if (activity.start - at <= BREAK_GAP_MS) {
+        activity = { ...activity, start: at };
+      }
+    } else {
+      if (activity && at - activity.last > BREAK_GAP_MS) previousActivity = activity;
+      activity = advanceBreakActivity(activity, at);
+    }
+    if (!activity) return;
+    this.persist({ ...this.state, activity, previousActivity });
     if (activity.last - activity.start >= BREAK_AFTER_MS) this.publish();
   }
 
@@ -98,15 +119,29 @@ export class Wellbeing {
           this.persist({
             ...this.state,
             activity: undefined,
+            previousActivity: undefined,
+            activityResetAt: now,
             breakUntil: now + command.minutes * 60_000,
           });
         break;
       case "resume":
         if (command.breakUntil === this.state.breakUntil && command.breakUntil > now)
-          this.persist({ ...this.state, activity: undefined, breakUntil: 0 });
+          this.persist({
+            ...this.state,
+            activity: undefined,
+            previousActivity: undefined,
+            activityResetAt: now,
+            breakUntil: 0,
+          });
         break;
       case "dismiss":
-        if (this.status().nudgeUntil) this.persist({ ...this.state, activity: undefined });
+        if (this.status().nudgeUntil)
+          this.persist({
+            ...this.state,
+            activity: undefined,
+            previousActivity: undefined,
+            activityResetAt: now,
+          });
         break;
       case "notifications":
         if (typeof command.enabled !== "boolean") return invalid("Expected a boolean");

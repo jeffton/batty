@@ -4,6 +4,7 @@ import { onMounted, onUnmounted, ref, watch } from "vue";
 import WorkingHoursGate from "@/client/components/WorkingHoursGate.vue";
 import BreakScreen from "@/client/components/BreakScreen.vue";
 import { useDeadline } from "@/client/lib/wellbeing";
+import { trackWellbeingActivity } from "@/client/lib/wellbeing-activity";
 import { useRouter } from "vue-router";
 import { useAppStore } from "@/client/stores/app";
 const store = useAppStore();
@@ -21,7 +22,21 @@ const visible = () => {
   if (document.visibilityState === "hidden") store.pauseReadingCache();
   else online();
 };
+let stopActivity: (() => void) | undefined;
 onMounted(() => {
+  watch(
+    () => store.authenticated,
+    (authenticated) => {
+      stopActivity?.();
+      stopActivity = authenticated
+        ? trackWellbeingActivity({
+            connected: () => store.authenticated && store.connectionState === "online",
+            clockOffset: () => store.serverClockOffset,
+          })
+        : undefined;
+    },
+    { immediate: true, flush: "sync" },
+  );
   window.addEventListener("online", online);
   window.addEventListener("offline", store.pauseReadingCache);
   window.addEventListener("pagehide", store.pauseReadingCache);
@@ -32,6 +47,7 @@ onMounted(() => {
   });
 });
 onUnmounted(() => {
+  stopActivity?.();
   window.removeEventListener("online", online);
   window.removeEventListener("offline", store.pauseReadingCache);
   window.removeEventListener("pagehide", store.pauseReadingCache);

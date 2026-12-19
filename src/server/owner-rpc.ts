@@ -244,6 +244,11 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     return settingsStatus();
   });
   add("settings.wellbeing", (command) => webPush.wellbeing.change(command));
+  add("wellbeing.activity", ({ at }) => {
+    if (typeof at !== "number" || !Number.isFinite(at)) return badInput("Invalid activity time");
+    webPush.wellbeing.message(Math.min(at, Date.now()));
+    return { ok: true as const };
+  });
   add("settings.appearance", async (patch) => {
     config.appearance = await setAppearance(config.battyDir, patch);
     for (const listener of runtime.appearanceListeners) listener(config.appearance);

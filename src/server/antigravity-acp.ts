@@ -139,45 +139,50 @@ async function runInWorkspace(
   const prefixes = mcpServers.map(({ name }) => `mcp_${name}_`);
   let activeSession: string | undefined;
   let abortTimer: ReturnType<typeof setTimeout> | undefined;
-  const transport = new AntigravityTransport(cwd, options.executable ?? "agy", (message) => {
-    if (message.id !== undefined) {
-      if (message.method === "session/request_permission") {
-        const request = message.params as PermissionRequest;
-        const matches = request.sessionId === activeSession;
-        const { toolCall } = request;
-        const allowed =
-          matches &&
-          !signal?.aborted &&
-          prefixes.some((prefix) => toolCall.name?.startsWith(prefix)) &&
-          options.allowTool?.(toolCall);
-        const outcome =
-          signal?.aborted || !matches
-            ? { outcome: "cancelled" }
-            : permissionOutcome(request, allowed === true);
-        transport.respond(message.id, { outcome });
-      } else {
-        transport.unsupported(message.id);
-      }
-    } else if (message.method === "session/update") {
-      const { sessionId, update } = message.params as SessionUpdate;
-      if (sessionId !== activeSession) return;
-      if (update.sessionUpdate === "user_message_chunk" && input.steps.length) {
-        try {
-          if (input.accept(update.content.text ?? "")) options.onInputReady?.();
-        } catch (error) {
-          options.onInputError?.(error);
-          throw error;
+  const transport = new AntigravityTransport(
+    cwd,
+    options.executable ?? "agy",
+    (message) => {
+      if (message.id !== undefined) {
+        if (message.method === "session/request_permission") {
+          const request = message.params as PermissionRequest;
+          const matches = request.sessionId === activeSession;
+          const { toolCall } = request;
+          const allowed =
+            matches &&
+            !signal?.aborted &&
+            prefixes.some((prefix) => toolCall.name?.startsWith(prefix)) &&
+            options.allowTool?.(toolCall);
+          const outcome =
+            signal?.aborted || !matches
+              ? { outcome: "cancelled" }
+              : permissionOutcome(request, allowed === true);
+          transport.respond(message.id, { outcome });
+        } else {
+          transport.unsupported(message.id);
         }
-        return;
+      } else if (message.method === "session/update") {
+        const { sessionId, update } = message.params as SessionUpdate;
+        if (sessionId !== activeSession) return;
+        if (update.sessionUpdate === "user_message_chunk" && input.steps.length) {
+          try {
+            if (input.accept(update.content.text ?? "")) options.onInputReady?.();
+          } catch (error) {
+            options.onInputError?.(error);
+            throw error;
+          }
+          return;
+        }
+        if (
+          update.sessionUpdate === "agent_message_chunk" ||
+          update.sessionUpdate === "agent_thought_chunk"
+        )
+          input.requireComplete();
+        emitUpdate(update, options);
       }
-      if (
-        update.sessionUpdate === "agent_message_chunk" ||
-        update.sessionUpdate === "agent_thought_chunk"
-      )
-        input.requireComplete();
-      emitUpdate(update, options);
-    }
-  });
+    },
+    input.steps.length > 0,
+  );
 
   function cancel() {
     const error = new Error("Antigravity turn aborted", { cause: signal?.reason });

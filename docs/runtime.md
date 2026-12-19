@@ -46,7 +46,13 @@ An active AGY turn survives a Batty service restart. A detached helper holds the
 
 The helper's private `.batty/antigravity-turns/` spool is transient, not a second conversation store or scheduler. Queued steering takes effect at the next Batty tool boundary or turn end. AGY manages its own session compaction and total context limit.
 
-AGY 1.5.30 joins ACP text blocks and clips each rendered user input at 192,000 UTF-8 bytes. For large inputs Batty sends one ACP prompt with the images in order and supplies the full transcript as consecutive user steps through the private profile’s [SessionStart hook](https://antigravity.google/docs/hooks/). Each step allows 130 bytes for AGY’s wrapper; ordered hook commands page the serialized steps within AGY’s 1 MiB stdout limit per command. The adapter verifies the echoed steps before accepting model output or running tools. These steps belong to AGY only: they create no Batty submissions, replies or tool results. If a resume delta is too large for one input, Batty starts a fresh session with the full prepared conversation because the hook runs only at session start.
+AGY 1.5.30 joins ACP text blocks and clips each rendered user input at 192,000 UTF-8 bytes. For large inputs Batty sends one ACP prompt with the images in order and supplies the full transcript as consecutive user steps through the private profile’s [SessionStart hook](https://antigravity.google/docs/hooks/). Each step allows 130 bytes for AGY’s wrapper; ordered hook commands page the serialized steps within AGY’s 1 MiB stdout limit per command. For these multi-step requests, Batty sets AGY’s `AGY_CLI_AUTO_COMPACT_OVERRIDE=100%` for the private ACP process to use the selected model’s full context window. AGY can otherwise discard leading steps even after echoing them. The adapter verifies the echoed steps before accepting model output or running tools. These steps belong to AGY only: they create no Batty submissions, replies or tool results. If a resume delta is too large for one input, Batty starts a fresh session with the full prepared conversation because the hook runs only at session start.
+
+On Linux, test the installed AGY binary and inspect the actual Gemini request using a synthetic API credential, a disposable home and a loopback-only network namespace:
+
+```sh
+unshare -Urn sh -c 'ip link set lo up && node --import tsx scripts/verify-antigravity-input.mjs'
+```
 
 For a real account-backed smoke test in a fresh isolated Batty workspace, build then run `node scripts/verify-antigravity.mjs`. Its `--pi-only` mode does not contact Google. Use `--large-input` to check a large message, a real MCP call, canonical history and subsequent resume with Neon.
 

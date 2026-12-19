@@ -86,6 +86,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       if (scenario.startsWith("One Batty request")) {
         const { execSync } = require("node:child_process");
         assert.ok(!resumed);
+        assert.equal(process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE, "100%");
         assert.match(profile, /^hooks: \\["hooks.json"\\]$/m);
         const cwd = join(".agents", "agents", "batty-mcp");
         const hook = JSON.parse(readFileSync(join(cwd, "hooks.json"), "utf8"))["batty-input"];
@@ -106,6 +107,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(report) } });
         return reply(promptId, { stopReason: "end_turn" });
       }
+      assert.equal(process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE, undefined);
       if (scenario === "crash") {
         const { spawn } = require("node:child_process");
         const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 2500); process.send('ready')"],

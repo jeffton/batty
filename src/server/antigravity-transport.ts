@@ -85,13 +85,16 @@ export class AntigravityTransport {
     cwd: string,
     executable: string,
     private readonly onMessage: (message: Message) => void,
+    fullContext = false,
   ) {
+    const env = antigravityEnvironment();
+    if (fullContext) env.AGY_CLI_AUTO_COMPACT_OVERRIDE = "100%";
     this.child = spawn(
       executable,
       ["acp", "--process-per-session", "--include-default-customizations=false", "--agent", agent],
       {
         cwd,
-        env: antigravityEnvironment(),
+        env,
         detached: process.platform !== "win32",
         stdio: "pipe",
       },

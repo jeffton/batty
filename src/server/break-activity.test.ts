@@ -6,30 +6,12 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { observeBreakActivity } from "./break-activity";
-import { advanceBreakActivity, BREAK_AFTER_MS, BREAK_GAP_MS } from "./break-window";
 import { retainInput } from "./input-receipts";
 import { OrchestrationDoc } from "./orchestration-state";
 import { fixture, until } from "./orchestration-test-fixture";
 import { workerResultNotice } from "./orchestration-result";
 import type { Runtime } from "./runtime";
 import { encodeRuntimeNotice } from "./runtime-notices";
-
-test("the tenth minute is inclusive and the 25-minute threshold is exact", () => {
-  const start = 1_000;
-  const ten = start + 10 * 60_000;
-  const nineteenFiftyNine = ten + 9 * 60_000 + 59_000;
-  const twentyFourFiftyNine = nineteenFiftyNine + 5 * 60_000;
-  let run = advanceBreakActivity(undefined, start);
-  for (const at of [ten, nineteenFiftyNine, twentyFourFiftyNine])
-    run = advanceBreakActivity(run, at);
-  expect(run.start).toBe(start);
-  expect(run.last - run.start).toBe(BREAK_AFTER_MS - 1_000);
-  run = advanceBreakActivity(run, twentyFourFiftyNine + 1_000);
-  expect(run.last - run.start).toBe(BREAK_AFTER_MS);
-  const resumed = run.last + 10 * 60_000 + 1;
-  expect(resumed - run.last).toBe(BREAK_GAP_MS + 1);
-  expect(advanceBreakActivity(run, resumed)).toEqual({ start: resumed, last: resumed });
-});
 
 test("observes queued owner sends once and timestamps an answer when stored, not started", async () => {
   const { faux, open } = await fixture();

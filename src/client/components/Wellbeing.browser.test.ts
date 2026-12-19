@@ -110,13 +110,13 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
     });
     await menu.getByText("06:00 – 21:45").waitFor();
     expect(await draft.inputValue()).toBe("A draft that must survive");
-    await menu.getByRole("button", { name: "Pause for 5 minutes" }).click();
+    await menu.getByRole("button", { name: "Pause for 10 minutes" }).click();
     const dialog = page.getByRole("dialog", { name: /is taking a break/ });
     await dialog.waitFor();
-    expect(commands[2]).toEqual({ action: "start", minutes: 5 });
+    expect(commands[2]).toEqual({ action: "start", minutes: 10 });
     await dialog.getByText(/^Back at /).waitFor();
     const deadline = status.breakUntil;
-    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.getByRole("button", { name: "End break it’s urgent" }).click();
     await dialog.waitFor({ state: "hidden" });
     expect(commands[3]).toEqual({ action: "resume", breakUntil: deadline });
     expect(await draft.inputValue()).toBe("A draft that must survive");
@@ -177,6 +177,7 @@ test.each([320, 375, 390, 768, 1100])(
       );
       expect(choices.map((choice) => choice.text)).toEqual([
         "5 min",
+        "10 min",
         "15 min",
         "30 min",
         "1 h",
@@ -278,19 +279,19 @@ test("the return time is the same on the button and break screen, not the curren
     expect(commands[0]).toEqual({ action: "restOfDay" });
     expect(await dialog.innerText()).toContain("Notifications will wait until working hours.");
     await dialog.getByText("Back at 6:00 tomorrow").waitFor();
-    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.getByRole("button", { name: "End break it’s urgent" }).click();
     await dialog.waitFor({ state: "hidden" });
 
     await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
     await menu.getByRole("button", { name: "Pause for 5 minutes" }).click();
     await dialog.getByText("Back at 16:05").waitFor();
-    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.getByRole("button", { name: "End break it’s urgent" }).click();
     await dialog.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
     await menu.getByRole("button", { name: "Pause for 8 hours" }).click();
     await dialog.getByText("Back at 6:00 tomorrow").waitFor();
     expect(status.breakUntil).toBe(Date.parse("2026-11-16T23:00:00Z"));
-    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.getByRole("button", { name: "End break it’s urgent" }).click();
     await dialog.waitFor({ state: "hidden" });
 
     // Outside working hours (23:00 CET): only fixed durations are offered.
@@ -303,7 +304,7 @@ test("the return time is the same on the button and break screen, not the curren
     await page.goto(url);
     await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
     expect(await menu.getByRole("button", { name: /^Until \d/ }).count()).toBe(0);
-    expect(await menu.locator(".durations button").count()).toBe(7);
+    expect(await menu.locator(".durations button").count()).toBe(8);
   } finally {
     await page.close();
   }

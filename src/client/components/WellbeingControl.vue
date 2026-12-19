@@ -115,7 +115,6 @@ async function change(command: WellbeingCommand) {
           type="button"
           class="chrome-button chrome-button--primary"
           :disabled="busy"
-          :class="{ minutes: minutes < 60 }"
           :aria-label="durationLabel(minutes)"
           @click="change({ action: 'start', minutes })"
         >
@@ -184,19 +183,15 @@ h2 {
 }
 .durations {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.4rem;
   padding: 0 0.4rem 1rem;
   margin-bottom: 0.4rem;
   border-bottom: 1px solid var(--color-chrome-border);
 }
 .durations button {
-  grid-column: span 3;
   min-height: 44px;
   padding-inline: 0.3rem;
-}
-.durations .minutes {
-  grid-column: span 4;
 }
 .durations .day-end {
   grid-column: 1 / -1;

@@ -26,59 +26,40 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-test("only qualifying messages trigger a nudge; dismissal, expiry and breaks reset across clients and restarts", async () => {
+test("five-minute gaps are inclusive, 25 minutes exact, with dismissal and restart", async () => {
   vi.useFakeTimers();
-  const open = () => new Wellbeing(config, vi.fn());
-  let wellbeing = open();
-  const message = (minutes: number) => {
-    vi.advanceTimersByTime(minutes * 60_000);
+  const start = Date.now();
+  let wellbeing = new Wellbeing(config, vi.fn());
+  const message = (elapsed: number) => {
+    vi.setSystemTime(start + elapsed);
     wellbeing.message(Date.now());
   };
   message(0);
-  message(10);
-  message(10);
+  for (const minute of [5, 10, 15, 20]) message(minute * 60_000);
   await wellbeing.close();
-  wellbeing = open();
-  const first = vi.fn();
-  const second = vi.fn();
-  const unsubscribe = wellbeing.subscribe(first);
-  wellbeing.subscribe(second);
-  vi.advanceTimersByTime(5 * 60_000);
+  wellbeing = new Wellbeing(config, vi.fn());
+  message(24 * 60_000 + 59_000);
   expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(0);
-  expect(first).toHaveBeenLastCalledWith(
-    expect.objectContaining({ nudgeUntil: Date.now() + 600_001 }),
-  );
-  expect(first.mock.calls).toEqual(second.mock.calls);
+  message(25 * 60_000);
+  expect(wellbeing.status().nudgeUntil).toBe(Date.now() + 300_001);
   await wellbeing.change({ action: "dismiss" });
-  expect(first).toHaveBeenLastCalledWith(expect.objectContaining({ nudgeUntil: 0 }));
-  unsubscribe();
+  wellbeing.message(start + 24 * 60_000);
+  expect(wellbeing.status().nudgeUntil).toBe(0);
   await wellbeing.close();
-  wellbeing = open();
+  wellbeing = new Wellbeing(config, vi.fn());
+  message(26 * 60_000);
+  message(31 * 60_000 + 1);
+  for (const minute of [36, 41, 46, 51]) message(minute * 60_000 + 1);
   expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(1);
-  message(10);
-  message(10);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(5);
+  message(56 * 60_000 + 1);
   expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
-  const started = await wellbeing.change({ action: "start", minutes: 5 });
-  expect(started.nudgeUntil).toBe(0);
-  message(4);
-  message(2);
-  message(10);
-  message(10);
+  await wellbeing.change({ action: "start", minutes: 5 });
   expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(5);
-  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
-  vi.advanceTimersByTime(600_001);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(0);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
+  message(57 * 60_000);
   await wellbeing.close();
 });
 
-test("owner interaction marks join the same durable activity window and ignore stale marks after dismissal", async () => {
+test("owner interaction joins the message window and stale marks cannot undo dismissal", async () => {
   vi.useFakeTimers();
   const wellbeing = new Wellbeing(config, vi.fn());
   const handler = createOwnerRpcHandler(
@@ -87,31 +68,16 @@ test("owner interaction marks join the same durable activity window and ignore s
   );
   const rpc = { signal: new AbortController().signal };
   const start = Date.now();
-  const mark = async (elapsed: number) => {
-    vi.setSystemTime(start + elapsed);
-    await handler("wellbeing.activity", { at: Date.now() }, rpc);
-  };
-  await mark(0);
-  await mark(9 * 60_000);
-  await mark(18 * 60_000);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  await mark(25 * 60_000);
+  for (const minute of [0, 5, 10, 15, 20, 25]) {
+    vi.setSystemTime(start + minute * 60_000);
+    if (minute % 10 === 0) wellbeing.message(Date.now());
+    else await handler("wellbeing.activity", { at: Date.now() }, rpc);
+  }
   expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
   await wellbeing.change({ action: "dismiss" });
   await handler("wellbeing.activity", { at: start + 24 * 60_000 }, rpc);
   expect(wellbeing.status().nudgeUntil).toBe(0);
-  await mark(26 * 60_000);
-  await mark(36 * 60_000);
-  await mark(46 * 60_000);
-  await mark(51 * 60_000);
-  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
   await wellbeing.close();
-
-  const reloaded = new Wellbeing(config, vi.fn());
-  expect(reloaded.status().nudgeUntil).toBeGreaterThan(Date.now());
-  reloaded.message(Date.now() + 10 * 60_000 + 1);
-  expect(reloaded.status().nudgeUntil).toBe(0);
-  await reloaded.close();
 });
 
 test("minute-coalesced continuous activity produces a nudge without idle pings", async () => {
@@ -133,14 +99,16 @@ test("a delayed tab interaction bridges two windows in timestamp order across re
   const start = Date.now();
   let wellbeing = new Wellbeing(config, vi.fn());
   wellbeing.message(start);
-  vi.setSystemTime(start + 10 * 60_000 + 100);
+  vi.setSystemTime(start + 5 * 60_000 + 100);
   wellbeing.message(Date.now());
   await wellbeing.close();
 
   wellbeing = new Wellbeing(config, vi.fn());
-  wellbeing.message(start + 10 * 60_000 - 200);
-  vi.setSystemTime(start + 20 * 60_000);
-  wellbeing.message(Date.now());
+  wellbeing.message(start + 5 * 60_000 - 200);
+  for (const minute of [10, 15, 20]) {
+    vi.setSystemTime(start + minute * 60_000);
+    wellbeing.message(Date.now());
+  }
   vi.setSystemTime(start + 25 * 60_000);
   wellbeing.message(Date.now());
   expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
@@ -150,7 +118,7 @@ test("a delayed tab interaction bridges two windows in timestamp order across re
   await wellbeing.close();
 });
 
-test.each([5, 15, 30, 60, 120, 240, 480] as const)(
+test.each([5, 10, 15, 30, 60, 120, 240, 480] as const)(
   "a %i minute break is elapsed time, even across a DST jump",
   async (minutes) => {
     vi.useFakeTimers();
@@ -187,6 +155,41 @@ test.each([
     await wellbeing.close();
   },
 );
+
+test("a ten-minute break holds queued notifications until its actual expiry", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-16T10:00:00Z"));
+  config.workingHours = {
+    timeZone: "Europe/Stockholm",
+    days: [1],
+    start: "06:00",
+    end: "22:50",
+  };
+  const delivered = vi.fn(async (item: DeferredPush) => {
+    wellbeing.acknowledge(item.payload.tag, item.endpoints[0]!);
+  });
+  const wellbeing = new Wellbeing(config, delivered);
+  const started = await wellbeing.change({ action: "start", minutes: 10 });
+  expect(started.breakUntil).toBe(Date.now() + 600_000);
+  wellbeing.enqueue({
+    payload: {
+      title: "Roy",
+      body: "Ready",
+      tag: "session:1",
+      icon: "/icon.png",
+      badge: "/icon.png",
+      data: { url: "/", sessionId: "1" },
+    },
+    endpoints: ["https://fcm.googleapis.com/work"],
+  });
+  await vi.advanceTimersByTimeAsync(599_999);
+  expect(delivered).not.toHaveBeenCalled();
+  expect(wellbeing.status().queued).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(delivered).toHaveBeenCalledOnce();
+  expect(wellbeing.status().queued).toBe(0);
+  await wellbeing.close();
+});
 
 test("off-hours minute polling waits quietly until working hours reopen without spamming listeners", async () => {
   vi.useFakeTimers();

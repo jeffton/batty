@@ -1,6 +1,6 @@
 import type { WorkingHours } from "./working-hours";
 
-export const BREAK_MINUTES = [5, 15, 30, 60, 120, 240, 480] as const;
+export const BREAK_MINUTES = [5, 10, 15, 30, 60, 120, 240, 480] as const;
 
 export interface WellbeingStatus {
   serverNow: number;

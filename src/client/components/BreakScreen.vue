@@ -124,7 +124,7 @@ async function resume() {
         :disabled="busy"
         @click="resume"
       >
-        End break
+        End break it’s urgent
       </button>
       <p v-if="error" role="alert">{{ error }}</p>
     </div>

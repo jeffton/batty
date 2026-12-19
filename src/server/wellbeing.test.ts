@@ -30,6 +30,10 @@ test("five-minute gaps are inclusive, 25 minutes exact, with dismissal and resta
   vi.useFakeTimers();
   const start = Date.now();
   let wellbeing = new Wellbeing(config, vi.fn());
+  const first = vi.fn();
+  const second = vi.fn();
+  wellbeing.subscribe(first);
+  wellbeing.subscribe(second);
   const message = (elapsed: number) => {
     vi.setSystemTime(start + elapsed);
     wellbeing.message(Date.now());
@@ -38,10 +42,13 @@ test("five-minute gaps are inclusive, 25 minutes exact, with dismissal and resta
   for (const minute of [5, 10, 15, 20]) message(minute * 60_000);
   await wellbeing.close();
   wellbeing = new Wellbeing(config, vi.fn());
+  wellbeing.subscribe(first);
+  wellbeing.subscribe(second);
   message(24 * 60_000 + 59_000);
   expect(wellbeing.status().nudgeUntil).toBe(0);
   message(25 * 60_000);
   expect(wellbeing.status().nudgeUntil).toBe(Date.now() + 300_001);
+  expect(first.mock.calls).toEqual(second.mock.calls);
   await wellbeing.change({ action: "dismiss" });
   wellbeing.message(start + 24 * 60_000);
   expect(wellbeing.status().nudgeUntil).toBe(0);
@@ -53,9 +60,63 @@ test("five-minute gaps are inclusive, 25 minutes exact, with dismissal and resta
   expect(wellbeing.status().nudgeUntil).toBe(0);
   message(56 * 60_000 + 1);
   expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
+  vi.advanceTimersByTime(300_001);
+  expect(wellbeing.status().nudgeUntil).toBe(0);
+  for (const minute of [62, 67, 72, 77, 82, 87]) message(minute * 60_000 + 1);
+  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
   await wellbeing.change({ action: "start", minutes: 5 });
   expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(57 * 60_000);
+  message(88 * 60_000);
+  await wellbeing.close();
+});
+
+test("upgrade clears old activity windows but preserves pause, settings and pending notifications", async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const pending = [
+    {
+      payload: {
+        title: "Roy",
+        body: "Ready",
+        tag: "session:1",
+        icon: "/icon.png",
+        badge: "/icon.png",
+        data: { url: "/", sessionId: "1" },
+      },
+      endpoints: ["https://fcm.googleapis.com/work"],
+    },
+  ];
+  await fs.mkdir(config.webPushDir, { recursive: true });
+  await fs.writeFile(
+    path.join(config.webPushDir, "wellbeing.json"),
+    JSON.stringify({
+      activity: { start, last: start + 20 * 60_000 },
+      previousActivity: { start: start - 60_000, last: start - 60_000 },
+      notificationsEnabled: false,
+      breakUntil: start + 24 * 60_000,
+      pending,
+    }),
+  );
+  vi.setSystemTime(start + 25 * 60_000);
+  let wellbeing = new Wellbeing(config, vi.fn());
+  wellbeing.message(Date.now());
+  expect(wellbeing.status()).toMatchObject({
+    nudgeUntil: 0,
+    queued: 1,
+    notificationsEnabled: false,
+  });
+  await wellbeing.close();
+  const saved = JSON.parse(
+    await fs.readFile(path.join(config.webPushDir, "wellbeing.json"), "utf8"),
+  );
+  expect(saved.breakUntil).toBe(start + 24 * 60_000);
+  expect(saved.pending).toEqual(pending);
+  wellbeing = new Wellbeing(config, vi.fn());
+  for (const minute of [30, 35, 40, 45, 50]) {
+    vi.setSystemTime(start + minute * 60_000);
+    wellbeing.message(Date.now());
+  }
+  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
   await wellbeing.close();
 });
 

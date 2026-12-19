@@ -22,6 +22,7 @@ export interface DeferredPush {
 }
 
 interface SavedState {
+  activityGapMs?: number;
   activity?: { start: number; last: number };
   previousActivity?: { start: number; last: number };
   activityResetAt?: number;
@@ -49,6 +50,10 @@ export class Wellbeing {
     this.state = existsSync(this.file)
       ? JSON.parse(readFileSync(this.file, "utf8"))
       : { notificationsEnabled: true, breakUntil: 0, pending: [] };
+    if (this.state.activityGapMs !== BREAK_GAP_MS) {
+      this.state.activity = undefined;
+      this.state.previousActivity = undefined;
+    }
   }
 
   status(): WellbeingStatus {
@@ -77,6 +82,7 @@ export class Wellbeing {
   }
 
   private persist(next: SavedState) {
+    next.activityGapMs = BREAK_GAP_MS;
     mkdirSync(this.config.webPushDir, { recursive: true });
     const temp = this.file + ".tmp";
     writeFileSync(temp, JSON.stringify(next), { mode: 0o600, flush: true });

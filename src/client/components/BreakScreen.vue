@@ -3,21 +3,27 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useAppStore } from "@/client/stores/app";
 import { logoUrl } from "@/client/lib/appearance";
 import { isWithinWorkingHours } from "@/shared/working-hours";
+import { workingTimeLabel } from "@/client/lib/working-hours-label";
+import { workingAvailability } from "@/shared/working-hours-boundary";
 
+const props = defineProps<{ now: Date }>();
 const store = useAppStore();
 const screen = ref<HTMLDialogElement>();
 const busy = ref(false);
 const error = ref("");
 const appearance = computed(() => store.settings.appearance);
 const end = computed(() => new Date(store.wellbeing!.breakUntil));
-const resumeTime = computed(() =>
-  end.value.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-);
+const waitingForHours = computed(() => !isWithinWorkingHours(store.workingHours, end.value));
+const resumeTime = computed(() => {
+  const schedule = store.workingHours;
+  if (!schedule) return end.value.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return workingTimeLabel(schedule, workingAvailability(schedule, end.value), props.now);
+});
 const pushNote = computed(() => {
   if (!store.wellbeing!.notificationsEnabled) return "Notifications are off.";
-  return isWithinWorkingHours(store.workingHours, end.value)
-    ? "Notifications will wait until you’re back."
-    : "Notifications will wait until working hours.";
+  return waitingForHours.value
+    ? "Notifications will wait until working hours."
+    : "Notifications will wait until you’re back.";
 });
 
 onMounted(() => screen.value!.showModal());

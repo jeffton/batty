@@ -1,12 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { BREAK_MINUTES, type WellbeingCommand, type WellbeingStatus } from "@/shared/wellbeing";
-import {
-  isWithinWorkingHours,
-  normalizeWorkingHours,
-  type WorkingHours,
-} from "@/shared/working-hours";
+import { isWithinWorkingHours, normalizeWorkingHours } from "@/shared/working-hours";
 import { RpcError } from "@/shared/rpc";
+import { workingDayEnd } from "@/shared/working-hours-boundary";
 import type { AppConfig } from "./config";
 import { setWorkingHours } from "./options";
 import { advanceBreakActivity, BREAK_AFTER_MS, BREAK_GAP_MS } from "./break-window";
@@ -22,21 +19,6 @@ export function logPushFailure(operation: string, error: unknown) {
 export interface DeferredPush {
   payload: PushNotificationPayload;
   endpoints: string[];
-}
-
-function workingDayEnd(schedule: WorkingHours, now: number) {
-  const local = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(schedule.timeZone);
-  const end = Temporal.PlainTime.from(schedule.end);
-  const overnight = Temporal.PlainTime.compare(local.toPlainTime(), end) >= 0;
-  const date = local.toPlainDate().add({ days: overnight ? 1 : 0 });
-  const target = date.toPlainDateTime(end);
-  const first = target.toZonedDateTime(schedule.timeZone);
-  // A skipped end closes at the clock jump. A repeated end may already have passed once.
-  if (!first.toPlainDateTime().equals(target))
-    return local.getTimeZoneTransition("next")!.epochMilliseconds;
-  if (first.epochMilliseconds <= now)
-    return target.toZonedDateTime(schedule.timeZone, { disambiguation: "later" }).epochMilliseconds;
-  return first.epochMilliseconds;
 }
 
 interface SavedState {

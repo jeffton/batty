@@ -2,7 +2,9 @@
 import path from "node:path";
 import { battyIcons } from "../../scripts/batty-icons";
 import vue from "@vitejs/plugin-vue";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, webkit, type Browser, type Page } from "playwright-core";
+import { fixtureOperation } from "./test/socket-fixture";
+import type { WellbeingCommand, WellbeingStatus } from "../shared/wellbeing";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "./test/browser-fixture";
@@ -19,7 +21,9 @@ beforeAll(async () => {
   });
   await server.listen();
   url = server.resolvedUrls!.local[0]!;
-  browser = await chromium.launch({ headless: true });
+  browser = process.env.BATTY_WEBKIT_BINARY
+    ? await webkit.launch({ headless: true, executablePath: process.env.BATTY_WEBKIT_BINARY })
+    : await chromium.launch({ headless: true });
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
@@ -173,3 +177,121 @@ for (const [name, viewport] of [
     }
   });
 }
+
+test("real app passes from the Friday break to sleep, then opens on Monday", async () => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 800 },
+    timezoneId: "America/Los_Angeles",
+    reducedMotion: "reduce",
+  });
+  const friday = Date.parse("2026-11-20T21:48:00Z");
+  const closing = Date.parse("2026-11-20T21:50:00Z");
+  let status: WellbeingStatus = {
+    serverNow: friday,
+    revision: 1,
+    breakUntil: 0,
+    nudgeUntil: 0,
+    notificationsEnabled: true,
+    queued: 0,
+    workingHours: {
+      timeZone: "Europe/Stockholm",
+      days: [1, 2, 3, 4, 5],
+      start: "06:00",
+      end: "22:50",
+    },
+  };
+  const commands: WellbeingCommand[] = [];
+  const capture = async (label: string) => {
+    if (process.env.BATTY_BREAK_CAPTURE_DIR)
+      await page.screenshot({
+        path: path.join(process.env.BATTY_BREAK_CAPTURE_DIR, `${label}.png`),
+      });
+  };
+  try {
+    await page.clock.install({ time: friday });
+    await page.route("**/api/bootstrap", (route) =>
+      route.fulfill({
+        json: {
+          authenticated: true,
+          cacheScope: "break-fixture",
+          draftScope: "break-fixture",
+          cacheExpiresAt: friday + 60_000,
+          settings: {
+            appearance: { assistantName: "Batty", color: "neutral", costume: "none" },
+            braveSearchConfigured: false,
+            memoryModel: "fixture/test",
+            memoryReasoning: "medium",
+            memoryLanguage: "English",
+          },
+          wellbeing: status,
+          models: [{ id: "fixture/test", label: "Test", provider: "fixture", reasoning: true }],
+          workspaces: [],
+          auth: {},
+          providerAuth: { providers: [] },
+        },
+      }),
+    );
+    const session = {
+      id: "1",
+      sessionId: "1",
+      streamId: "fixture",
+      revision: 1,
+      messages: [],
+      totalMessageCount: 0,
+      activeTools: [],
+      queuedPrompts: [],
+    };
+    await fixtureOperation(server, page, "session.get", () => ({ value: session }));
+    await fixtureOperation(server, page, "session.watch", () => ({
+      value: undefined,
+      events: new ReadableStream({
+        start(controller) {
+          controller.enqueue({
+            type: "reset",
+            state: session,
+            streamId: session.streamId,
+            revision: 1,
+          });
+        },
+      }),
+    }));
+    await fixtureOperation(server, page, "settings.wellbeing", (input) => {
+      commands.push(input);
+      status = { ...status, revision: 2, breakUntil: closing };
+      return { value: status };
+    });
+    await page.goto(url);
+    const wellbeing = page.getByRole("button", { name: "Wellbeing", exact: true });
+    await wellbeing.click();
+    const until = page.getByRole("button", { name: "Until 6:00 Monday" });
+    await until.waitFor();
+    await capture("until-monday");
+    await until.click();
+    await page.getByText("Back at 6:00 Monday").waitFor();
+    expect(commands).toEqual([{ action: "restOfDay" }]);
+    await capture("break");
+
+    const sleeping = page.getByRole("heading", { name: "Batty is sleeping" });
+    await page.clock.pauseAt(closing);
+    await sleeping.waitFor();
+    expect(await page.locator(".break-screen").count()).toBe(0);
+    await capture("sleeping");
+    status = { ...status, serverNow: closing, revision: 3, breakUntil: 0 };
+    await page.clock.resume();
+    await page.reload();
+    await sleeping.waitFor();
+    await page.getByRole("button", { name: "Wake up it's important" }).click();
+    await wellbeing.waitFor();
+    expect(await page.locator(".break-screen").count()).toBe(0);
+    await page.clock.setSystemTime(new Date("2026-11-21T00:00:00Z"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await sleeping.waitFor();
+    await page.clock.setSystemTime(new Date("2026-11-23T05:00:00Z"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await wellbeing.waitFor();
+    expect(await page.locator(".break-screen").count()).toBe(0);
+    expect(commands).toHaveLength(1);
+  } finally {
+    await page.close();
+  }
+});

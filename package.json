@@ -49,6 +49,7 @@
     "pinia": "4.1.0",
     "pinia-plugin-persistedstate": "4.7.1",
     "sharp": "0.35.6",
+    "temporal-polyfill": "1.0.9",
     "turndown": "7.2.5",
     "turndown-plugin-gfm": "1.0.2",
     "typebox": "1.4.9",

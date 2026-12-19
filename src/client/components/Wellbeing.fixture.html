@@ -55,7 +55,7 @@
           return () => [
             h(ChatHeader),
             h(MessageComposer, { streaming: false, subagents: [] }),
-            paused.value ? h(BreakScreen) : null,
+            paused.value ? h(BreakScreen, { now: new Date() }) : null,
           ];
         },
       })

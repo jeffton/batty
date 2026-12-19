@@ -150,7 +150,7 @@ test("a delayed tab interaction bridges two windows in timestamp order across re
   await wellbeing.close();
 });
 
-test.each([60, 120, 240, 480] as const)(
+test.each([5, 15, 30, 60, 120, 240, 480] as const)(
   "a %i minute break is elapsed time, even across a DST jump",
   async (minutes) => {
     vi.useFakeTimers();

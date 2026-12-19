@@ -139,7 +139,7 @@ onUnmounted(() => {
     </button>
   </main>
   <!-- Unmount the entire app, including its Teleports and global shortcuts. -->
-  <slot v-else />
+  <slot v-else :now="now" />
 </template>
 
 <style scoped>

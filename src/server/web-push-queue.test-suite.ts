@@ -265,13 +265,15 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
       await service.close();
     });
 
-    it("holds Rest of day and overnight notifications until the next working day opens, or until hours are disabled", async () => {
+    it("ends Friday’s manual break at closing but buffers notifications until Monday’s opening", async () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-      vi.setSystemTime(new Date("2026-11-16T20:00:00Z"));
+      const closing = Date.parse("2026-11-20T21:50:00Z");
+      const opening = Date.parse("2026-11-23T05:00:00Z");
+      vi.setSystemTime(Date.parse("2026-11-20T20:00:00Z"));
       const config = createConfig(fixture.tempDir);
       config.workingHours = {
         timeZone: "Europe/Stockholm",
-        days: [1, 2, 3, 4, 5, 6, 7],
+        days: [1, 2, 3, 4, 5],
         start: "06:00",
         end: "22:50",
       };
@@ -279,21 +281,26 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
       await service.initialize();
       await service.upsertSubscription(subscription("https://fcm.googleapis.com/work"));
       const started = await service.wellbeing.change({ action: "restOfDay" });
-      expect(started.breakUntil).toBe(Date.parse("2026-11-16T21:50:00Z"));
+      expect(started.breakUntil).toBe(closing);
       await service.notifyAgentCompleted(reply("evening"));
-      // Reaching 22:50 ends the manual break, but off-hours keeps notifications queued.
-      await vi.advanceTimersByTimeAsync(110 * 60_000);
+      await vi.advanceTimersByTimeAsync(closing - Date.now());
       expect(service.wellbeing.status()).toMatchObject({ breakUntil: 0, queued: 1 });
       expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
       await service.notifyAgentCompleted(reply("overnight"));
-      expect(service.wellbeing.status().queued).toBe(2);
-      // Disabling working hours releases the off-hours queue immediately.
-      await service.wellbeing.change({ action: "hours", schedule: null });
-      await vi.waitFor(() => expect(service.wellbeing.status().queued).toBe(0));
+      await service.close();
+
+      vi.setSystemTime(opening - 60_000);
+      const restarted = new WebPushService(config);
+      await restarted.initialize();
+      expect(restarted.wellbeing.status()).toMatchObject({ breakUntil: 0, queued: 2 });
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(restarted.wellbeing.status().queued).toBe(0));
       expect(
         webPushMocks.sendNotification.mock.calls.map(([, json]) => JSON.parse(json).body),
       ).toEqual(["evening", "overnight"]);
-      await service.close();
+      await restarted.close();
     });
 
     it("does not enqueue when notifications are turned off while reading subscriptions or checking foreground", async () => {

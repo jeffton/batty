@@ -73,9 +73,14 @@ watch(
       </template>
       <LoadingIndicator :label="store.bootstrapFailed ? undefined : 'Booting Batty'" large />
     </div>
-    <WorkingHoursGate v-else :schedule="store.workingHours" :appearance="store.settings.appearance">
+    <WorkingHoursGate
+      v-else
+      v-slot="{ now }"
+      :schedule="store.workingHours"
+      :appearance="store.settings.appearance"
+    >
       <RouterView />
+      <BreakScreen v-if="store.authenticated && onBreak" :now="now" />
     </WorkingHoursGate>
-    <BreakScreen v-if="configurationReady && store.authenticated && onBreak" />
   </div>
 </template>

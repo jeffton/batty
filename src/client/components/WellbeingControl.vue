@@ -4,6 +4,8 @@ import { computed, nextTick, onUnmounted, ref } from "vue";
 import { isWithinWorkingHours } from "@/shared/working-hours";
 import { BREAK_MINUTES, type WellbeingCommand } from "@/shared/wellbeing";
 import { useAppStore } from "@/client/stores/app";
+import { workingTimeLabel } from "@/client/lib/working-hours-label";
+import { workingAvailability, workingDayEnd } from "@/shared/working-hours-boundary";
 import BasePopover from "./BasePopover.vue";
 import WorkingHoursEditor from "./WorkingHoursEditor.vue";
 
@@ -17,10 +19,13 @@ const denied = ref(false);
 const enabled = computed(() => store.wellbeing?.notificationsEnabled !== false);
 const hours = computed(() => store.workingHours);
 const now = ref(Date.now());
-const working = computed(
-  () =>
-    hours.value && isWithinWorkingHours(hours.value, new Date(now.value + store.serverClockOffset)),
-);
+const dayReturn = computed(() => {
+  const schedule = hours.value;
+  const time = new Date(now.value + store.serverClockOffset);
+  if (!schedule || !isWithinWorkingHours(schedule, time)) return;
+  const end = new Date(workingDayEnd(schedule, time.getTime()));
+  return workingTimeLabel(schedule, workingAvailability(schedule, end), time);
+});
 let timer: ReturnType<typeof setTimeout>;
 function checkTime() {
   now.value = Date.now();
@@ -117,13 +122,13 @@ async function change(command: WellbeingCommand) {
           {{ minutes < 60 ? minutes + " min" : minutes / 60 + " h" }}
         </button>
         <button
-          v-if="working && hours"
+          v-if="dayReturn"
           type="button"
           class="chrome-button chrome-button--primary day-end"
           :disabled="busy"
           @click="change({ action: 'restOfDay' })"
         >
-          Rest of day · until {{ hours.end }}
+          Until {{ dayReturn }}
         </button>
       </div>
       <button

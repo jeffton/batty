@@ -62,10 +62,6 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
         status.breakUntil = Date.now() + command.minutes * 60000;
         status.nudgeUntil = 0;
       }
-      if (command.action === "restOfDay") {
-        status.breakUntil = Date.parse("2026-11-16T21:50:00Z");
-        status.nudgeUntil = 0;
-      }
       if (command.action === "resume") status.breakUntil = 0;
       if (command.action === "dismiss") status.nudgeUntil = 0;
       return { value: status };
@@ -118,6 +114,7 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
     const dialog = page.getByRole("dialog", { name: /is taking a break/ });
     await dialog.waitFor();
     expect(commands[2]).toEqual({ action: "start", minutes: 5 });
+    await dialog.getByText(/^Back at /).waitFor();
     const deadline = status.breakUntil;
     await dialog.getByRole("button", { name: "End break" }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -170,7 +167,7 @@ test.each([320, 375, 390, 768, 1100])(
       await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
       const menu = page.getByRole("dialog", { name: "Wellbeing" });
       expect(await menu.innerText()).not.toContain("All devices");
-      await menu.getByRole("button", { name: "Rest of day · until 22:50" }).waitFor();
+      await menu.getByRole("button", { name: "Until 6:00 tomorrow" }).waitFor();
       const bounds = await menu.boundingBox();
       const choices = await menu.locator(".durations button").evaluateAll((buttons) =>
         buttons.map((button) => {
@@ -186,7 +183,7 @@ test.each([320, 375, 390, 768, 1100])(
         "2 h",
         "4 h",
         "8 h",
-        "Rest of day · until 22:50",
+        "Until 6:00 tomorrow",
       ]);
       for (const choice of choices) {
         expect(choice.x).toBeGreaterThanOrEqual(bounds!.x);
@@ -226,13 +223,13 @@ test.each([320, 375, 390, 768, 1100])(
       await menu.getByRole("button", { name: "Save" }).click();
       await expect.poll(() => status.workingHours).toBeUndefined();
       await menu.getByText("Off", { exact: true }).waitFor();
-      expect(await menu.getByRole("button", { name: /Rest of day/ }).count()).toBe(0);
+      expect(await menu.getByRole("button", { name: /^Until \d/ }).count()).toBe(0);
       await menu.getByRole("button", { name: /Working hours/ }).click();
       await switcher.check();
       expect(await until.inputValue()).toBe("21:45");
       await menu.getByRole("button", { name: "Save" }).click();
       await expect.poll(() => status.workingHours).toEqual({ ...original, end: "21:45" });
-      await menu.getByRole("button", { name: "Rest of day · until 21:45" }).waitFor();
+      await menu.getByRole("button", { name: "Until 6:00 tomorrow" }).waitFor();
     } finally {
       await page.close();
     }
@@ -240,7 +237,7 @@ test.each([320, 375, 390, 768, 1100])(
   30_000,
 );
 
-test("rest of day starts a break until closing time inside working hours and hides outside working hours", async () => {
+test("the return time is the same on the button and break screen, not the current shift’s closing time", async () => {
   const page = await browser.newPage({
     viewport: { width: 390, height: 800 },
     reducedMotion: "reduce",
@@ -266,6 +263,8 @@ test("rest of day starts a break until closing time inside working hours and hid
       commands.push(command);
       status = { ...status, revision: status.revision + 1 };
       if (command.action === "restOfDay") status.breakUntil = Date.parse("2026-11-16T21:50:00Z");
+      if (command.action === "start")
+        status.breakUntil = status.serverNow + command.minutes * 60_000;
       if (command.action === "resume") status.breakUntil = 0;
       return { value: status };
     });
@@ -273,11 +272,24 @@ test("rest of day starts a break until closing time inside working hours and hid
     await page.goto(url);
     await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
     const menu = page.getByRole("dialog", { name: "Wellbeing" });
-    await menu.getByRole("button", { name: "Rest of day · until 22:50" }).click();
+    await menu.getByRole("button", { name: "Until 6:00 tomorrow" }).click();
     const dialog = page.getByRole("dialog", { name: /is taking a break/ });
     await dialog.waitFor();
     expect(commands[0]).toEqual({ action: "restOfDay" });
     expect(await dialog.innerText()).toContain("Notifications will wait until working hours.");
+    await dialog.getByText("Back at 6:00 tomorrow").waitFor();
+    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
+    await menu.getByRole("button", { name: "Pause for 5 minutes" }).click();
+    await dialog.getByText("Back at 16:05").waitFor();
+    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
+    await menu.getByRole("button", { name: "Pause for 8 hours" }).click();
+    await dialog.getByText("Back at 6:00 tomorrow").waitFor();
+    expect(status.breakUntil).toBe(Date.parse("2026-11-16T23:00:00Z"));
     await dialog.getByRole("button", { name: "End break" }).click();
     await dialog.waitFor({ state: "hidden" });
 
@@ -290,7 +302,7 @@ test("rest of day starts a break until closing time inside working hours and hid
     };
     await page.goto(url);
     await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
-    expect(await menu.getByRole("button", { name: /Rest of day/ }).count()).toBe(0);
+    expect(await menu.getByRole("button", { name: /^Until \d/ }).count()).toBe(0);
     expect(await menu.locator(".durations button").count()).toBe(7);
   } finally {
     await page.close();

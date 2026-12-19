@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { CircleAlert } from "@lucide/vue";
 import LoadingIndicator from "@/client/components/LoadingIndicator.vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import FullPopover from "@/client/components/FullPopover.vue";
-import SessionHeaderStatus from "@/client/components/SessionHeaderStatus.vue";
+import ProviderUsageIndicator from "@/client/components/ProviderUsageIndicator.vue";
+import { useAppStore } from "@/client/stores/app";
 import StreamingStopControl from "@/client/components/StreamingStopControl.vue";
 import SessionTranscriptView from "@/client/components/SessionTranscriptView.vue";
-import { getSessionMessages, stopSubagent, stopCronRun } from "@/client/lib/api";
+import TasksControl from "@/client/components/TasksControl.vue";
+import {
+  getSessionMessages,
+  listRunningSubagents,
+  stopSubagent,
+  stopCronRun,
+} from "@/client/lib/api";
 import { applyServerEvent } from "@/client/lib/session-events";
 import { sessionHistoryCursor } from "@/client/lib/session-stream";
 import { RpcError } from "@/shared/rpc";
@@ -14,7 +21,7 @@ import { prependHistoryPage } from "@/client/lib/session-pagination";
 import { createSessionConnection } from "@/client/lib/session-connection";
 import { isConnectionError } from "@/client/lib/connection-errors";
 import { RECENT_SESSION_MESSAGE_WINDOW } from "@/shared/session-history";
-import type { CronRunLog, ServerEvent, SessionState } from "@/shared/types";
+import type { CronRunLog, RunningSubagent, ServerEvent, SessionState } from "@/shared/types";
 
 const props = withDefaults(
   defineProps<{
@@ -28,8 +35,11 @@ const props = withDefaults(
   },
 );
 
+const store = useAppStore();
 const session = ref<SessionState | undefined>(undefined);
 const loading = ref(false);
+const subagents = ref<RunningSubagent[]>([]);
+let taskRequest = 0;
 const loadingOlderMessages = ref(false);
 const stopping = ref(false);
 const missing = ref(false);
@@ -39,7 +49,10 @@ const canStop = computed(
     (props.cronRun ? props.cronRun.status === "running" : session.value?.canStopSubagent),
 );
 const errorMessage = ref<string | undefined>(undefined);
-const displayError = computed(() => errorMessage.value ?? session.value?.remote?.error);
+const taskError = ref<string | undefined>(undefined);
+const displayError = computed(
+  () => errorMessage.value ?? taskError.value ?? session.value?.remote?.error,
+);
 const connectionState = ref<"online" | "connecting" | "offline">("connecting");
 const displayedConnectionState = computed(() =>
   session.value?.remote?.connectionState === "offline" || session.value?.remote?.error
@@ -50,12 +63,35 @@ let connection: ReturnType<typeof createSessionConnection> | undefined;
 let loadGeneration = 0;
 let streamError: string | undefined;
 
+function closePopover(): void {
+  document.getElementById(props.popoverId)?.hidePopover();
+}
+
 function closeStream(): void {
   connection?.close();
   connection = undefined;
 }
 
+async function refreshTasks(): Promise<void> {
+  const generation = loadGeneration;
+  const request = ++taskRequest;
+  try {
+    const tasks = await listRunningSubagents(props.sessionId);
+    if (generation === loadGeneration && request === taskRequest) {
+      subagents.value = tasks;
+      taskError.value = undefined;
+    }
+  } catch (error) {
+    if (generation === loadGeneration && request === taskRequest)
+      taskError.value = error instanceof Error ? error.message : String(error);
+  }
+}
+
 function applyEvent(event: ServerEvent): void {
+  if (event.type === "orchestration-changed") {
+    void refreshTasks();
+    return;
+  }
   const nextSession = applyServerEvent(session.value, event);
   if (!nextSession) {
     return;
@@ -87,6 +123,7 @@ function openStream(): void {
     onEvent: (event) => {
       applyEvent(event);
       if (event.type === "reset") {
+        if (connectionState.value !== "online") void refreshTasks();
         loading.value = false;
         if (errorMessage.value === streamError) errorMessage.value = undefined;
         streamError = undefined;
@@ -117,8 +154,11 @@ function ensureSessionLoaded(): void {
   loading.value = true;
   connectionState.value = "connecting";
   errorMessage.value = undefined;
+  taskError.value = undefined;
   streamError = undefined;
   missing.value = false;
+  subagents.value = [];
+  void refreshTasks();
   // session.watch supplies the initial snapshot and owns reconnect from the first
   // request. A failed one-shot read must not strand the popover before recovery starts.
   openStream();
@@ -171,6 +211,12 @@ async function stop(): Promise<void> {
 function handlePopoverToggle(event: Event): void {
   const nextState = (event as Event & { newState?: "open" | "closed" }).newState;
   if (nextState === "open") {
+    void nextTick(() =>
+      document
+        .getElementById(props.popoverId)
+        ?.querySelector<HTMLElement>(".full-popover__close")
+        ?.focus(),
+    );
     void ensureSessionLoaded();
     return;
   }
@@ -188,6 +234,7 @@ watch(
     loadGeneration += 1;
     closeStream();
     session.value = undefined;
+    subagents.value = [];
     missing.value = false;
     loading.value = false;
     loadingOlderMessages.value = false;
@@ -206,18 +253,14 @@ onBeforeUnmount(() => {
 <template>
   <FullPopover
     class="subagent-session-popover"
+    popover="manual"
     :popover-id="props.popoverId"
     :title="props.headerTitle"
     close-label="Close subagent transcript"
     @toggle="handlePopoverToggle"
+    @keydown.esc.stop="closePopover"
   >
     <template #header-actions>
-      <StreamingStopControl
-        v-if="canStop"
-        :label="props.cronRun ? 'Stop cron run' : 'Stop subagent'"
-        :disabled="stopping || displayedConnectionState !== 'online'"
-        @stop="stop"
-      />
       <span
         v-if="displayError && session"
         class="subagent-session-popover__header-error"
@@ -230,12 +273,18 @@ onBeforeUnmount(() => {
       <span v-if="session?.remote?.connectionState === 'offline'" role="status">
         Last known: {{ session.remote.status ?? "unknown" }}
       </span>
-      <SessionHeaderStatus
+      <ProviderUsageIndicator
         v-if="!missing"
-        :context-tokens="session?.contextTokens"
-        :context-window="session?.contextWindow"
-        :context-percent="session?.contextPercent"
-        :connection-state="displayedConnectionState"
+        :status="{
+          contextTokens: session?.contextTokens,
+          contextWindow: session?.contextWindow,
+          contextPercent: session?.contextPercent,
+          connectionState: displayedConnectionState,
+        }"
+        :model="session?.model"
+        :update="store.providerUsage"
+        :antigravity-enabled="store.settings.antigravityEnabled"
+        :antigravity-usage="store.antigravityUsage"
       />
     </template>
 
@@ -271,6 +320,18 @@ onBeforeUnmount(() => {
         :allow-session-popovers="true"
       />
     </div>
+    <template #footer>
+      <footer class="subagent-session-popover__footer">
+        <div><TasksControl :subagents="subagents" :cron-runs="[]" /></div>
+        <StreamingStopControl
+          v-if="canStop"
+          :label="props.cronRun ? 'Stop cron run' : 'Stop subagent'"
+          :disabled="stopping || displayedConnectionState !== 'online'"
+          @stop="stop"
+        />
+        <div />
+      </footer>
+    </template>
   </FullPopover>
 </template>
 
@@ -310,11 +371,25 @@ onBeforeUnmount(() => {
 .subagent-session-popover__transcript :deep(.transcript) {
   padding-left: 1rem;
   padding-right: 1rem;
-  padding-bottom: calc(0.2rem + var(--full-popover-safe-bottom));
-  scroll-padding-bottom: var(--full-popover-safe-bottom);
 }
 
-.subagent-session-popover__transcript :deep(.transcript__jump-btn) {
-  bottom: calc(0.9rem + var(--full-popover-safe-bottom));
+.subagent-session-popover__footer :deep(.composer-count-control__noun) {
+  display: inline;
+}
+
+.subagent-session-popover__footer :deep(.composer-count-control__label) {
+  font-size: 0.85rem;
+}
+
+.subagent-session-popover__footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+  align-items: center;
+  min-height: 44px;
+  padding: 0 calc(var(--safe-area-right) + 0.4rem) calc(var(--full-popover-safe-bottom) + 0.5rem)
+    calc(var(--safe-area-left) + 0.4rem);
+  background: var(--color-bg-instance);
+  border-top: 1px solid var(--color-border-soft);
+  box-shadow: 0 -0.35rem 0.75rem oklch(0.15 0.02 240 / 0.08);
 }
 </style>

@@ -95,7 +95,7 @@ export class RemotePeerTranscript {
     const { events } = await this.remotes.requestNode(
       connection,
       "node.session.watch",
-      { sessionId: session, after },
+      { sessionId: session, after, includeTasks: true },
       { signal },
     );
     return events!.pipeThrough(
@@ -110,6 +110,8 @@ export class RemotePeerTranscript {
               streamId: state.streamId,
               revision: state.revision,
             });
+          } else if (event.type === "orchestration-changed") {
+            controller.enqueue(event);
           } else {
             const clock = {
               streamId: this.remotes.runtime.streamId,

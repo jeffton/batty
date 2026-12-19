@@ -89,6 +89,13 @@ test("nested run returns immediately and parent handles steering while child is 
     const outer = running.find((worker) => worker.prompt === "outer start worker")!;
     const inner = running.find((worker) => worker.prompt === "inner start worker")!;
     outerId = outer.sessionId;
+    expect((await orchestration.listRunning(main.id)).map((worker) => worker.sessionId)).toEqual([
+      outer.sessionId,
+    ]);
+    expect(
+      (await orchestration.listRunning(outer.conversationId)).map((worker) => worker.sessionId),
+    ).toEqual([inner.sessionId]);
+    expect(await orchestration.listRunning(inner.conversationId)).toEqual([]);
     const parent = (await harness.conversation(outer.conversationId, context))!;
     const started = (await parent.context(context)).messages.find(
       (message) => message.role === "toolResult" && message.toolName === "subagent",

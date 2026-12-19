@@ -12,7 +12,7 @@ import { Runtime, context } from "./runtime";
 import { retainInput } from "./input-receipts";
 import { readAttachmentText } from "@/shared/message-attachments";
 import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
-import { presentedThinkingLevel } from "./antigravity-effort";
+import { listSessionSubagents } from "./session-subagents";
 import {
   attachmentFailureText,
   resolveMessageAttachments,
@@ -95,31 +95,26 @@ export function createSessionOperations(
       tools: agent.tools.map(({ name, description }) => ({ name, description })),
     };
   });
-  add("session.subagents", async ({ sessionId }) => {
+  add("session.subagents", async ({ sessionId }, rpc) => {
+    const remote = parseRemoteSession(sessionId);
+    if (remote) {
+      const { value } = await runtime.remotes.requestNode(
+        runtime.remotes.connection(remote.node),
+        "node.session.subagents",
+        { sessionId: remote.session },
+        { signal: rpc.signal },
+      );
+      return value.map((worker) => ({
+        ...worker,
+        sessionId: `remote:${remote.node}:${worker.sessionId}`,
+        sessionPath: `remote:${remote.node}:${worker.sessionId}`,
+        parentSessionId: sessionId,
+        workspaceId: `${remote.node}/${worker.workspaceId}`,
+        remote: { nodeId: remote.node, connectionState: "online" as const, status: "running" },
+      }));
+    }
     const conversation = await runtime.conversation(sessionId);
-    const workers = await runtime.orchestration.listRunning(conversation.id);
-    return [
-      ...(await Promise.all(
-        workers.map(async (worker) => {
-          const agent = await (await runtime.conversation(worker.sessionId)).agent(context);
-          const selection = agent.model
-            ? runtime.describeModel(
-                `${agent.model.provider}/${agent.model.modelId}`,
-                presentedThinkingLevel(agent.model.provider, agent.thinkingLevel),
-              )
-            : undefined;
-          return {
-            ...worker,
-            sessionPath: `durable:${worker.sessionId}`,
-            parentSessionId: String(worker.parentId),
-            ...selection,
-            thinkingLevel: selection?.thinkingLevel ?? "off",
-            startedAtMs: worker.startedAtMs,
-          };
-        }),
-      )),
-      ...runtime.remotes.tasks(conversation.id),
-    ];
+    return listSessionSubagents(runtime, conversation.id);
   });
   add("session.stop", async ({ sessionId }) => {
     if (parseRemoteSession(sessionId)) await runtime.remotes.stop(sessionId);

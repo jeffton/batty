@@ -2,7 +2,7 @@
 import path from "node:path";
 import vue from "@vitejs/plugin-vue";
 import { battyIcons } from "../../../scripts/batty-icons";
-import { chromium, type Browser } from "playwright-core";
+import { chromium, webkit, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
@@ -22,7 +22,9 @@ beforeAll(async () => {
   });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/Wellbeing.fixture.html`;
-  browser = await chromium.launch({ headless: true });
+  browser = process.env.BATTY_WEBKIT_BINARY
+    ? await webkit.launch({ headless: true, executablePath: process.env.BATTY_WEBKIT_BINARY })
+    : await chromium.launch({ headless: true });
 }, 30_000);
 
 afterAll(async () => {
@@ -89,7 +91,10 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
     expect(commands[0]).toEqual({ action: "dismiss" });
     await trigger.click();
     const menu = page.getByRole("dialog", { name: "Wellbeing" });
+    expect(await menu.innerText()).not.toContain("All devices");
     await menu.getByRole("button", { name: /Working hours/ }).click();
+    expect(await menu.innerText()).not.toContain("Time zone");
+    expect(await menu.getByRole("switch", { name: "Use working hours" }).isChecked()).toBe(true);
     await menu.getByLabel("Until").fill("21:45");
     await menu.getByRole("button", { name: "Saturday" }).click();
     await menu.getByRole("button", { name: "Save" }).click();
@@ -118,3 +123,80 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
     await page.close();
   }
 });
+
+test.each([320, 375, 390, 768, 1100])(
+  "working hours controls fit and keep the hidden zone at %i pixels",
+  async (width) => {
+    const page = await browser.newPage({
+      viewport: { width, height: 800 },
+      reducedMotion: "reduce",
+      timezoneId: "America/Los_Angeles",
+    });
+    const original = {
+      timeZone: "America/New_York",
+      days: [1, 2, 3, 4, 5],
+      start: "06:00",
+      end: "22:50",
+    };
+    let status: WellbeingStatus = {
+      serverNow: Date.now(),
+      revision: 1,
+      breakUntil: 0,
+      nudgeUntil: 0,
+      notificationsEnabled: true,
+      queued: 0,
+      workingHours: original,
+    };
+    try {
+      await fixtureOperation(server, page, "settings.wellbeing", (input) => {
+        const command = input as WellbeingCommand;
+        status = { ...status, revision: status.revision + 1, serverNow: Date.now() };
+        if (command.action === "hours") {
+          if (!command.schedule) status.savedWorkingHours = status.workingHours;
+          status.workingHours = command.schedule ?? undefined;
+        }
+        return { value: status };
+      });
+      await page.goto(`${url}?zone=America/New_York`);
+      await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
+      const menu = page.getByRole("dialog", { name: "Wellbeing" });
+      expect(await menu.innerText()).not.toContain("All devices");
+      await menu.getByRole("button", { name: /Working hours/ }).click();
+      const from = menu.getByLabel("From");
+      const until = menu.getByLabel("Until");
+      const switcher = menu.getByRole("switch", { name: "Use working hours" });
+      expect(await switcher.isChecked()).toBe(true);
+      expect(await menu.innerText()).not.toMatch(/Time zone|New_York/);
+      const [a, b, m] = await Promise.all([
+        from.boundingBox(),
+        until.boundingBox(),
+        menu.boundingBox(),
+      ]);
+      expect(a!.x).toBeGreaterThanOrEqual(m!.x);
+      expect(b!.x + b!.width).toBeLessThanOrEqual(m!.x + m!.width);
+      expect(b!.x - a!.x - a!.width).toBeGreaterThanOrEqual(8);
+      expect(Math.abs(a!.width - b!.width)).toBeLessThan(1);
+      expect(await from.inputValue()).toBe("06:00");
+      expect(await until.inputValue()).toBe("22:50");
+      if (process.env.BATTY_SCREENSHOTS)
+        await page.screenshot({
+          path: `/tmp/batty-hours-${process.env.BATTY_WEBKIT_BINARY ? "webkit" : "chromium"}-${width}.png`,
+        });
+      await until.fill("21:45");
+      await menu.getByRole("button", { name: "Save" }).click();
+      await expect.poll(() => status.workingHours).toEqual({ ...original, end: "21:45" });
+      await menu.getByRole("button", { name: /Working hours/ }).click();
+      await switcher.uncheck();
+      await menu.getByRole("button", { name: "Save" }).click();
+      await expect.poll(() => status.workingHours).toBeUndefined();
+      await menu.getByRole("button", { name: /Working hours/ }).click();
+      await switcher.check();
+      expect(await until.inputValue()).toBe("21:45");
+      await menu.getByRole("button", { name: "Save" }).click();
+      await expect.poll(() => status.workingHours).toEqual({ ...original, end: "21:45" });
+    } finally {
+      await page.close();
+    }
+  },
+  30_000,
+);

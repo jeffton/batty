@@ -40,7 +40,7 @@ type NodeSessionState = Omit<SessionState, "messages" | "activeAssistant"> & {
 };
 
 export type NodeSessionEvent =
-  | Extract<ServerEvent, { type: "state" | "tools" | "error" }>
+  | Extract<ServerEvent, { type: "state" | "tools" | "error" | "orchestration-changed" }>
   | (Omit<Extract<ServerEvent, { type: "reset" }>, "state"> & {
       state: NodeSessionState;
     })
@@ -69,8 +69,9 @@ export interface NodeInputs {
   "node.file": { workspaceId: string; sessionId: string; toolCallId: string; fileId: string };
   "node.catalog.watch": Record<string, never>;
   "node.session.get": { sessionId: string; after?: string };
+  "node.session.subagents": { sessionId: string };
   "node.session.messages": { sessionId: string; before?: string; limit?: number };
-  "node.session.watch": { sessionId: string; after?: string; delivery?: true };
+  "node.session.watch": { sessionId: string; after?: string; delivery?: true; includeTasks?: true };
 }
 
 export interface NodeOutputs {
@@ -95,6 +96,7 @@ export interface NodeOutputs {
   "node.file": NodeFile;
   "node.catalog.watch": null;
   "node.session.get": NodeSessionState;
+  "node.session.subagents": import("./types").RunningSubagent[];
   "node.session.messages": Omit<SessionMessagesPage, "messages"> & { messages: NodeMessage[] };
   "node.session.watch": null;
 }

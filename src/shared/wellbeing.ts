@@ -10,6 +10,7 @@ export interface WellbeingStatus {
   notificationsEnabled: boolean;
   queued: number;
   workingHours?: WorkingHours;
+  savedWorkingHours?: WorkingHours;
 }
 
 export type WellbeingCommand =

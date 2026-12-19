@@ -77,6 +77,7 @@ async function change(command: WellbeingCommand) {
     <WorkingHoursEditor
       v-if="editing"
       :schedule="hours"
+      :saved-schedule="store.wellbeing?.savedWorkingHours"
       :busy="busy"
       @back="back"
       @save="change({ action: 'hours', schedule: $event })"
@@ -107,10 +108,8 @@ async function change(command: WellbeingCommand) {
       >
         <Bell />
         <span
-          >Notifications<small
-            >All devices<span v-if="store.wellbeing?.queued">
-              · {{ store.wellbeing.queued }} waiting</span
-            ></small
+          >Notifications<small v-if="store.wellbeing?.queued"
+            >{{ store.wellbeing.queued }} waiting</small
           ></span
         >
         <span class="switch" />

@@ -116,6 +116,48 @@ test("orchestration changes during blocked consumption are replayed and cleaned 
   expect(changes.listenerCount("change")).toBe(0);
 });
 
+test("a child session gets task invalidation without a cron refresh", async () => {
+  const events: object[] = [];
+  let publish!: (value: unknown) => void;
+  const changes = new EventEmitter();
+  const runtime = {
+    streamId: "test",
+    main: { id: 1 },
+    nextRevision: () => 2,
+    state: async () => ({ revision: 1, messages: [], hasMoreRecentMessages: false }),
+    remotes: { tasks: () => [], changes },
+    harness: {
+      observeConversation,
+      observeCommits(observer: { advance(value: unknown): void }) {
+        publish = observer.advance;
+        return { detach: vi.fn() };
+      },
+    },
+    memory: { status: () => ({ pending: 0 }) },
+  } as unknown as Runtime;
+  const close = observeSession(
+    runtime,
+    2 as never,
+    { state: async (value: unknown) => value } as TranscriptImages,
+    undefined,
+    async (event) => {
+      events.push(event);
+    },
+    new AbortController().signal,
+    vi.fn(),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  publish({
+    changes: [{ type: "document", conversationId: 1, record: { kind: "batty.orchestration" } }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(
+    events.filter((event) => (event as { type: string }).type === "orchestration-changed"),
+  ).toEqual([{ type: "orchestration-changed", cron: false }]);
+  close();
+  expect(changes.listenerCount("tasks")).toBe(0);
+});
+
 test("remote task changes invalidate only when the task signature changes", async () => {
   const emit = vi.fn(async (event: object) => {
     return void event;
@@ -203,6 +245,7 @@ test("deferred progress streams without a stored commit and window rollover pres
     main: { id: 1 },
     state,
     nextRevision: () => 2,
+    remotes: { tasks: () => [], changes: new EventEmitter() },
     harness: {
       observeCommits: () => ({ detach: vi.fn() }),
       observeConversation: async (_id: unknown, value: Observer) => {

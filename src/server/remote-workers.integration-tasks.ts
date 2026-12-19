@@ -12,6 +12,9 @@ import {
 } from "./remote-workers.integration-fixtures";
 import type { NodeInputs } from "../shared/node-api";
 import type { WorkerCommand } from "./orchestration-workers";
+import type { RunningSubagent } from "../shared/types";
+import { createSessionOperations } from "./session-api";
+import { TranscriptImages } from "./transcript-images";
 
 const answer = (text: string) => fauxAssistantMessage([fauxText(text)]);
 type TaskCommand = Pick<
@@ -233,6 +236,80 @@ export function registerRemoteTaskTests() {
       reply.resolve();
       for (const gate of gates) gate.resolve();
       await Promise.all(instances.map((instance) => instance.close()));
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("peer task projection exposes only direct native children and opt-in invalidation", async () => {
+    const directory = await mkdtemp(join(storageRoot, "batty-peer-children-"));
+    const [origin, peer] = await Promise.all([
+      openInstance(directory, "origin"),
+      openInstance(directory, "peer"),
+    ]);
+    const parentGate = Promise.withResolvers<void>();
+    const childGate = Promise.withResolvers<void>();
+    try {
+      await connect(origin, peer);
+      peer.faux.setResponses(
+        Array.from({ length: 40 }, () => async (request) => {
+          const last = request.messages.findLast((message) => message.role !== "system")!;
+          const text = JSON.stringify(last.content);
+          if (last.role === "user" && text.includes("nested parent"))
+            return call({ action: "run", workspaceId: "work", prompt: "direct child" });
+          if (last.role === "user" && text.includes("direct child")) {
+            await childGate.promise;
+            return answer("child done");
+          }
+          if (last.role === "toolResult" && text.includes("Started. Session ID:")) {
+            await parentGate.promise;
+            return answer("parent done");
+          }
+          return answer("ready");
+        }),
+      );
+      const started = await peer.runtime.orchestration.nodeCommand("fixture", "parent", {
+        action: "run",
+        workspaceId: "work",
+        prompt: "nested parent",
+      });
+      const parentId = /Session ID: (\d+)/.exec(JSON.stringify(started.output))![1]!;
+      await eventually(
+        async () =>
+          (await peer.runtime.orchestration.listRunning(Number(parentId) as never)).length === 1,
+        "direct child started",
+      );
+      const operations = createSessionOperations(origin.runtime, {
+        transcriptImages: new TranscriptImages(join(directory, "previews")),
+      });
+      const rpc = { signal: new AbortController().signal };
+      const remoteId = `remote:${peer.id}:${parentId}`;
+      const query = async () =>
+        (await operations.get("session.subagents")!({ sessionId: remoteId }, rpc))
+          .value as RunningSubagent[];
+      const tasks = await query();
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toMatchObject({ prompt: "direct child", parentSessionId: remoteId });
+      expect(tasks[0]!.sessionId).toMatch(new RegExp(`^remote:${peer.id}:\\d+$`));
+      const connection = origin.runtime.remotes.connection(peer.id);
+      const legacy = await origin.runtime.remotes.requestNode(connection, "node.session.watch", {
+        sessionId: parentId,
+      });
+      const legacyReader = legacy.events!.getReader();
+      expect((await legacyReader.read()).value?.type).toBe("reset");
+      await legacyReader.cancel();
+      const watched = await origin.runtime.remotes.requestNode(connection, "node.session.watch", {
+        sessionId: parentId,
+        includeTasks: true,
+      });
+      const reader = watched.events!.getReader();
+      expect((await reader.read()).value?.type).toBe("reset");
+      childGate.resolve();
+      await eventually(async () => (await query()).length === 0, "completed child removed");
+      await reader.cancel();
+    } finally {
+      parentGate.resolve();
+      childGate.resolve();
+      await Promise.all([origin.close(), peer.close()]);
       await rm(directory, { recursive: true, force: true });
     }
   }, 30_000);

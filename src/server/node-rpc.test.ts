@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import { expect, test, vi } from "vite-plus/test";
 import type { SessionState } from "../shared/types";
 import { RpcError } from "../shared/rpc";
@@ -182,6 +183,7 @@ test.each([false, true])(
         orchestration: { registeredWorker: async () => ({ id: 2 }) },
         main: { id: 1 },
         memory: { status: () => ({}) },
+        remotes: { tasks: () => [], changes: new EventEmitter() },
         harness: {
           observeCommits: () => ({ detach: detached }),
           observeConversation: async () => ({ value: { entries: [] }, detach: detached }),

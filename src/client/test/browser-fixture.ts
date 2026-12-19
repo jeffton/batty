@@ -17,6 +17,7 @@ export async function createBrowserFixtureServer(
   const server = await createServer({
     ...config,
     configFile: false,
+    define: { __BATTY_BUILD_ID__: JSON.stringify("dev"), ...config.define },
     cacheDir,
     // Scan both graphs before navigation: discovering app dependencies during a
     // fixture can otherwise reoptimize shared chunks and reload the active page.

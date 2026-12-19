@@ -169,3 +169,40 @@ test("validating and saving overnight working hours updates live policy, other c
   expect((await loadConfig(root)).workingHours).toBeUndefined();
   await wellbeing.close();
 });
+
+test("disabled working hours retain their zone and schedule through restart and re-enable", async () => {
+  const schedule = {
+    timeZone: "America/New_York",
+    days: [1, 2, 3, 4, 5, 6, 7],
+    start: "06:00",
+    end: "22:50",
+  };
+  let wellbeing = new Wellbeing(config, vi.fn());
+  await wellbeing.change({ action: "hours", schedule });
+  await wellbeing.change({ action: "hours", schedule: null });
+  expect(wellbeing.status().workingHours).toBeUndefined();
+  expect(wellbeing.status().savedWorkingHours).toEqual(schedule);
+  await wellbeing.close();
+  config = await loadConfig(root);
+  wellbeing = new Wellbeing(config, vi.fn());
+  expect(wellbeing.status().savedWorkingHours).toEqual(schedule);
+  expect(wellbeing.status().workingHours).toBeUndefined();
+  await wellbeing.change({ action: "hours", schedule: wellbeing.status().savedWorkingHours! });
+  await wellbeing.close();
+  expect((await loadConfig(root)).workingHours).toEqual(schedule);
+});
+
+test("concurrent schedule edit and disable retains the last committed edit", async () => {
+  const wellbeing = new Wellbeing(config, vi.fn());
+  const initial = { timeZone: "Europe/Paris", days: [1, 2, 3, 4, 5], start: "06:00", end: "22:50" };
+  const edited = { ...initial, end: "21:45" };
+  await wellbeing.change({ action: "hours", schedule: initial });
+  await Promise.all([
+    wellbeing.change({ action: "hours", schedule: edited }),
+    wellbeing.change({ action: "hours", schedule: null }),
+  ]);
+  expect(wellbeing.status().workingHours).toBeUndefined();
+  expect(wellbeing.status().savedWorkingHours).toEqual(edited);
+  await wellbeing.close();
+  expect((await loadConfig(root)).savedWorkingHours).toEqual(edited);
+});

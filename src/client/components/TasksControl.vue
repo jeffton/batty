@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Activity, CircleAlert, PanelRightOpen } from "@lucide/vue";
-import { computed, nextTick, ref, useId } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useId } from "vue";
 import ComposerCountPopover from "./ComposerCountPopover.vue";
 import SubagentSessionPopover from "./SubagentSessionPopover.vue";
 import type { CronRunLog, RunningSubagent } from "@/shared/types";
@@ -17,6 +17,8 @@ const sessionPopoverId = (id: string) => `${popoverId}-session-${id}`;
 const tasksOpen = ref(false);
 const tasksPopover = ref<InstanceType<typeof ComposerCountPopover>>();
 const selectedTask = ref<{ id: string; sessionId?: string }>();
+let parentPopover: HTMLElement | null = null;
+let taskTrigger: HTMLElement | null = null;
 const tasks = computed(() => {
   const runningCron = props.cronRuns.filter((run) => run.status === "running");
   const cronSessions = new Set(runningCron.map((run) => run.sessionId));
@@ -79,13 +81,29 @@ async function openSession(task: { id: string; sessionId?: string }): Promise<vo
   selectedTask.value = task;
   tasksPopover.value!.close();
   await nextTick();
-  document.getElementById(sessionPopoverId(task.id))!.showPopover();
+  taskTrigger = document.querySelector<HTMLElement>(`[popovertarget="${CSS.escape(popoverId)}"]`);
+  parentPopover = taskTrigger?.closest<HTMLElement>(".full-popover") ?? null;
+  if (parentPopover) parentPopover.inert = true;
+  const child = document.getElementById(sessionPopoverId(task.id))!;
+  child.showPopover();
+  child.querySelector<HTMLElement>(".full-popover__close")?.focus();
 }
-function sessionToggle(taskId: string, event: Event): void {
+async function sessionToggle(taskId: string, event: Event): Promise<void> {
   if ((event as ToggleEvent).newState === "closed" && selectedTask.value?.id === taskId) {
+    const parent = parentPopover;
+    const trigger = taskTrigger;
     selectedTask.value = undefined;
+    if (parent) parent.inert = false;
+    parentPopover = null;
+    taskTrigger = null;
+    await nextTick();
+    if (trigger?.isConnected) trigger.focus();
+    else parent?.querySelector<HTMLElement>(".full-popover__close")?.focus();
   }
 }
+onBeforeUnmount(() => {
+  if (parentPopover) parentPopover.inert = false;
+});
 </script>
 
 <template>

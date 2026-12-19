@@ -64,6 +64,7 @@ export class Wellbeing {
       notificationsEnabled,
       queued: pending.length,
       workingHours: this.config.workingHours,
+      savedWorkingHours: this.config.savedWorkingHours,
     };
   }
 
@@ -155,9 +156,9 @@ export class Wellbeing {
         } catch (error) {
           return invalid((error as Error).message);
         }
-        this.config.workingHours = (
-          await setWorkingHours(this.config.battyDir, schedule)
-        ).workingHours;
+        const saved = await setWorkingHours(this.config.battyDir, schedule);
+        this.config.workingHours = saved.workingHours;
+        this.config.savedWorkingHours = saved.savedWorkingHours;
         break;
       }
       default:

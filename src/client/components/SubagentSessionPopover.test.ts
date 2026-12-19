@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 vi.mock("@/client/lib/rpc", async () => {
   const { fixtureSessionCall } = await import("@/client/test/session-rpc");
@@ -8,11 +8,17 @@ vi.mock("@/client/lib/rpc", async () => {
     isRpcTransportConnecting: () => false,
   };
 });
+import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import SubagentSessionPopover from "./SubagentSessionPopover.vue";
 import type { SessionState } from "@/shared/types";
 import { RpcError } from "@/shared/rpc";
-import { getSessionMessages, stopCronRun, stopSubagent } from "@/client/lib/api";
+import {
+  getSessionMessages,
+  listRunningSubagents,
+  stopCronRun,
+  stopSubagent,
+} from "@/client/lib/api";
 import { rpcCall } from "@/client/lib/rpc";
 
 const nonLoadingStatus = '[role="status"]:not(.loading-indicator__status)';
@@ -39,9 +45,12 @@ const session = {
 
 vi.mock("@/client/lib/api", () => ({
   getSessionMessages: vi.fn(),
+  listRunningSubagents: vi.fn(async () => []),
   stopSubagent: vi.fn(async () => ({ ok: true })),
   stopCronRun: vi.fn(async () => ({ ok: true })),
 }));
+
+beforeEach(() => setActivePinia(createPinia()));
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -70,15 +79,16 @@ test("worker connection waits for a snapshot and recovers from offline without a
       stubs: {
         FullPopover: {
           name: "FullPopover",
-          template: '<div><slot name="header-actions" /><slot /></div>',
+          template: '<div><slot name="header-actions" /><slot /><slot name="footer" /></div>',
         },
-        SessionHeaderStatus: true,
+        ProviderUsageIndicator: true,
+        TasksControl: true,
         SessionTranscriptView: true,
       },
     },
   });
   const status = () =>
-    wrapper.getComponent({ name: "SessionHeaderStatus" }).props("connectionState");
+    wrapper.getComponent({ name: "ProviderUsageIndicator" }).props("status").connectionState;
   const snapshot = (source: FakeSource) => {
     source.onmessage!({ data: JSON.stringify({ type: "reset", state: session }) });
   };
@@ -102,9 +112,26 @@ test("worker connection waits for a snapshot and recovers from offline without a
     snapshot(sources[0]!);
     await flushPromises();
     expect(status()).toBe("connecting");
+    const readsBeforeReconnect = vi.mocked(listRunningSubagents).mock.calls.length;
+    vi.mocked(listRunningSubagents).mockResolvedValueOnce([
+      {
+        sessionId: "new-child",
+        sessionPath: "durable:new-child",
+        parentSessionId: "worker",
+        workspaceId: "work",
+        prompt: "Started while offline",
+        thinkingLevel: "off",
+        startedAtMs: 1,
+      },
+    ]);
     snapshot(sources[1]!);
     await flushPromises();
     expect(status()).toBe("online");
+    expect(vi.mocked(listRunningSubagents).mock.calls.length).toBeGreaterThan(readsBeforeReconnect);
+    expect(listRunningSubagents).toHaveBeenLastCalledWith("worker");
+    expect(wrapper.getComponent({ name: "TasksControl" }).props("subagents")).toMatchObject([
+      { sessionId: "new-child" },
+    ]);
   } finally {
     wrapper.unmount();
   }
@@ -134,9 +161,10 @@ test("a healthy local stream preserves remote offline status and disables action
       stubs: {
         FullPopover: {
           name: "FullPopover",
-          template: '<div><slot name="header-actions" /><slot /></div>',
+          template: '<div><slot name="header-actions" /><slot /><slot name="footer" /></div>',
         },
-        SessionHeaderStatus: true,
+        ProviderUsageIndicator: true,
+        TasksControl: true,
         SessionTranscriptView: true,
       },
     },
@@ -163,15 +191,15 @@ test("a healthy local stream preserves remote offline status and disables action
       await flushPromises();
     };
     await send(true, 2);
-    expect(wrapper.getComponent({ name: "SessionHeaderStatus" }).props("connectionState")).toBe(
-      "offline",
-    );
+    expect(
+      wrapper.getComponent({ name: "ProviderUsageIndicator" }).props("status").connectionState,
+    ).toBe("offline");
     expect(wrapper.get(nonLoadingStatus).text()).toContain("Last known: running");
     expect(wrapper.get('[aria-label="Stop subagent"]').attributes("disabled")).toBeDefined();
     await send(false, 3);
-    expect(wrapper.getComponent({ name: "SessionHeaderStatus" }).props("connectionState")).toBe(
-      "online",
-    );
+    expect(
+      wrapper.getComponent({ name: "ProviderUsageIndicator" }).props("status").connectionState,
+    ).toBe("online");
     expect(wrapper.find(nonLoadingStatus).exists()).toBe(false);
     expect(wrapper.get('[aria-label="Stop subagent"]').attributes("disabled")).toBeUndefined();
   } finally {
@@ -199,9 +227,11 @@ test("header stop follows active state, prevents duplicate requests and exposes 
       stubs: {
         FullPopover: {
           name: "FullPopover",
-          template: '<div><header><slot name="header-actions" /></header><slot /></div>',
+          template:
+            '<div><header><slot name="header-actions" /></header><slot /><slot name="footer" /></div>',
         },
-        SessionHeaderStatus: true,
+        ProviderUsageIndicator: true,
+        TasksControl: true,
         SessionTranscriptView: true,
       },
     },
@@ -220,7 +250,7 @@ test("header stop follows active state, prevents duplicate requests and exposes 
     await flushPromises();
     expect(wrapper.find('[aria-label="Stop subagent"]').exists()).toBe(false);
     await snapshot(true, 2);
-    const stop = wrapper.get('header button[aria-label="Stop subagent"]');
+    const stop = wrapper.get('footer button[aria-label="Stop subagent"]');
     let reject!: (error: Error) => void;
     vi.mocked(stopSubagent).mockReturnValueOnce(
       new Promise((_, fail) => {
@@ -276,9 +306,11 @@ test("cron header stops only the current run and follows completion while viewin
       stubs: {
         FullPopover: {
           name: "FullPopover",
-          template: '<div><header><slot name="header-actions" /></header><slot /></div>',
+          template:
+            '<div><header><slot name="header-actions" /></header><slot /><slot name="footer" /></div>',
         },
-        SessionHeaderStatus: true,
+        ProviderUsageIndicator: true,
+        TasksControl: true,
         SessionTranscriptView: true,
       },
     },
@@ -297,7 +329,7 @@ test("cron header stops only the current run and follows completion while viewin
         reject = fail;
       }),
     );
-    const stop = wrapper.get('header button[aria-label="Stop cron run"]');
+    const stop = wrapper.get('footer button[aria-label="Stop cron run"]');
     await stop.trigger("click");
     await stop.trigger("click");
     expect(stopCronRun).toHaveBeenCalledExactlyOnceWith("current-run");
@@ -326,9 +358,10 @@ test("missing local or remote sessions show an empty state, not a connection fai
         stubs: {
           FullPopover: {
             name: "FullPopover",
-            template: '<div><slot name="header-actions" /><slot /></div>',
+            template: '<div><slot name="header-actions" /><slot /><slot name="footer" /></div>',
           },
-          SessionHeaderStatus: true,
+          ProviderUsageIndicator: true,
+          TasksControl: true,
           SessionTranscriptView: true,
         },
       },
@@ -336,7 +369,7 @@ test("missing local or remote sessions show an empty state, not a connection fai
     wrapper.getComponent({ name: "FullPopover" }).vm.$emit("toggle", { newState: "open" });
     await flushPromises();
     expect(wrapper.get(nonLoadingStatus).text()).toBe("This session is no longer available.");
-    expect(wrapper.findComponent({ name: "SessionHeaderStatus" }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: "ProviderUsageIndicator" }).exists()).toBe(false);
     expect(wrapper.findComponent({ name: "SessionTranscriptView" }).exists()).toBe(false);
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     wrapper.unmount();
@@ -374,9 +407,10 @@ test("closing during history loading does not lock history after reopening", asy
       stubs: {
         FullPopover: {
           name: "FullPopover",
-          template: '<div><slot name="header-actions" /><slot /></div>',
+          template: '<div><slot name="header-actions" /><slot /><slot name="footer" /></div>',
         },
-        SessionHeaderStatus: true,
+        ProviderUsageIndicator: true,
+        TasksControl: true,
         SessionTranscriptView: true,
       },
     },
@@ -445,9 +479,10 @@ test("a deleted session clears a cached transcript when reopened", async () => {
       stubs: {
         FullPopover: {
           name: "FullPopover",
-          template: '<div><slot name="header-actions" /><slot /></div>',
+          template: '<div><slot name="header-actions" /><slot /><slot name="footer" /></div>',
         },
-        SessionHeaderStatus: true,
+        ProviderUsageIndicator: true,
+        TasksControl: true,
         SessionTranscriptView: true,
       },
     },
@@ -479,9 +514,10 @@ test("server and network errors remain errors, not missing-session empty states"
         stubs: {
           FullPopover: {
             name: "FullPopover",
-            template: '<div><slot name="header-actions" /><slot /></div>',
+            template: '<div><slot name="header-actions" /><slot /><slot name="footer" /></div>',
           },
-          SessionHeaderStatus: true,
+          ProviderUsageIndicator: true,
+          TasksControl: true,
           SessionTranscriptView: true,
         },
       },
@@ -517,9 +553,10 @@ test.each([
       stubs: {
         FullPopover: {
           name: "FullPopover",
-          template: '<div><slot name="header-actions" /><slot /></div>',
+          template: '<div><slot name="header-actions" /><slot /><slot name="footer" /></div>',
         },
-        SessionHeaderStatus: true,
+        ProviderUsageIndicator: true,
+        TasksControl: true,
         SessionTranscriptView: true,
       },
     },
@@ -536,9 +573,9 @@ test.each([
     await flushPromises();
     expect(wrapper.findComponent({ name: "SessionTranscriptView" }).exists()).toBe(true);
     expect(wrapper.text()).not.toContain("signal timed out");
-    expect(wrapper.getComponent({ name: "SessionHeaderStatus" }).props("connectionState")).toBe(
-      "online",
-    );
+    expect(
+      wrapper.getComponent({ name: "ProviderUsageIndicator" }).props("status").connectionState,
+    ).toBe("online");
     expect(
       vi
         .mocked(rpcCall)

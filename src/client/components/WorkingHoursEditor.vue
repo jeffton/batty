@@ -3,15 +3,21 @@ import { ChevronLeft } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import type { WorkingHours } from "@/shared/working-hours";
 
-const props = defineProps<{ schedule?: WorkingHours; busy: boolean }>();
+const props = defineProps<{
+  schedule?: WorkingHours;
+  savedSchedule?: WorkingHours;
+  busy: boolean;
+}>();
 defineEmits<{ back: []; save: [schedule: WorkingHours | null] }>();
 const back = ref<HTMLButtonElement>();
-const zones = Intl.supportedValuesOf("timeZone");
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const enabled = ref(!!props.schedule);
 const draft = ref<WorkingHours>(
-  props.schedule
-    ? { ...props.schedule, days: [...props.schedule.days] }
+  props.schedule || props.savedSchedule
+    ? {
+        ...(props.schedule ?? props.savedSchedule)!,
+        days: [...(props.schedule ?? props.savedSchedule)!.days],
+      }
     : {
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         start: "09:00",
@@ -45,8 +51,13 @@ function toggle(day: number) {
       >
         <ChevronLeft />
       </button>
-      <label>Working hours<input v-model="enabled" type="checkbox" role="switch" /></label>
+      <h2>Working hours</h2>
     </div>
+    <label class="enable-row">
+      <span>Use working hours</span>
+      <input v-model="enabled" type="checkbox" role="switch" />
+      <span class="switch" aria-hidden="true" />
+    </label>
     <template v-if="enabled">
       <div class="times">
         <label>From<input v-model="draft.start" required type="time" /></label>
@@ -65,18 +76,6 @@ function toggle(day: number) {
           {{ day.slice(0, 2) }}
         </button>
       </div>
-      <label
-        >Time zone<input
-          v-model.trim="draft.timeZone"
-          list="time-zones"
-          required
-          autocapitalize="off"
-          spellcheck="false"
-      /></label>
-      <datalist id="time-zones">
-        <option value="UTC" />
-        <option v-for="zone in zones" :key="zone" :value="zone" />
-      </datalist>
       <span v-if="draft.end && draft.start > draft.end">Ends the following day.</span>
     </template>
     <div v-if="invalid" role="alert">{{ invalid }}</div>
@@ -91,26 +90,52 @@ form {
   padding: 0 0.4rem 0.4rem;
   font-size: 0.95rem;
 }
-.heading,
-.heading label {
+.heading {
   display: flex;
   align-items: center;
+  margin-left: -0.5rem;
+}
+.heading h2 {
+  margin: 0;
   font-size: 1.05rem;
   font-weight: 600;
 }
-.heading {
-  margin-left: -0.5rem;
-}
-.heading label {
-  flex: 1;
+.enable-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  cursor: pointer;
   min-height: 44px;
+  cursor: pointer;
 }
-.heading input {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--color-success-contrast);
+.enable-row input {
+  position: absolute;
+  opacity: 0;
+}
+.switch {
+  width: 36px;
+  height: 22px;
+  box-sizing: border-box;
+  background: var(--color-text-muted);
+  border-radius: 12px;
+  padding: 3px;
+}
+.switch::after {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+}
+.enable-row input:checked + .switch {
+  background: var(--color-success-contrast);
+}
+.enable-row input:checked + .switch::after {
+  margin-left: auto;
+}
+.enable-row input:focus-visible + .switch {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 .days,
 .times {
@@ -121,6 +146,9 @@ form {
 .times {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.6rem;
+}
+.times label {
+  min-width: 0;
 }
 .days button {
   min-width: 0;
@@ -134,6 +162,7 @@ form {
 }
 input:not([type="checkbox"]) {
   display: block;
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
   min-height: 44px;

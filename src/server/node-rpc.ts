@@ -28,6 +28,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { DeliveryRecord } from "./orchestration-history";
 import { OrchestrationDoc, WorkerDoc, type DeliveryInput } from "./orchestration-state";
 import { observeSession } from "./session-observer";
+import { listSessionSubagents } from "./session-subagents";
 import { rpcEvents, splitByteStream } from "../shared/rpc";
 import type { TranscriptImages } from "./transcript-images";
 import { resolveSentFile } from "./send-files";
@@ -458,6 +459,12 @@ export function createNodeRpcHandler(
     authorizeNode(remotes, connection);
     return conversation.id;
   };
+  registry.add("node.session.subagents", async ({ sessionId }) => {
+    const id = await nativeWorker(sessionId);
+    const tasks = await listSessionSubagents(runtime, id);
+    authorizeNode(remotes, connection);
+    return tasks.filter((task) => !task.remote);
+  });
   registry.add("node.session.get", async ({ sessionId, after }) => {
     await nativeWorker(sessionId);
     if (after !== undefined && !/^\d+$/.test(after))
@@ -487,7 +494,7 @@ export function createNodeRpcHandler(
     return { ...page, messages };
   });
   registry.streaming("node.session.watch", async (input, call) => {
-    const { sessionId, after, delivery } = input;
+    const { sessionId, after, delivery, includeTasks } = input;
     if (after !== undefined && !/^\d+$/.test(after))
       throw new RpcError("BAD_INPUT", "Invalid worker cursor");
     const conversationId = await nativeWorker(sessionId);
@@ -501,6 +508,7 @@ export function createNodeRpcHandler(
           after,
           async (event) => {
             if (signal.aborted) return;
+            if (event.type === "orchestration-changed" && !includeTasks) return;
             if (delivery && event.type !== "reset" && event.type !== "error") return;
             if (delivery && event.type === "reset") {
               event.state.messages = event.state.messages.filter((message) =>

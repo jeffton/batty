@@ -21,9 +21,9 @@ export function observeSession(
   let flushing = false;
   let dirty = true;
   let historyDirty = true;
-  const notifyOrchestration = Number(conversationId) === runtime.main.id;
-  let orchestrationDirty = notifyOrchestration;
-  let cronDirty = notifyOrchestration;
+  const isMain = Number(conversationId) === runtime.main.id;
+  let orchestrationDirty = isMain;
+  let cronDirty = isMain;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   const readState = async (includeHistory: boolean) =>
     images.state(await runtime.state(String(conversationId), view, includeHistory, after));
@@ -118,13 +118,9 @@ export function observeSession(
             (change.value.input as { workerId: string }).workerId === String(conversationId))
         )
           changed = true;
-        if (
-          notifyOrchestration &&
-          change.type === "document" &&
-          change.record.kind === OrchestrationDoc.definition.kind
-        ) {
+        if (change.type === "document" && change.record.kind === OrchestrationDoc.definition.kind) {
           orchestrationDirty = true;
-          cronDirty = true;
+          cronDirty = isMain;
         }
       }
       if (changed) schedule(false);
@@ -133,9 +129,7 @@ export function observeSession(
       if (!closed && (end.kind === "failed" || end.kind === "listener_error")) onError(end.error);
     },
   });
-  let remoteTasks = notifyOrchestration
-    ? JSON.stringify(runtime.remotes.tasks(Number(conversationId)))
-    : "";
+  let remoteTasks = JSON.stringify(runtime.remotes.tasks(Number(conversationId)));
   const remoteChanged = () => {
     const next = JSON.stringify(runtime.remotes.tasks(Number(conversationId)));
     if (next === remoteTasks) return;
@@ -143,9 +137,9 @@ export function observeSession(
     orchestrationDirty = true;
     schedule(false);
   };
-  if (notifyOrchestration) runtime.remotes.changes.on("tasks", remoteChanged);
-  let memory = notifyOrchestration ? JSON.stringify(runtime.memory.status()) : "";
-  const memoryTimer = notifyOrchestration
+  runtime.remotes.changes.on("tasks", remoteChanged);
+  let memory = isMain ? JSON.stringify(runtime.memory.status()) : "";
+  const memoryTimer = isMain
     ? setInterval(() => {
         const next = JSON.stringify(runtime.memory.status());
         if (next === memory) return;
@@ -161,7 +155,7 @@ export function observeSession(
     signal.removeEventListener("abort", close);
     commits.detach();
     detachConversation();
-    if (notifyOrchestration) runtime.remotes.changes.off("tasks", remoteChanged);
+    runtime.remotes.changes.off("tasks", remoteChanged);
   }
   signal.addEventListener("abort", close, { once: true });
   if (signal.aborted) {

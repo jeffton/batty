@@ -30,6 +30,7 @@ export const DEFAULT_MEMORY_REASONING = "low";
 
 export interface StoredAppOptions {
   workingHours?: WorkingHours;
+  savedWorkingHours?: WorkingHours;
   memoryModel?: string;
   memoryReasoning?: DefaultThinkingLevel;
   memoryLanguage?: string;
@@ -58,6 +59,7 @@ export type AppBasePath = `/${string}`;
 
 export interface AppOptions {
   workingHours?: WorkingHours;
+  savedWorkingHours?: WorkingHours;
   memoryModel: string;
   memoryReasoning?: DefaultThinkingLevel;
   memoryLanguage: string;
@@ -202,6 +204,7 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
         : createAuthSecret(),
     workspacesRoots,
     workingHours: normalizeWorkingHours(options?.workingHours),
+    savedWorkingHours: normalizeWorkingHours(options?.savedWorkingHours),
     assistantName: assistantName(
       options?.assistantName ?? legacyAssistantName(options?.appTitle, options?.pushTitle),
     ),
@@ -348,7 +351,13 @@ export function setDefaultModel(
 }
 
 export function setWorkingHours(projectRoot: string, workingHours?: WorkingHours) {
-  return updateAppOptions(projectRoot, (options) => ({ ...options, workingHours }));
+  return updateAppOptions(projectRoot, (options) => ({
+    ...options,
+    workingHours,
+    savedWorkingHours: workingHours
+      ? options.savedWorkingHours
+      : (options.workingHours ?? options.savedWorkingHours),
+  }));
 }
 
 export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {

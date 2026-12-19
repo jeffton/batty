@@ -84,6 +84,7 @@ onBeforeUnmount(removeFromStack);
     >
       <slot />
     </div>
+    <slot name="footer" />
   </BasePopover>
 </template>
 
@@ -115,7 +116,7 @@ onBeforeUnmount(removeFromStack);
 
 :global(.full-popover:popover-open) {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
 :global(.full-popover::backdrop) {

@@ -14,6 +14,7 @@ import {
 
 export interface AppConfig {
   workingHours?: WorkingHours;
+  savedWorkingHours?: WorkingHours;
   host: string;
   port: number;
   workspacesRoots: string[];
@@ -136,6 +137,7 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     webPushSubject: options.webPushSubject,
     appearance: appearanceOf(options),
     workingHours: options.workingHours,
+    savedWorkingHours: options.savedWorkingHours,
     braveSearchKey: options.braveSearchKey,
     antigravityEnabled: options.antigravityEnabled,
     browserTailscaleSshDestination: options.browserTailscaleSshDestination,

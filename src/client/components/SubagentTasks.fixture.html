@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h } from "vue";
+      import { createPinia } from "pinia";
+      import SubagentSessionPopover from "./SubagentSessionPopover.vue";
+      import "../styles.css";
+      createApp({
+        render: () =>
+          h("main", [
+            h("button", { popovertarget: "fixture-parent" }, "Open parent"),
+            h(SubagentSessionPopover, {
+              popoverId: "fixture-parent",
+              sessionId: "parent",
+              headerTitle: "Subagent with a very long name",
+            }),
+          ]),
+      })
+        .use(createPinia())
+        .mount("#app");
+    </script>
+  </body>
+</html>

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { expect, test, vi } from "vite-plus/test";
+import { EventEmitter } from "node:events";
 import { observeSession } from "./session-observer";
 import { OrchestrationDoc } from "./orchestration-state";
 import type { Runtime } from "./runtime";
@@ -27,6 +28,7 @@ test("worker events refresh stop availability for parent-owned delivery completi
     main: { id: 1 },
     state,
     nextRevision: () => 2,
+    remotes: { tasks: () => [], changes: new EventEmitter() },
     harness: {
       observeConversation: async () => ({ value: conversationView, detach() {} }),
       observeCommits: (observer: { advance: typeof publish }) => {

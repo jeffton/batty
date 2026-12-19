@@ -9,6 +9,7 @@
     <div id="app" style="height: 100dvh; display: flex"></div>
     <script type="module">
       import { createApp, h, reactive } from "vue";
+      import { createPinia } from "pinia";
       import SessionTranscriptView from "./SessionTranscriptView.vue";
       import "../styles.css";
       const user = (id, text) => ({
@@ -118,7 +119,9 @@
             loadOlderMessages: async () => {},
             style: { width: "100%" },
           }),
-      }).mount("#app");
+      })
+        .use(createPinia())
+        .mount("#app");
     </script>
   </body>
 </html>

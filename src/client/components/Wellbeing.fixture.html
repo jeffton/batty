@@ -35,7 +35,7 @@
         },
       ];
       store.settings.workingHours = {
-        timeZone: "Europe/Stockholm",
+        timeZone: new URLSearchParams(location.search).get("zone") || "Europe/Stockholm",
         days: [1, 2, 3, 4, 5],
         start: "06:00",
         end: "22:50",

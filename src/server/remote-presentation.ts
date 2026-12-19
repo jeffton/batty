@@ -420,6 +420,7 @@ export function nodeSessionEvent(
     case "tools":
       return { ...event, tools: event.tools.map(nodeTool) };
     case "error":
+    case "orchestration-changed":
       return event;
     default:
       return undefined;

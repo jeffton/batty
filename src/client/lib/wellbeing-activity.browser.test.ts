@@ -13,6 +13,7 @@ test("trusted interactions count, but programmatic events, scrolling and nudge c
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
   try {
+    await page.clock.install();
     await page.goto(
       `${server.resolvedUrls!.local[0]}src/client/lib/WellbeingActivity.fixture.html`,
     );
@@ -39,7 +40,8 @@ test("trusted interactions count, but programmatic events, scrolling and nudge c
     await page.locator("#input").focus();
     await page.keyboard.type("a");
     await page.mouse.wheel(0, 100);
-    await page.waitForTimeout(1100);
+    expect(await count()).toBe(1);
+    await page.clock.fastForward(60_000);
     expect(await count()).toBe(2);
     await page.evaluate(
       () => {

@@ -18,9 +18,11 @@ export function trackWellbeingActivity(options: {
   let pending: number | undefined;
 
   const flush = () => {
-    if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    if (pending !== undefined && options.connected()) send(pending);
+    if (pending !== undefined && options.connected()) {
+      send(pending);
+      timer = setTimeout(flush, 60_000);
+    }
     pending = undefined;
   };
 
@@ -36,20 +38,15 @@ export function trackWellbeingActivity(options: {
     const at = Date.now() + options.clockOffset();
     if (timer === undefined) {
       send(at);
-      timer = setTimeout(flush, 1_000);
+      timer = setTimeout(flush, 60_000);
     } else {
       pending = at;
     }
   };
-  const visibility = () => {
-    if (document.visibilityState === "hidden") flush();
-  };
   for (const event of events)
     document.addEventListener(event, activity, { capture: true, passive: true });
-  document.addEventListener("visibilitychange", visibility);
   return () => {
     for (const event of events) document.removeEventListener(event, activity, true);
-    document.removeEventListener("visibilitychange", visibility);
-    flush();
+    if (timer !== undefined) clearTimeout(timer);
   };
 }

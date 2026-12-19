@@ -31,43 +31,59 @@ function event(type: string, target: EventTarget = document.body, trusted = true
   listeners[type]!({ isTrusted: trusted, target } as unknown as Event);
 }
 
-test("leading and trailing activity use event timestamps at the interval boundary", () => {
+test("leading and trailing activity use event timestamps at the minute boundary", () => {
   event("keydown");
   expect(send.mock.calls).toEqual([[10_500]]);
-  vi.advanceTimersByTime(900);
+  vi.advanceTimersByTime(59_900);
   event("wheel");
   vi.advanceTimersByTime(99);
   event("input");
   expect(send).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(1);
-  expect(send.mock.calls).toEqual([[10_500], [11_499]]);
+  expect(send.mock.calls).toEqual([[10_500], [70_499]]);
   event("pointerdown");
-  expect(send.mock.calls[2]).toEqual([11_500]);
-  vi.advanceTimersByTime(1_000);
+  expect(send).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(60_000);
+  expect(send.mock.calls[2]).toEqual([70_500]);
+  vi.advanceTimersByTime(120_000);
   expect(send).toHaveBeenCalledTimes(3);
 });
 
-test("continuous typing keeps reporting real timestamps across 25 minutes", () => {
-  for (let i = 0; i < 25 * 60 * 10; i++) {
+test("600 events per minute produce at most one ping per minute for 26 minutes", () => {
+  for (let i = 0; i < 26 * 60 * 10; i++) {
     event("input");
     vi.advanceTimersByTime(100);
   }
-  event("input");
+  expect(send.mock.calls).toHaveLength(27);
   expect(send.mock.calls[0]).toEqual([10_500]);
-  expect(send.mock.calls.at(-1)).toEqual([10_500 + 25 * 60_000]);
-  expect(send.mock.calls.length).toBe(25 * 60 * 2 + 1);
+  for (let minute = 1; minute <= 26; minute++) {
+    expect(send.mock.calls[minute]).toEqual([10_500 + minute * 60_000 - 100]);
+  }
+  vi.advanceTimersByTime(180_000);
+  expect(send).toHaveBeenCalledTimes(27);
 });
 
-test("hidden and teardown flush the last real timestamp without replay while disconnected", () => {
+test("hidden state never flushes early or creates activity", () => {
   event("keydown");
   vi.advanceTimersByTime(400);
   event("input");
-  vi.advanceTimersByTime(100);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-  listeners.visibilitychange!(new Event("visibilitychange"));
+  event("input");
+  vi.advanceTimersByTime(59_599);
+  expect(send).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(1);
   expect(send.mock.calls).toEqual([[10_500], [10_900]]);
-  stop();
+  vi.advanceTimersByTime(120_000);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+test("teardown drops pending activity rather than violating the minute limit", () => {
+  event("keydown");
+  vi.advanceTimersByTime(400);
+  event("input");
+  stop();
+  vi.advanceTimersByTime(120_000);
+  expect(send.mock.calls).toEqual([[10_500]]);
 });
 
 test("logout discards a pending coalesced mark", () => {

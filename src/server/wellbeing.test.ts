@@ -114,6 +114,20 @@ test("owner interaction marks join the same durable activity window and ignore s
   await reloaded.close();
 });
 
+test("minute-coalesced continuous activity produces a nudge without idle pings", async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const wellbeing = new Wellbeing(config, vi.fn());
+  wellbeing.message(start);
+  for (let minute = 1; minute <= 26; minute++) {
+    vi.setSystemTime(start + minute * 60_000);
+    wellbeing.message(Date.now() - 100);
+    if (minute === 25) expect(wellbeing.status().nudgeUntil).toBe(0);
+  }
+  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
+  await wellbeing.close();
+});
+
 test("a delayed tab interaction bridges two windows in timestamp order across restart", async () => {
   vi.useFakeTimers();
   const start = Date.now();

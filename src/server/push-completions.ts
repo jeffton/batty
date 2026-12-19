@@ -7,8 +7,6 @@ export function registerPushCompletions(
   webPush: WebPushService,
   reportError: (error: unknown) => void,
 ): () => Promise<void> {
-  let sending = Promise.resolve();
-  let capturing = Promise.resolve();
   const observer = runtime.harness.observeCommits({
     advance: (publication) => {
       for (const change of publication.changes) {
@@ -18,29 +16,15 @@ export function registerPushCompletions(
         if (!assistant || !["stop", "length"].includes(assistant.stopReason ?? "")) continue;
         const admission = webPush.wellbeing.pushMode();
         if (admission === "discard") continue;
-        if (admission === "defer") {
-          capturing = capturing
-            .then(() =>
-              webPush.notifyAgentCompleted(
-                { sessionId: String(runtime.main.id), messages },
-                admission,
-              ),
-            )
-            .catch(reportError);
-        } else {
-          sending = sending
-            .then(async () => {
-              const state = await runtime.state("main", undefined, false);
-              await webPush.notifyAgentCompleted({ ...state, messages }, admission);
-            })
-            .catch(reportError);
-        }
+        void webPush
+          .notifyAgentCompleted({ sessionId: String(runtime.main.id), messages }, admission)
+          .catch(reportError);
       }
     },
     end: () => {},
   });
   return () => {
     observer.detach();
-    return capturing;
+    return webPush.flushCaptures();
   };
 }

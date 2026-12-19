@@ -18,11 +18,12 @@ test("owner's local notification commits a visible reply and push exactly once w
   await app.register(cookie);
   registerApiAuth(app, { authSecret: secret, cookieName: "test" }, () => undefined);
   registerCronRoutes(app, orchestration, (id, text) => publishSystemNotification(main, id, text));
-  const notify = vi.fn<WebPushService["notifyAgentCompleted"]>();
+  const notify = vi.fn<WebPushService["notifyAgentCompleted"]>(async () => {});
   const stop = registerPushCompletions(
-    { harness, main, state: async () => ({ sessionId: String(main.id) }) } as unknown as Runtime,
+    { harness, main } as unknown as Runtime,
     {
       notifyAgentCompleted: notify,
+      flushCaptures: async () => {},
       wellbeing: { pushMode: () => "send" },
     } as unknown as WebPushService,
     (error) => {

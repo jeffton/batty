@@ -116,9 +116,10 @@ test.each([
     const delivered: unknown[] = [];
     const reportError = vi.fn();
     const stop = registerPushCompletions(
-      { harness, main, state: async () => ({ sessionId: String(main.id) }) } as unknown as Runtime,
+      { harness, main } as unknown as Runtime,
       {
         wellbeing: { pushMode: () => "send" } as WebPushService["wellbeing"],
+        flushCaptures: async () => {},
         notifyAgentCompleted: async (state) => {
           if (!suppressAgentCompletionNotification(state)) delivered.push(state);
         },

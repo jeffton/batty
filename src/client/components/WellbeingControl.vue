@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Bell, ChevronRight, Clock3, Palmtree } from "@lucide/vue";
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onUnmounted, ref } from "vue";
+import { isWithinWorkingHours } from "@/shared/working-hours";
 import { BREAK_MINUTES, type WellbeingCommand } from "@/shared/wellbeing";
 import { useAppStore } from "@/client/stores/app";
 import BasePopover from "./BasePopover.vue";
@@ -15,11 +16,29 @@ const error = ref("");
 const denied = ref(false);
 const enabled = computed(() => store.wellbeing?.notificationsEnabled !== false);
 const hours = computed(() => store.workingHours);
+const now = ref(Date.now());
+const working = computed(
+  () =>
+    hours.value && isWithinWorkingHours(hours.value, new Date(now.value + store.serverClockOffset)),
+);
+let timer: ReturnType<typeof setTimeout>;
+function checkTime() {
+  now.value = Date.now();
+  timer = setTimeout(checkTime, 60_000 - ((now.value + store.serverClockOffset) % 60_000));
+}
+onUnmounted(() => clearTimeout(timer));
+
+function durationLabel(minutes: number) {
+  if (minutes < 60) return `Pause for ${minutes} minutes`;
+  return minutes === 60 ? "Pause for 1 hour" : `Pause for ${minutes / 60} hours`;
+}
 
 function opened(event: Event) {
   editing.value = false;
   error.value = "";
+  clearTimeout(timer);
   if ((event as ToggleEvent).newState === "open") {
+    checkTime();
     denied.value = window.Notification?.permission === "denied";
   }
 }
@@ -43,7 +62,7 @@ async function change(command: WellbeingCommand) {
       denied.value = (await Notification.requestPermission()) === "denied";
     await store.updateWellbeing(command);
     if (command.action === "notifications" && command.enabled) await store.syncNotifications();
-    if (command.action === "start") menu.value?.hidePopover();
+    if (command.action === "start" || command.action === "restOfDay") menu.value?.hidePopover();
     if (command.action === "hours") await back();
   } catch (reason) {
     error.value = (reason as Error).message;
@@ -91,10 +110,20 @@ async function change(command: WellbeingCommand) {
           type="button"
           class="chrome-button chrome-button--primary"
           :disabled="busy"
-          :aria-label="`Pause for ${minutes} minutes`"
+          :class="{ minutes: minutes < 60 }"
+          :aria-label="durationLabel(minutes)"
           @click="change({ action: 'start', minutes })"
         >
-          {{ minutes }} min
+          {{ minutes < 60 ? minutes + " min" : minutes / 60 + " h" }}
+        </button>
+        <button
+          v-if="working && hours"
+          type="button"
+          class="chrome-button chrome-button--primary day-end"
+          :disabled="busy"
+          @click="change({ action: 'restOfDay' })"
+        >
+          Rest of day · until {{ hours.end }}
         </button>
       </div>
       <button
@@ -150,15 +179,22 @@ h2 {
 }
 .durations {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 0.4rem;
   padding: 0 0.4rem 1rem;
   margin-bottom: 0.4rem;
   border-bottom: 1px solid var(--color-chrome-border);
 }
 .durations button {
+  grid-column: span 3;
   min-height: 44px;
   padding-inline: 0.3rem;
+}
+.durations .minutes {
+  grid-column: span 4;
+}
+.durations .day-end {
+  grid-column: 1 / -1;
 }
 .row.chrome-button {
   --chrome-button-ink: var(--color-text);

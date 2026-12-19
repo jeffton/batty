@@ -1,6 +1,6 @@
 import type { WorkingHours } from "./working-hours";
 
-export const BREAK_MINUTES = [5, 15, 30] as const;
+export const BREAK_MINUTES = [5, 15, 30, 60, 120, 240, 480] as const;
 
 export interface WellbeingStatus {
   serverNow: number;
@@ -15,6 +15,7 @@ export interface WellbeingStatus {
 
 export type WellbeingCommand =
   | { action: "start"; minutes: (typeof BREAK_MINUTES)[number] }
+  | { action: "restOfDay" }
   | { action: "resume"; breakUntil: number }
   | { action: "dismiss" }
   | { action: "notifications"; enabled: boolean }

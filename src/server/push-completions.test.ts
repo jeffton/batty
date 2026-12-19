@@ -39,11 +39,11 @@ test("committed replies notify without a session-event subscriber, excluding too
     });
     const delivered: Array<{ messages: Array<{ id: string }> }> = [];
     const reportError = vi.fn();
-    const state = vi.fn(async () => ({ sessionId: String(main.id) }));
     const stop = registerPushCompletions(
-      { harness, main, state } as unknown as Runtime,
+      { harness, main } as unknown as Runtime,
       {
         notifyAgentCompleted,
+        flushCaptures: async () => {},
         wellbeing: { pushMode: () => (pausing ? "defer" : "send") },
       } as unknown as WebPushService,
       reportError,
@@ -68,7 +68,6 @@ test("committed replies notify without a session-event subscriber, excluding too
     expect(notifyAgentCompleted).toHaveBeenCalledTimes(3);
     expect(delivered[0]!.messages[0]!.id).not.toEqual(delivered[1]!.messages[0]!.id);
     pausing = true;
-    state.mockRejectedValue(new Error("runtime is closing"));
     await append(main.id, "Reply during a break");
     await stop();
     expect(captured).toHaveLength(1);

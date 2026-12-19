@@ -1,7 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { BREAK_MINUTES, type WellbeingCommand, type WellbeingStatus } from "@/shared/wellbeing";
-import { isWithinWorkingHours, normalizeWorkingHours } from "@/shared/working-hours";
+import {
+  isWithinWorkingHours,
+  normalizeWorkingHours,
+  type WorkingHours,
+} from "@/shared/working-hours";
 import { RpcError } from "@/shared/rpc";
 import type { AppConfig } from "./config";
 import { setWorkingHours } from "./options";
@@ -18,6 +22,21 @@ export function logPushFailure(operation: string, error: unknown) {
 export interface DeferredPush {
   payload: PushNotificationPayload;
   endpoints: string[];
+}
+
+function workingDayEnd(schedule: WorkingHours, now: number) {
+  const local = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(schedule.timeZone);
+  const end = Temporal.PlainTime.from(schedule.end);
+  const overnight = Temporal.PlainTime.compare(local.toPlainTime(), end) >= 0;
+  const date = local.toPlainDate().add({ days: overnight ? 1 : 0 });
+  const target = date.toPlainDateTime(end);
+  const first = target.toZonedDateTime(schedule.timeZone);
+  // A skipped end closes at the clock jump. A repeated end may already have passed once.
+  if (!first.toPlainDateTime().equals(target))
+    return local.getTimeZoneTransition("next")!.epochMilliseconds;
+  if (first.epochMilliseconds <= now)
+    return target.toZonedDateTime(schedule.timeZone, { disambiguation: "later" }).epochMilliseconds;
+  return first.epochMilliseconds;
 }
 
 interface SavedState {
@@ -37,6 +56,7 @@ export class Wellbeing {
   private listeners = new Set<(status: WellbeingStatus) => void>();
   private timer?: NodeJS.Timeout;
   private draining?: Promise<void>;
+  private drainAgain = false;
   private closed = false;
 
   constructor(
@@ -115,16 +135,27 @@ export class Wellbeing {
     const now = Date.now();
     switch (command.action) {
       case "start":
-        if (!BREAK_MINUTES.includes(command.minutes)) return invalid("Invalid break duration");
+      case "restOfDay": {
+        let breakUntil;
+        if (command.action === "restOfDay") {
+          const schedule = this.config.workingHours;
+          if (!schedule || !isWithinWorkingHours(schedule, new Date(now)))
+            return invalid("No working hours in progress");
+          breakUntil = workingDayEnd(schedule, now);
+        } else {
+          if (!BREAK_MINUTES.includes(command.minutes)) return invalid("Invalid break duration");
+          breakUntil = now + command.minutes * 60_000;
+        }
         if (this.state.breakUntil <= now)
           this.persist({
             ...this.state,
             activity: undefined,
             previousActivity: undefined,
             activityResetAt: now,
-            breakUntil: now + command.minutes * 60_000,
+            breakUntil,
           });
         break;
+      }
       case "resume":
         if (command.breakUntil === this.state.breakUntil && command.breakUntil > now)
           this.persist({
@@ -169,16 +200,20 @@ export class Wellbeing {
   }
 
   pushMode(): PushMode {
-    if (
-      !this.state.notificationsEnabled ||
-      !isWithinWorkingHours(this.config.workingHours, new Date())
-    )
-      return "discard";
-    return this.state.breakUntil > Date.now() ? "defer" : "send";
+    if (!this.state.notificationsEnabled) return "discard";
+    const now = new Date();
+    return this.state.breakUntil > now.getTime() ||
+      !isWithinWorkingHours(this.config.workingHours, now)
+      ? "defer"
+      : "send";
   }
 
-  canDispatch() {
-    return !this.closed && this.pushMode() === "send";
+  dispatchMode(): PushMode {
+    return this.closed ? "discard" : this.pushMode();
+  }
+
+  get hasQueuedPushes() {
+    return this.state.pending.length > 0;
   }
 
   enqueue(item: DeferredPush) {
@@ -201,12 +236,21 @@ export class Wellbeing {
   }
 
   private async drain() {
-    for (const item of this.state.pending) {
-      if (this.closed || this.pushMode() !== "send") return;
+    const blocked = new Set<string>();
+    for (let index = 0; index < this.state.pending.length;) {
+      if (this.dispatchMode() !== "send") return;
+      const item = this.state.pending[index]!;
+      const endpoints = item.endpoints.filter((endpoint) => !blocked.has(endpoint));
       try {
-        await this.deliver(item);
+        if (endpoints.length) await this.deliver({ payload: item.payload, endpoints });
       } catch (error) {
         if (!this.closed) logPushFailure("Deferred push delivery", error);
+      }
+      // Acknowledgements remove devices and then the item. Keep FIFO per device on retry.
+      const remaining = this.state.pending[index];
+      if (remaining?.payload.tag === item.payload.tag) {
+        for (const endpoint of remaining.endpoints) blocked.add(endpoint);
+        index++;
       }
     }
   }
@@ -215,6 +259,15 @@ export class Wellbeing {
     this.revision++;
     const status = this.status();
     for (const listener of this.listeners) listener(status);
+    this.schedule();
+  }
+
+  wake() {
+    if (this.closed || !this.hasQueuedPushes) return;
+    if (this.draining) {
+      this.drainAgain = true;
+      return;
+    }
     this.schedule();
   }
 
@@ -227,14 +280,23 @@ export class Wellbeing {
       if (!retry && this.pushMode() === "send") {
         this.draining = this.drain().finally(() => {
           this.draining = undefined;
-          this.schedule(true);
+          const rerun = this.drainAgain;
+          this.drainAgain = false;
+          this.schedule(!rerun);
         });
       } else {
         const nextMinute = serverNow + 60_000 - (serverNow % 60_000);
         wakeAt = wakeAt ? Math.min(wakeAt, nextMinute) : nextMinute;
       }
     }
-    if (wakeAt) this.timer = setTimeout(() => this.publish(), wakeAt - serverNow).unref();
+    if (wakeAt)
+      this.timer = setTimeout(() => this.tick(breakUntil, nudgeUntil), wakeAt - serverNow).unref();
+  }
+
+  private tick(expectedBreak: number, expectedNudge: number) {
+    const { breakUntil, nudgeUntil } = this.status();
+    if ((expectedBreak && !breakUntil) || (expectedNudge && !nudgeUntil)) this.publish();
+    else this.schedule();
   }
 
   async close() {

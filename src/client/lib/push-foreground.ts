@@ -15,7 +15,7 @@ export function createPushForegroundHandler() {
       event.type !== "push-foreground" ||
       event.clientId !== clientId ||
       document.visibilityState !== "visible" ||
-      document.querySelector(".break-screen[open]") ||
+      document.querySelector(".break-screen[open], .working-hours-rest") ||
       !document.hasFocus()
     )
       return;

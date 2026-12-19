@@ -35,6 +35,30 @@ it("acks only its visible focused stream's concrete challenge and stops after cl
   current.onEvent(challenge);
   expect(rpcCall).toHaveBeenCalledOnce();
 });
+it.each([
+  ["dialog", "break-screen", { open: "" }],
+  ["main", "working-hours-rest", {}],
+] as const)(
+  "does not treat a visible %s rest screen as an active chat",
+  (tag, className, attrs) => {
+    vi.mocked(rpcCall).mockResolvedValue({ value: {} });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const rest = document.createElement(tag);
+    rest.className = className;
+    for (const [name, value] of Object.entries(attrs)) rest.setAttribute(name, value);
+    document.body.append(rest);
+    const client = createPushForegroundHandler();
+    client.onEvent({ type: "push-client", clientId: "live" });
+    try {
+      client.onEvent({ type: "push-foreground", clientId: "live", challengeId: "delivery" });
+      expect(rpcCall).not.toHaveBeenCalled();
+    } finally {
+      client.close();
+      rest.remove();
+    }
+  },
+);
 it("does not poll and treats acknowledgement timeout as ordinary push delivery", async () => {
   vi.useFakeTimers();
   vi.mocked(rpcCall).mockRejectedValue(new DOMException("Timeout", "TimeoutError"));

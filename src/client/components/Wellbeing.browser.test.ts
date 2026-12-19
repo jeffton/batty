@@ -62,6 +62,10 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
         status.breakUntil = Date.now() + command.minutes * 60000;
         status.nudgeUntil = 0;
       }
+      if (command.action === "restOfDay") {
+        status.breakUntil = Date.parse("2026-11-16T21:50:00Z");
+        status.nudgeUntil = 0;
+      }
       if (command.action === "resume") status.breakUntil = 0;
       if (command.action === "dismiss") status.nudgeUntil = 0;
       return { value: status };
@@ -150,17 +154,49 @@ test.each([320, 375, 390, 768, 1100])(
     try {
       await fixtureOperation(server, page, "settings.wellbeing", (input) => {
         const command = input as WellbeingCommand;
-        status = { ...status, revision: status.revision + 1, serverNow: Date.now() };
+        status = {
+          ...status,
+          revision: status.revision + 1,
+          serverNow: Date.parse("2026-11-16T17:00:00Z"),
+        };
         if (command.action === "hours") {
           if (!command.schedule) status.savedWorkingHours = status.workingHours;
           status.workingHours = command.schedule ?? undefined;
         }
         return { value: status };
       });
+      await page.clock.setFixedTime(new Date("2026-11-16T17:00:00Z"));
       await page.goto(`${url}?zone=America/New_York`);
       await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
       const menu = page.getByRole("dialog", { name: "Wellbeing" });
       expect(await menu.innerText()).not.toContain("All devices");
+      await menu.getByRole("button", { name: "Rest of day · until 22:50" }).waitFor();
+      const bounds = await menu.boundingBox();
+      const choices = await menu.locator(".durations button").evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const { x, right, height } = button.getBoundingClientRect();
+          return { x, right, height, text: button.textContent!.trim() };
+        }),
+      );
+      expect(choices.map((choice) => choice.text)).toEqual([
+        "5 min",
+        "15 min",
+        "30 min",
+        "1 h",
+        "2 h",
+        "4 h",
+        "8 h",
+        "Rest of day · until 22:50",
+      ]);
+      for (const choice of choices) {
+        expect(choice.x).toBeGreaterThanOrEqual(bounds!.x);
+        expect(choice.right).toBeLessThanOrEqual(bounds!.x + bounds!.width);
+        expect(choice.height).toBeGreaterThanOrEqual(44);
+      }
+      if (process.env.BATTY_SCREENSHOTS)
+        await page.screenshot({
+          path: `/tmp/batty-breaks-${process.env.BATTY_WEBKIT_BINARY ? "webkit" : "chromium"}-${width}.png`,
+        });
       await menu.getByRole("button", { name: /Working hours/ }).click();
       const from = menu.getByLabel("From");
       const until = menu.getByLabel("Until");
@@ -189,14 +225,74 @@ test.each([320, 375, 390, 768, 1100])(
       await switcher.uncheck();
       await menu.getByRole("button", { name: "Save" }).click();
       await expect.poll(() => status.workingHours).toBeUndefined();
+      await menu.getByText("Off", { exact: true }).waitFor();
+      expect(await menu.getByRole("button", { name: /Rest of day/ }).count()).toBe(0);
       await menu.getByRole("button", { name: /Working hours/ }).click();
       await switcher.check();
       expect(await until.inputValue()).toBe("21:45");
       await menu.getByRole("button", { name: "Save" }).click();
       await expect.poll(() => status.workingHours).toEqual({ ...original, end: "21:45" });
+      await menu.getByRole("button", { name: "Rest of day · until 21:45" }).waitFor();
     } finally {
       await page.close();
     }
   },
   30_000,
 );
+
+test("rest of day starts a break until closing time inside working hours and hides outside working hours", async () => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 800 },
+    reducedMotion: "reduce",
+  });
+  const commands: WellbeingCommand[] = [];
+  let status: WellbeingStatus = {
+    serverNow: Date.parse("2026-11-16T15:00:00Z"),
+    revision: 1,
+    breakUntil: 0,
+    nudgeUntil: 0,
+    notificationsEnabled: true,
+    queued: 0,
+    workingHours: {
+      timeZone: "Europe/Stockholm",
+      days: [1, 2, 3, 4, 5],
+      start: "06:00",
+      end: "22:50",
+    },
+  };
+  try {
+    await fixtureOperation(server, page, "settings.wellbeing", (input) => {
+      const command = input as WellbeingCommand;
+      commands.push(command);
+      status = { ...status, revision: status.revision + 1 };
+      if (command.action === "restOfDay") status.breakUntil = Date.parse("2026-11-16T21:50:00Z");
+      if (command.action === "resume") status.breakUntil = 0;
+      return { value: status };
+    });
+    await page.clock.setFixedTime(new Date("2026-11-16T15:00:00Z"));
+    await page.goto(url);
+    await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
+    const menu = page.getByRole("dialog", { name: "Wellbeing" });
+    await menu.getByRole("button", { name: "Rest of day · until 22:50" }).click();
+    const dialog = page.getByRole("dialog", { name: /is taking a break/ });
+    await dialog.waitFor();
+    expect(commands[0]).toEqual({ action: "restOfDay" });
+    expect(await dialog.innerText()).toContain("Notifications will wait until working hours.");
+    await dialog.getByRole("button", { name: "End break" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    // Outside working hours (23:00 CET): only fixed durations are offered.
+    await page.clock.setFixedTime(new Date("2026-11-16T22:00:00Z"));
+    status = {
+      ...status,
+      serverNow: Date.parse("2026-11-16T22:00:00Z"),
+      revision: status.revision + 1,
+    };
+    await page.goto(url);
+    await page.getByRole("button", { name: "Wellbeing", exact: true }).click();
+    expect(await menu.getByRole("button", { name: /Rest of day/ }).count()).toBe(0);
+    expect(await menu.locator(".durations button").count()).toBe(7);
+  } finally {
+    await page.close();
+  }
+});

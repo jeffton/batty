@@ -158,16 +158,30 @@ export class WebPushService {
   private readonly vapidKeysPath: string;
   private readonly subscriptionsPath: string;
   private readonly subject: string;
-  private readonly deferredAgent = new Agent({ keepAlive: false });
   private readonly shutdown = new AbortController();
   private vapidKeys?: VapidKeys;
   private subscriptionsQueue: Promise<unknown> = Promise.resolve();
+  private captureQueue: Promise<void> = Promise.resolve();
+  private sending = new Set<string>();
 
   private serializeSubscriptions<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.subscriptionsQueue.then(operation);
     // A failed operation must reject its caller without blocking later operations.
     this.subscriptionsQueue = result.catch(() => {});
     return result;
+  }
+
+  private serializeCapture<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.captureQueue.then(operation);
+    this.captureQueue = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
+  flushCaptures(): Promise<void> {
+    return this.captureQueue;
   }
 
   constructor(private readonly config: AppConfig) {
@@ -183,11 +197,11 @@ export class WebPushService {
     this.wellbeing.publish();
   }
 
-  close(): Promise<void> {
+  async close() {
     const stopped = this.wellbeing.close();
     this.shutdown.abort();
-    this.deferredAgent.destroy();
-    return stopped;
+    await stopped;
+    await this.flushCaptures();
   }
 
   getPublicKey(): string {
@@ -233,31 +247,52 @@ export class WebPushService {
     session: T,
     admission: PushMode = this.wellbeing.pushMode(),
   ): Promise<void> {
-    if (admission === "discard" || suppressAgentCompletionNotification(session)) return;
-    const subscriptions = await this.serializeSubscriptions(() => this.readSubscriptions());
-    if (!subscriptions.length) return;
+    const { delivery } = await this.serializeCapture(
+      async (): Promise<{ delivery?: Promise<void> }> => {
+        if (admission === "discard" || suppressAgentCompletionNotification(session)) return {};
+        const subscriptions = await this.serializeSubscriptions(() => this.readSubscriptions());
+        if (!subscriptions.length || this.wellbeing.pushMode() === "discard") return {};
 
-    const { appearance, baseUrl } = this.config;
-    const icon = appBasePath(baseUrl) + iconPath(appearance, "192");
-    const payload: PushNotificationPayload = {
-      ...buildAgentCompletionNotificationContent(session, appearance.assistantName),
-      icon,
-      badge: icon,
-      data: {
-        url: appBasePath(baseUrl),
-        sessionId: session.sessionId,
-        workspaceId: session.workspaceId,
+        const { appearance, baseUrl } = this.config;
+        const icon = appBasePath(baseUrl) + iconPath(appearance, "192");
+        const payload: PushNotificationPayload = {
+          ...buildAgentCompletionNotificationContent(session, appearance.assistantName),
+          icon,
+          badge: icon,
+          data: {
+            url: appBasePath(baseUrl),
+            sessionId: session.sessionId,
+            workspaceId: session.workspaceId,
+          },
+        };
+        const messageId = latestAssistantMessage(session)?.id;
+        const defer = (targets = subscriptions) =>
+          this.wellbeing.enqueue({
+            payload: { ...payload, tag: messageId ? `${payload.tag}:${messageId}` : payload.tag },
+            endpoints: targets.map(({ endpoint }) => endpoint),
+          });
+        if (admission === "defer" || this.wellbeing.pushMode() === "defer") {
+          defer();
+          return {};
+        }
+        const visible = await this.foreground.isVisible();
+        const mode = this.wellbeing.pushMode();
+        if (mode === "discard") return {};
+        if (
+          mode === "defer" ||
+          (!visible &&
+            (this.shutdown.signal.aborted || this.sending.size || this.wellbeing.hasQueuedPushes))
+        ) {
+          defer();
+          return {};
+        }
+        if (visible) return {};
+        const delivery = this.dispatch(subscriptions, payload, defer);
+        delivery.catch(() => {});
+        return { delivery };
       },
-    };
-    const defer = () =>
-      this.wellbeing.enqueue({
-        payload: { ...payload, tag: payload.tag + ":" + latestAssistantMessage(session)!.id },
-        endpoints: subscriptions.map(({ endpoint }) => endpoint),
-      });
-    if (admission === "defer" || this.wellbeing.pushMode() === "defer") return defer();
-    const visible = await this.foreground.isVisible();
-    if (this.wellbeing.pushMode() === "defer") return defer();
-    if (!visible) await this.dispatch(subscriptions, payload, false);
+    );
+    await delivery;
   }
 
   private async release({ payload, endpoints }: DeferredPush) {
@@ -267,73 +302,111 @@ export class WebPushService {
       if (!subscriptions.some((subscription) => subscription.endpoint === endpoint))
         this.wellbeing.acknowledge(payload.tag, endpoint);
     }
-    await this.dispatch(subscriptions, payload, true);
+    await this.dispatch(
+      subscriptions.filter(({ endpoint }) => !this.sending.has(endpoint)),
+      payload,
+    );
   }
 
   private async dispatch(
     subscriptions: StoredPushSubscription[],
     payload: PushNotificationPayload,
-    deferred: boolean,
+    defer?: (targets: StoredPushSubscription[]) => void,
   ) {
     const staleSubscriptions = new Map<string, StoredPushSubscription>();
     const ttl = 60;
-    const topic = deferred
+    const topic = !defer
       ? createHash("sha256").update(payload.tag).digest("base64url").slice(0, 32)
       : undefined;
-    const options: webpush.RequestOptions = deferred
-      ? { TTL: ttl, urgency: "high", timeout: ttl * 1000, agent: this.deferredAgent, topic }
-      : { TTL: ttl, urgency: "high" };
-    const results = await Promise.allSettled(
-      subscriptions.map(async (subscription) => {
-        if (!this.wellbeing.canDispatch()) return;
-        try {
-          const request = webpush.sendNotification(
-            toWebPushSubscription(subscription),
-            JSON.stringify(payload),
-            options,
-          );
-          if (deferred) await this.waitForDeferred(request, ttl * 1000);
-          else await request;
-        } catch (error) {
-          const statusCode =
-            typeof error === "object" && error && "statusCode" in error
-              ? Number(error.statusCode)
-              : undefined;
-          if (statusCode === 404 || statusCode === 410 || isInvalidSubscriptionError(error)) {
-            staleSubscriptions.set(subscription.endpoint, subscription);
-          } else throw error;
+    const send = async (subscription: StoredPushSubscription) => {
+      try {
+        await this.sendWithTimeout(
+          subscription,
+          payload,
+          { TTL: ttl, urgency: "high", ...(topic && { topic }) },
+          ttl * 1000,
+        );
+      } catch (error) {
+        if (defer && this.shutdown.signal.aborted) return;
+        const statusCode =
+          typeof error === "object" && error && "statusCode" in error
+            ? Number(error.statusCode)
+            : undefined;
+        if (statusCode === 404 || statusCode === 410 || isInvalidSubscriptionError(error)) {
+          staleSubscriptions.set(subscription.endpoint, subscription);
+        } else throw error;
+      }
+      if (!defer) this.wellbeing.acknowledge(payload.tag, subscription.endpoint);
+    };
+    const requests: Promise<void>[] = [];
+    const started: string[] = [];
+    try {
+      for (const [index, subscription] of subscriptions.entries()) {
+        const mode = this.wellbeing.dispatchMode();
+        if (mode !== "send") {
+          if (mode === "defer") defer?.(subscriptions.slice(index));
+          break;
         }
-        if (deferred) this.wellbeing.acknowledge(payload.tag, subscription.endpoint);
-      }),
-    );
-
-    if (staleSubscriptions.size > 0) {
-      await this.serializeSubscriptions(async () => {
-        const current = await this.readSubscriptions();
-        const filtered = current.filter((subscription) => {
-          const stale = staleSubscriptions.get(subscription.endpoint);
-          return !stale || JSON.stringify(stale) !== JSON.stringify(subscription);
-        });
-        if (filtered.length !== current.length) await this.writeSubscriptions(filtered);
-      });
+        if (defer) {
+          this.sending.add(subscription.endpoint);
+          started.push(subscription.endpoint);
+        }
+        requests.push(send(subscription));
+      }
+      const results = await Promise.allSettled(requests);
+      await this.removeStaleSubscriptions(staleSubscriptions);
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure?.status === "rejected") throw failure.reason;
+    } finally {
+      if (started.length) {
+        for (const endpoint of started) this.sending.delete(endpoint);
+        this.wellbeing.wake();
+      }
     }
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
   }
 
-  private async waitForDeferred(request: Promise<unknown>, timeout: number) {
-    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(timeout)]);
-    signal.throwIfAborted();
-    let abort!: () => void;
+  private async sendWithTimeout(
+    subscription: StoredPushSubscription,
+    payload: PushNotificationPayload,
+    options: Omit<webpush.RequestOptions, "timeout" | "agent">,
+    timeoutMs: number,
+  ) {
+    this.shutdown.signal.throwIfAborted();
+    const agent = new Agent({ keepAlive: false });
+    let timer: NodeJS.Timeout;
+    let onAbort: () => void;
     const cancelled = new Promise<never>((_, reject) => {
-      abort = () => reject(signal.reason);
-      signal.addEventListener("abort", abort, { once: true });
+      onAbort = () => reject(this.shutdown.signal.reason);
+      this.shutdown.signal.addEventListener("abort", onAbort, { once: true });
+      timer = setTimeout(
+        () => reject(new DOMException("Push timed out", "TimeoutError")),
+        timeoutMs,
+      ).unref();
     });
     try {
+      const request = webpush.sendNotification(
+        toWebPushSubscription(subscription),
+        JSON.stringify(payload),
+        { ...options, timeout: timeoutMs, agent },
+      );
       await Promise.race([request, cancelled]);
     } finally {
-      signal.removeEventListener("abort", abort);
+      agent.destroy();
+      clearTimeout(timer!);
+      this.shutdown.signal.removeEventListener("abort", onAbort!);
     }
+  }
+
+  private async removeStaleSubscriptions(staleSubscriptions: Map<string, StoredPushSubscription>) {
+    if (staleSubscriptions.size === 0) return;
+    await this.serializeSubscriptions(async () => {
+      const current = await this.readSubscriptions();
+      const filtered = current.filter((subscription) => {
+        const stale = staleSubscriptions.get(subscription.endpoint);
+        return !stale || JSON.stringify(stale) !== JSON.stringify(subscription);
+      });
+      if (filtered.length !== current.length) await this.writeSubscriptions(filtered);
+    });
   }
 
   private async loadVapidKeys(): Promise<VapidKeys> {

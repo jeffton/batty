@@ -64,7 +64,11 @@ import { createReadToolOutput } from "./tool-output-pages";
 import { createBrowserCleanup } from "./browser-cleanup";
 import { createOrchestration } from "./orchestration";
 import { networkAvailable, recoverNetwork } from "./network-recovery";
-import { MODEL_STREAM_IDLE_TIMEOUT_MS, withModelStreamTimeout } from "./model-stream-timeout";
+import {
+  MODEL_STREAM_IDLE_TIMEOUT_MS,
+  MODEL_STREAM_STALL_MAX_ATTEMPTS,
+  withModelStreamTimeout,
+} from "./model-stream-timeout";
 import { RemoteWorkers, parseRemoteSession, remoteSessionId } from "./remote-workers";
 import { createMemory } from "./memory";
 import { migrateWorkerMemory } from "./worker-memory-migration";
@@ -271,7 +275,10 @@ export class Runtime {
           // steer (post-tools) versus follow-up (final-answer) boundaries.
           steeringMode: "all",
           followUpMode: "all",
-          stream: { timeoutMs: MODEL_STREAM_IDLE_TIMEOUT_MS },
+          stream: {
+            timeoutMs: MODEL_STREAM_IDLE_TIMEOUT_MS,
+            stallMaxAttempts: MODEL_STREAM_STALL_MAX_ATTEMPTS,
+          },
         },
         env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? config.selfPath }),
         onReport: (report) => console.error("Durable runtime", report),
@@ -536,6 +543,13 @@ export class Runtime {
           ? getSupportedThinkingLevels(model)
           : ["off"],
       isStreaming: Boolean(live?.run),
+      streamRetry:
+        live?.run && live?.generation?.stallRetry
+          ? {
+              attempt: live.generation.stallRetry.attempt,
+              maxAttempts: live.generation.stallRetry.maxAttempts,
+            }
+          : null,
       runFailure: failureLabel
         ? `${failureLabel}${failure?.detail ? `: ${failure.detail}` : ""}`
         : null,

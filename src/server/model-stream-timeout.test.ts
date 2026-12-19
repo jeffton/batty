@@ -217,6 +217,24 @@ test.each(["abort", "timeout"])(
   },
 );
 
+test.each([
+  { choices: [{ finish_reason: "content_filter" }] },
+  { candidates: [{ finishReason: "SAFETY" }] },
+  { promptFeedback: { blockReason: "PROHIBITED_CONTENT" } },
+])(
+  "does not mark an explicit provider refusal as retryable when the stream stalls: %j",
+  async (event) => {
+    vi.useFakeTimers();
+    const state = pending();
+    await state.options().onProviderStreamEvent!(event, model);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await state.output.result()).toMatchObject({
+      stopReason: "error",
+      rawStopReason: "refusal",
+    });
+  },
+);
+
 test("upstream errors remain errors and release the idle timer", async () => {
   vi.useFakeTimers();
   const state = pending();
@@ -224,6 +242,31 @@ test("upstream errors remain errors and release the idle timer", async () => {
   state.source.push({ type: "error", reason: "error", error });
   expect(await state.output.result()).toBe(error);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a known Codex HTTP failure is not retryable when its response body stalls", async () => {
+  vi.useFakeTimers();
+  const received = Promise.withResolvers<void>();
+  const apiKey = `test.${btoa(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "test" } }))}.test`;
+  const stream = withModelStreamTimeout((_model, request, options) =>
+    codexStream(
+      { ...model, api: "openai-codex-responses", provider: "openai-codex" },
+      normalizeContext(request),
+      {
+        ...options,
+        apiKey,
+        transport: "sse",
+        fetch: async () => new Response(new ReadableStream(), { status: 401 }),
+      },
+    ),
+  )(model, { messages: [] }, { onResponse: () => received.resolve() });
+  await received.promise;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await stream.result()).toMatchObject({
+    stopReason: "error",
+    rawStopReason: "model_stream_provider_error",
+    errorMessage: "Provider returned HTTP 401 before the stream stalled",
+  });
 });
 
 test("Codex cancels a silent SSE response body at the default 30-second idle deadline", async () => {

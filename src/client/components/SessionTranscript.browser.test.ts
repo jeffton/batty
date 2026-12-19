@@ -1002,4 +1002,32 @@ for (const width of [390]) {
       await page.close();
     }
   });
+  test(`stalled stream retry clears partial text, shows Retrying… 2/5 cleanly and settles without duplicates at ${width}px`, async () => {
+    const page = await browser.newPage({ viewport: { width, height: 800 } });
+    page.setDefaultTimeout(5_000);
+    try {
+      await page.goto(url);
+      await state(page, "stream-retry-partial");
+      await page.getByText("Abandoned partial draft", { exact: true }).waitFor();
+      await state(page, "stream-retry-2");
+      await page.getByText("Abandoned partial draft", { exact: true }).waitFor({ state: "hidden" });
+      const status = page.getByRole("status").filter({ hasText: "Retrying… 2/5" });
+      await status.waitFor();
+      const box = await status.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      const overflow = await page.evaluate(() => {
+        const scroller = document.querySelector(".transcript");
+        return scroller ? scroller.scrollWidth - scroller.clientWidth : -1;
+      });
+      expect(overflow).toBe(0);
+      await state(page, "stream-retry-recovered");
+      await status.waitFor({ state: "hidden" });
+      await page.getByText("Clean reply after retry", { exact: true }).waitFor();
+      expect(await page.getByText("Abandoned partial draft").count()).toBe(0);
+    } finally {
+      await page.close();
+    }
+  });
 }

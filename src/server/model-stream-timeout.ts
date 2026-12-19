@@ -4,6 +4,65 @@ import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-s
 import { modelStreamProgress } from "./model-stream-progress";
 
 export const MODEL_STREAM_IDLE_TIMEOUT_MS = 30_000;
+export const MODEL_STREAM_STALL_MAX_ATTEMPTS = 5;
+
+function isProviderRefusalEvent(event: unknown): boolean {
+  if (!event || typeof event !== "object") return false;
+  const record = event as {
+    type?: unknown;
+    part?: { type?: unknown };
+    delta?: { stop_reason?: unknown };
+    item?: { content?: Array<{ type?: unknown }> };
+    choices?: Array<{ finish_reason?: unknown; delta?: { refusal?: unknown } }>;
+    promptFeedback?: { blockReason?: string };
+    candidates?: Array<{ finishReason?: unknown }>;
+    response?: { incomplete_details?: { reason?: unknown } };
+  };
+  if (record.response?.incomplete_details?.reason === "content_filter") return true;
+  if (
+    record.choices?.some(
+      (choice) =>
+        choice.finish_reason === "content_filter" ||
+        (typeof choice.delta?.refusal === "string" && choice.delta.refusal.length > 0),
+    )
+  )
+    return true;
+  if (
+    record.promptFeedback?.blockReason &&
+    record.promptFeedback.blockReason !== "BLOCK_REASON_UNSPECIFIED"
+  )
+    return true;
+  if (
+    record.candidates?.some(
+      ({ finishReason }) =>
+        typeof finishReason === "string" &&
+        /^(SAFETY|IMAGE_SAFETY|PROHIBITED_CONTENT|IMAGE_PROHIBITED_CONTENT|BLOCKLIST|SPII|RECITATION|IMAGE_RECITATION)$/.test(
+          finishReason,
+        ),
+    )
+  )
+    return true;
+  if (record.type === "response.refusal.delta" || record.type === "response.refusal.done")
+    return true;
+  if (
+    (record.type === "response.content_part.added" ||
+      record.type === "response.content_part.done") &&
+    record.part?.type === "refusal"
+  )
+    return true;
+  if (
+    record.type === "response.output_item.done" &&
+    Array.isArray(record.item?.content) &&
+    record.item.content.some((part) => part?.type === "refusal")
+  )
+    return true;
+  if (
+    record.type === "message_delta" &&
+    (record.delta?.stop_reason === "refusal" || record.delta?.stop_reason === "sensitive")
+  )
+    return true;
+  return false;
+}
 
 /** Provider timeouts may cover only response headers. Bound silence through completion,
  * not total reasoning time, tool execution, or durable/offline waits. */
@@ -19,6 +78,11 @@ export function withModelStreamTimeout(
     let partial: AssistantMessage | undefined;
     let settled = false;
     let awaitingResult = false;
+    let sawRefusal = false;
+    let sourceStarted = false;
+    let failedStatus: number | undefined;
+    let sawProviderFailure = false;
+    let terminalError: AssistantMessage | undefined;
     let timer: ReturnType<typeof setTimeout>;
 
     const cleanup = () => {
@@ -31,8 +95,8 @@ export function withModelStreamTimeout(
       cleanup();
       // Copy before aborting: providers mutate their partial when cancellation arrives.
       const message: AssistantMessage = {
-        ...(partial
-          ? structuredClone(partial)
+        ...(partial || terminalError
+          ? structuredClone((terminalError ?? partial)!)
           : {
               role: "assistant" as const,
               content: [],
@@ -53,7 +117,17 @@ export function withModelStreamTimeout(
         errorMessage: error instanceof Error ? error.message : String(error),
       };
       if (reason === "stalled") {
-        message.rawStopReason = "model_stream_stalled";
+        if (sawRefusal) message.rawStopReason = "refusal";
+        else if (terminalError)
+          message.errorMessage = terminalError.errorMessage ?? message.errorMessage;
+        else if (failedStatus !== undefined || sawProviderFailure) {
+          message.rawStopReason = "model_stream_provider_error";
+          const failure =
+            failedStatus === undefined
+              ? "Provider reported an error"
+              : `Provider returned HTTP ${failedStatus}`;
+          message.errorMessage = `${failure} before the stream stalled`;
+        } else if (sourceStarted) message.rawStopReason = "model_stream_stalled";
         message.content = message.content.filter((block) => block.type !== "toolCall");
       }
       output.push({
@@ -87,10 +161,28 @@ export function withModelStreamTimeout(
     void (async () => {
       const prepared = prepareRequest ? await prepareRequest(context) : context;
       if (settled) return;
+      // Keep the provider's own idle/header timer from racing this watchdog at the same deadline.
+      const { timeoutMs: _timeoutMs, ...upstreamOptions } = options ?? {};
+      sourceStarted = true;
       const source = streamSimple(model, prepared, {
-        ...options,
+        ...upstreamOptions,
         signal: controller.signal,
+        onResponse: (response, eventModel) => {
+          if (settled) return;
+          failedStatus = response.status >= 400 ? response.status : undefined;
+          return options?.onResponse?.(response, eventModel);
+        },
         onProviderStreamEvent: (event, eventModel) => {
+          if (settled) return;
+          if (isProviderRefusalEvent(event)) sawRefusal = true;
+          if (
+            event &&
+            typeof event === "object" &&
+            "type" in event &&
+            (event.type === "error" || event.type === "response.failed")
+          ) {
+            sawProviderFailure = true;
+          }
           if (!awaitingResult && advances.provider(event)) progress();
           return options?.onProviderStreamEvent?.(event, eventModel);
         },
@@ -99,12 +191,17 @@ export function withModelStreamTimeout(
         if (settled) return;
         if (event.type === "done" || event.type === "error") {
           awaitingResult = true;
+          if (event.type === "error") terminalError = event.error;
           progress();
           await source.result();
           if (settled) return;
           settled = true;
           cleanup();
-          output.push(event);
+          output.push(
+            event.type === "error" && sawRefusal
+              ? { ...event, error: { ...event.error, rawStopReason: "refusal" } }
+              : event,
+          );
           output.end();
           return;
         }

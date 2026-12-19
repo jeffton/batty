@@ -665,6 +665,7 @@ watch(
     transcriptTailSignature,
     activeAssistantSignature,
     activeToolsSignature,
+    () => props.session?.streamRetry?.attempt,
     () => props.session?.runFailure,
   ],
   ([sessionId], [previousSessionId]) => {
@@ -698,6 +699,7 @@ watch(
     :tail-entries="tailEntries"
     :kept-history-indexes="keptHistoryIndexes"
     :is-streaming="Boolean(props.session?.isStreaming)"
+    :stream-retry="props.session?.streamRetry"
     :run-failure="props.session?.runFailure"
     :session="props.session"
     :allow-rewind="props.allowRewind && props.optimisticMessages.length === 0"

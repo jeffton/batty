@@ -73,6 +73,7 @@ export function isTransportMessage(message: AssistantMessage): boolean {
   );
   return (
     message.stopReason === "error" &&
+    message.rawStopReason !== "refusal" &&
     /^(?:fetch failed|terminated|connection error\.?|network error\.?|network request failed|request timed out\.?|socket hang up|WebSocket error|WebSocket closed(?: 1006(?: .*)?)?|WebSocket stream closed before response\.completed|connect (?:ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ETIMEDOUT)\b.*|getaddrinfo (?:EAI_AGAIN|ENOTFOUND)\b.*)$/i.test(
       text,
     )

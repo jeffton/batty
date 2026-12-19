@@ -15,6 +15,7 @@ const props = withDefaults(
     tailEntries: TranscriptDisplayEntry[];
     keptHistoryIndexes: number[];
     isStreaming: boolean;
+    streamRetry?: { attempt: number; maxAttempts: number } | null;
     runFailure?: string | null;
     session?: SessionState;
     allowRewind?: boolean;
@@ -156,6 +157,9 @@ defineExpose({
             />
           </div>
         </div>
+        <p v-if="props.streamRetry" class="transcript__stream-status" role="status">
+          Retrying… {{ props.streamRetry.attempt }}/{{ props.streamRetry.maxAttempts }}
+        </p>
         <p v-if="props.runFailure" class="transcript__run-failure" role="alert">
           {{ props.runFailure }}
         </p>
@@ -196,6 +200,12 @@ defineExpose({
   overflow-anchor: none;
   padding: 0.6rem calc(var(--safe-area-right) + 0.8rem) 0.2rem calc(var(--safe-area-left) + 0.8rem);
   background: var(--color-bg-app);
+}
+
+.transcript__stream-status {
+  color: var(--color-text-subtle);
+  font-size: 0.85rem;
+  margin: 0 0 0.8rem;
 }
 
 .transcript__run-failure {

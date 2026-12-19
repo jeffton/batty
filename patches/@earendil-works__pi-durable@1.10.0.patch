@@ -102,7 +102,7 @@ index 4475c78ffb300f47783000bcdf93df26259eaf14..d9636a06c4ff499faf8656d669c8b1b1
      const content = joinAdjacentText(await saveImages(truncated.items, options.write));
      const header = `${result.ok ? "Script completed" : "Script failed"}\nWall time ${(options.wallMs / 1000).toFixed(1)} seconds\nOutput:\n`;
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index a3b43dff65f73927f288e84478acc4f2d7d1fb7c..1a79f3f273f73e7c2e8f4238c55b7e7b321a8e6b 100644
+index a3b43dff65f73927f288e84478acc4f2d7d1fb7c..eb55515e4e167258a0d195f419b009f50edda71a 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
 @@ -67,7 +67,12 @@ export const CompactionTask = defineTask({
@@ -119,6 +119,15 @@ index a3b43dff65f73927f288e84478acc4f2d7d1fb7c..1a79f3f273f73e7c2e8f4238c55b7e7b
              const cut = selectCut(view, policy.keepRecentTokens);
              if (cut === undefined)
                  return complete(runtime, context);
+@@ -120,7 +125,7 @@ export const CompactionTask = defineTask({
+                     timestamp: now,
+                 },
+             ];
+-            const { deferred: _deferred, ...forwarded } = streamOptions;
++            const { deferred: _deferred, stallMaxAttempts: _stallMaxAttempts, stallRetryDelayMs: _stallRetryDelayMs, ...forwarded } = streamOptions;
+             const options = {
+                 ...forwarded,
+                 cacheRetention: "none",
 @@ -238,8 +243,11 @@ export function selectCut(view, keepRecentTokens) {
      let kept = 0;
      let cut;
@@ -320,10 +329,10 @@ index 0000000000000000000000000000000000000000..90b7387301a08d03c5220b49935c8682
 +    return { message: message(completed?.stopReason ?? "stop", { usage, ...binding, ...occupancy }) };
 +}
 diff --git a/dist/harness/generation.d.ts b/dist/harness/generation.d.ts
-index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8bf584e23 100644
+index ed1f22bfb64bbecaafed01395467919530ca54af..9dc68cb037fac389a581337e9757406fb417ee8e 100644
 --- a/dist/harness/generation.d.ts
 +++ b/dist/harness/generation.d.ts
-@@ -1,10 +1,31 @@
+@@ -1,13 +1,35 @@
  import type { Draft } from "@earendil-works/chord/delta";
 -import type { DeferredHandle, ModelThinkingLevel } from "@earendil-works/pi-ai";
 +import type { DeferredHandle, ModelThinkingLevel, Usage } from "@earendil-works/pi-ai";
@@ -358,7 +367,11 @@ index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8
  export type GenerationCheckpoint = {
      phase: "prepare";
      attempt: number;
-@@ -16,6 +37,9 @@ export type GenerationCheckpoint = {
++    stallAttempt?: number;
+     /** The blocking compaction this generation waited for; it starts no other compaction (spec §8.3). */
+     compacted?: TaskId<CompactionResult>;
+     /** Error text of the overflow that started `compacted`; checked once when `prepare` resumes. */
+@@ -16,7 +38,11 @@ export type GenerationCheckpoint = {
      threshold?: true;
  } | {
      phase: "request";
@@ -366,13 +379,23 @@ index ed1f22bfb64bbecaafed01395467919530ca54af..82a63fb78378d12ffb0f634fe5f2dae8
 +    externalStarted?: true;
 +    externalReplay?: ExternalReplayState;
      attempt: number;
++    stallAttempt?: number;
      compacted?: TaskId<CompactionResult>;
      model: ModelRef;
+     thinkingLevel: ModelThinkingLevel;
+@@ -27,6 +53,7 @@ export type GenerationCheckpoint = {
+ } | {
+     phase: "retry";
+     attempt: number;
++    stallAttempt?: number;
+     compacted?: TaskId<CompactionResult>;
+     until: number;
+     /**
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b20e394b69 100644
+index e456da6c6d234a6898d34e230f16862e3ea074d0..9d3a2c934b1a5e085409c22c91eada7efbe20dc6 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
-@@ -1,17 +1,20 @@
+@@ -1,21 +1,25 @@
  import { copyJson } from "@earendil-works/chord/json";
 +import { awaitWithContext, withAbortSignal } from "@earendil-works/chord/context";
  import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
@@ -395,7 +418,12 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
  import { appendToolResult, harnessError, ToolTask } from "./tool.js";
  import { recordUsage } from "./usage.js";
  import { optionalExtension } from "./util.js";
-@@ -45,8 +48,9 @@ export const GenerationTask = defineTask({
+ const DEFAULT_POLL_AFTER_MS = 5000;
++const DEFAULT_STALL_MAX_ATTEMPTS = 5;
+ /**
+  * Built-in generation task: prepares the positional system prompt and tool loadout, requests or polls the model,
+  * retries, and classifies the response. The run's inputs live in `pi.live.run`.
+@@ -45,10 +49,11 @@ export const GenerationTask = defineTask({
              const agent = await runtime.agent(context);
              const settings = runtime.settings;
              const { model, thinkingLevel } = agent;
@@ -405,9 +433,12 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
 +            const resolved = model === undefined || external ? undefined : runtime.models.getModel(model.provider, model.modelId);
 +            if (model === undefined || (!external && resolved === undefined))
                  return failNoModel(runtime, model, context);
-             const { attempt, compacted, overflow, threshold: blocked } = task.state.checkpoint;
+-            const { attempt, compacted, overflow, threshold: blocked } = task.state.checkpoint;
++            const { attempt, compacted, overflow, threshold: blocked, stallAttempt } = task.state.checkpoint;
              if (compacted !== undefined && overflow !== undefined) {
-@@ -63,7 +67,12 @@ export const GenerationTask = defineTask({
+                 const [outcome] = await runtime.outcomes([compacted], context);
+                 if (outcome?.status !== "completed" || outcome.result.entryId === undefined) {
+@@ -63,7 +68,12 @@ export const GenerationTask = defineTask({
                      return failModelError(runtime, compactionFailure(outcome), context);
                  }
              }
@@ -421,7 +452,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
              // The model owes an answer only to a context ending in a user message or tool results; system messages say
              // nothing it answers. Otherwise, as for a continue after an answer or in an empty conversation, end the run
              // before any request.
-@@ -86,7 +95,7 @@ export const GenerationTask = defineTask({
+@@ -86,14 +96,14 @@ export const GenerationTask = defineTask({
                  ...optionalExtension(sectionExtension(agent, section.key)),
              }), context);
              const entry = planSystemEntry(view, desired, agent.tools, runtime.now());
@@ -430,7 +461,20 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
                  ? thresholdCompaction(view, entry, resolved.contextWindow, compactionPolicy(settings, model, agent.compaction))
                  : undefined;
              if (threshold === "blocking") {
-@@ -114,48 +123,70 @@ export const GenerationTask = defineTask({
+                 // Compact first and prepare again; the transcript is unchanged until the compaction appends.
+                 await runtime.commit(async (tx) => {
+                     const child = await createCompaction(tx, conversationId, { reason: "threshold" }, runtime.taskId);
+-                    const checkpoint = { phase: "prepare", attempt, compacted: child, threshold: true };
++                    const checkpoint = { phase: "prepare", attempt, compacted: child, threshold: true, ...(stallAttempt === undefined ? {} : { stallAttempt }) };
+                     return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
+                 }, context);
+                 return;
+@@ -110,73 +120,152 @@ export const GenerationTask = defineTask({
+                 const request = {
+                     attempt,
+                     ...(compacted === undefined ? {} : { compacted }),
++                    ...(stallAttempt === undefined ? {} : { stallAttempt }),
+                     model,
                      thinkingLevel,
                      streamOptions: settings.stream,
                      cutoff,
@@ -456,10 +500,15 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
 -            const { attempt, compacted, model: ref, thinkingLevel, streamOptions, cutoff } = task.state.checkpoint;
 +            if (checkpoint.externalStarted && checkpoint.externalReplay === undefined)
 +                return interruptExternal(runtime, context);
-+            if (task.restarts !== undefined && !checkpoint.external)
-+                return interrupted(runtime, checkpoint, context);
-+            const { attempt, compacted, model: ref, thinkingLevel, streamOptions, cutoff, external } = checkpoint;
++            if (!checkpoint.external) {
++                const live = await runtime.snapshot(LiveDoc, runtime.conversationId, context);
++                const retryStarted = live?.generation?.stallRetryStarted === true;
++                if (retryStarted || task.restarts !== undefined)
++                    return interrupted(runtime, checkpoint, context, retryStarted);
++            }
++            const { attempt, compacted, model: ref, thinkingLevel, streamOptions, cutoff, external, stallAttempt: initialStallAttempt } = checkpoint;
              const conversationId = runtime.conversationId;
++            let startStallAttempt = Math.max(1, initialStallAttempt ?? 1);
              // The attempt shown is presentation, stored like progress (`PROGRESS_COMMIT`); converting a partial left by an
              // interrupted attempt appends an entry, which makes the commit immediate.
 -            await runtime.commit(async (tx) => {
@@ -473,8 +522,18 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
 +            if (!external) {
 +                await runtime.commit(async (tx) => {
 +                    const live = await tx.doc(LiveDoc, conversationId);
++                    const persistedStallAttempt = Math.max(
++                        1,
++                        initialStallAttempt ?? 1,
++                        live.generation?.stallAttempt ?? 1,
++                        live.generation?.stallRetry?.attempt ?? 1,
++                    );
++                    startStallAttempt = persistedStallAttempt;
 +                    await convertPartial(tx, live, conversationId);
-+                    live.generation = { attempt };
++                    live.generation = {
++                        attempt,
++                        ...(persistedStallAttempt > 1 ? { stallAttempt: persistedStallAttempt } : {}),
++                    };
 +                    return undefined;
 +                }, context, PROGRESS_COMMIT);
 +            }
@@ -503,16 +562,51 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
 +                });
 +                if (external)
 +                    return requestExternal(runtime, adapter, task, view, messages, context);
++                const { stallMaxAttempts, stallRetryDelayMs, ...providerStreamOptions } = streamOptions;
 +                const options = {
-+                    ...streamOptions,
++                    ...providerStreamOptions,
 +                    signal: runtime.signal,
 +                    telemetry: context.telemetry,
 +                    sessionId: await ensureProviderSessionId(runtime, context),
 +                    ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
 +                    onPayload: (payload) => providerPayload(runtime, model, payload, context),
 +                };
-+                const message = await streamResponse(runtime, model, messages, options, attempt, context, watch);
-+                if (conversationId === ROOT_CONVERSATION_ID && message.rawStopReason === "model_stream_stalled")
++                const maxAttempts = stallAttemptLimit(stallMaxAttempts);
++                const startAttempt = Math.min(maxAttempts, startStallAttempt);
++                let message;
++                for (let stallAttempt = startAttempt; stallAttempt <= maxAttempts; stallAttempt++) {
++                    watch("request");
++                    if (stallAttempt > 1) {
++                        // Persist admission before sending. A restart may not know whether Codex received it.
++                        await runtime.commit(async (tx) => {
++                            const live = await tx.doc(LiveDoc, conversationId);
++                            live.generation.stallRetryStarted = true;
++                        }, context);
++                    }
++                    message = await streamResponse(runtime, model, messages, options, attempt, context, watch);
++                    runtime.signal.throwIfAborted();
++                    if (!isModelStreamStall(message) || stallAttempt >= maxAttempts) {
++                        if (isModelStreamStall(message) && maxAttempts > 1) {
++                            const detail = message.errorMessage ?? "Model stream stalled";
++                            message = { ...message, errorMessage: `${detail} (after ${maxAttempts} attempts)` };
++                        }
++                        break;
++                    }
++                    const nextAttempt = stallAttempt + 1;
++                    console.warn(`Model stream stalled; retrying (${nextAttempt}/${maxAttempts}) (${ref.provider}/${ref.modelId})`);
++                    await runtime.commit(async (tx) => {
++                        const live = await tx.doc(LiveDoc, conversationId);
++                        live.generation = {
++                            attempt,
++                            stallAttempt: nextAttempt,
++                            stallRetry: { attempt: nextAttempt, maxAttempts },
++                        };
++                        return undefined;
++                    }, context);
++                    watch();
++                    await waitForStallRetry(runtime, stallRetryDelayMs);
++                }
++                if (conversationId === ROOT_CONVERSATION_ID && isModelStreamStall(message))
 +                    return settleStall(runtime, ref, message.errorMessage, context, message);
 +                const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
 +                await classify(runtime, request, message, context);
@@ -531,7 +625,38 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
          },
          /** After the backoff's sleep; a run before `until` (an early wake, or a record of an earlier version) sleeps again. */
          retry: async (task, runtime, context) => {
-@@ -194,12 +225,15 @@ export const GenerationTask = defineTask({
+-            const { attempt, compacted, until, poll } = task.state.checkpoint;
++            const { attempt, compacted, until, poll, stallAttempt } = task.state.checkpoint;
+             if (cutOffTooOften(task, runtime))
+                 return endCutOff(runtime, task, context);
+             if (until > runtime.now())
+                 return runtime.sleepUntil(until, task.state.checkpoint, context);
+             await runtime.commit(async (tx) => {
+                 const live = await tx.doc(LiveDoc, runtime.conversationId);
+-                const kept = compacted === undefined ? {} : { compacted };
++                const kept = {
++                    ...(compacted === undefined ? {} : { compacted }),
++                    ...(stallAttempt === undefined ? {} : { stallAttempt }),
++                };
+                 // A poll the host died during polls its response again, as the next attempt.
+                 if (poll !== undefined) {
+                     const pollAt = runtime.now();
+                     live.generation = { attempt: attempt + 1, deferred: { pollAt } };
+                     return {
+                         status: "running",
+-                        checkpoint: { phase: "poll", attempt: attempt + 1, ...kept, ...poll, pollAt },
++                        checkpoint: { phase: "poll", attempt: attempt + 1, ...(compacted === undefined ? {} : { compacted }), ...poll, pollAt },
+                     };
+                 }
+-                live.generation = { attempt: attempt + 1 };
++                live.generation = {
++                    attempt: attempt + 1,
++                    ...(stallAttempt !== undefined && stallAttempt > 1 ? { stallAttempt } : {}),
++                };
+                 return { status: "running", checkpoint: { phase: "prepare", attempt: attempt + 1, ...kept } };
+             }, context);
+         },
+@@ -194,12 +283,15 @@ export const GenerationTask = defineTask({
              const model = runtime.models.getModel(ref.provider, ref.modelId);
              if (model === undefined)
                  return failNoModel(runtime, ref, context);
@@ -552,7 +677,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
          },
          tools: async (task, runtime, context) => {
              if (cutOffTooOften(task, runtime))
-@@ -304,6 +338,8 @@ export const GenerationTask = defineTask({
+@@ -304,6 +396,8 @@ export const GenerationTask = defineTask({
      },
      abort: async (task, runtime, context) => {
          const checkpoint = task.state.checkpoint;
@@ -561,7 +686,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
          const polled = deferredOf(checkpoint);
          if (polled !== undefined)
              await cancelDeferred(runtime, polled, context);
-@@ -333,6 +369,154 @@ export const GenerationTask = defineTask({
+@@ -333,6 +427,154 @@ export const GenerationTask = defineTask({
          }, context);
      },
  });
@@ -716,7 +841,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
  /** The calls `callIds` of the assistant entry, in the given order. */
  async function readCalls(runtime, assistant, callIds, context) {
      const message = (await runtime.entry(AssistantEntry, assistant, context))?.model?.[0];
-@@ -340,8 +524,8 @@ async function readCalls(runtime, assistant, callIds, context) {
+@@ -340,8 +582,8 @@ async function readCalls(runtime, assistant, callIds, context) {
      return callIds.flatMap((id) => calls.filter((call) => call.id === id).slice(0, 1));
  }
  /** A tool task for call `callId`, owned by the generation; `unoffered` for a call to a tool its request did not offer. */
@@ -727,7 +852,65 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
  }
  /**
   * Which threshold compaction preparation starts before its request (spec §8.3): `blocking` above
-@@ -500,9 +684,8 @@ async function failNothingToAnswer(runtime, context) {
+@@ -389,16 +631,18 @@ async function failModelError(runtime, text, context) {
+  * `settings.retry` (spec §8.3). The committed partial becomes an aborted entry; the next attempt follows the backoff, a
+  * poll's by polling its deferred response again, or, with no retry left, the run ends `interrupted`.
+  */
+-async function interrupted(runtime, checkpoint, context) {
++async function interrupted(runtime, checkpoint, context, retryStarted = false) {
+     const { attempt, compacted } = checkpoint;
+     const policy = runtime.settings.retry;
+-    const retry = policy.enabled && attempt <= policy.maxRetries;
++    const retry = !retryStarted && policy.enabled && attempt <= policy.maxRetries;
+     const from = runtime.now();
+     const until = retry ? from + retryDelayMs(policy, attempt) : 0;
+     const polled = checkpoint.phase === "poll" ? checkpoint : undefined;
+-    const text = polled === undefined
+-        ? `The host stopped while the model was answering, on attempt ${attempt}`
+-        : `The host stopped while the deferred answer was fetched, on attempt ${attempt}`;
++    const text = retryStarted
++        ? "The host stopped while a stalled model request was being retried"
++        : polled === undefined
++            ? `The host stopped while the model was answering, on attempt ${attempt}`
++            : `The host stopped while the deferred answer was fetched, on attempt ${attempt}`;
+     // A run that ends does not leave the provider's job running.
+     if (!retry && polled !== undefined)
+         await cancelDeferred(runtime, polled, context);
+@@ -406,9 +650,16 @@ async function interrupted(runtime, checkpoint, context) {
+         // Read before the first table write; only a failure uses it.
+         const failure = retry ? undefined : await prepareFailure(tx, runtime);
+         const live = await tx.doc(LiveDoc, runtime.conversationId);
++        const carriedStallAttempt = polled === undefined
++            ? Math.max(checkpoint.stallAttempt ?? 1, live.generation?.stallAttempt ?? 1, live.generation?.stallRetry?.attempt ?? 1)
++            : 1;
+         await convertPartial(tx, live, runtime.conversationId);
+         if (failure === undefined) {
+-            live.generation = { attempt, retry: { from, at: until, error: text } };
++            live.generation = {
++                attempt,
++                ...(carriedStallAttempt > 1 ? { stallAttempt: carriedStallAttempt } : {}),
++                retry: { from, at: until, error: text },
++            };
+             const poll = polled === undefined
+                 ? {}
+                 : {
+@@ -419,7 +670,14 @@ async function interrupted(runtime, checkpoint, context) {
+                         handle: polled.handle,
+                     },
+                 };
+-            const next = { phase: "retry", attempt, ...(compacted === undefined ? {} : { compacted }), until, ...poll };
++            const next = {
++                phase: "retry",
++                attempt,
++                ...(compacted === undefined ? {} : { compacted }),
++                ...(carriedStallAttempt > 1 ? { stallAttempt: carriedStallAttempt } : {}),
++                until,
++                ...poll,
++            };
+             return { status: "sleeping", checkpoint: next, until };
+         }
+         await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "interrupted", detail: text });
+@@ -500,9 +758,8 @@ async function failNothingToAnswer(runtime, context) {
          return { status: "terminal", outcome: { status: "failed", error } };
      }, context);
  }
@@ -738,7 +921,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
      if (policy !== "continue")
          return { policy };
      return { policy, boundary: await prepareBoundary(tx, runtime.conversationId, settings) };
-@@ -533,6 +716,74 @@ export async function convertPartial(tx, live, conversationId) {
+@@ -533,6 +790,104 @@ export async function convertPartial(tx, live, conversationId) {
      const message = copyJson(partial);
      await appendAssistant(tx, conversationId, { ...message, stopReason: "aborted" });
  }
@@ -791,6 +974,36 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
 +    }
 +}
 +
++function isModelStreamStall(message) {
++    return message?.stopReason === "error" && message.rawStopReason === "model_stream_stalled";
++}
++function stallAttemptLimit(limit) {
++    return typeof limit === "number" && limit >= 1 ? Math.floor(limit) : DEFAULT_STALL_MAX_ATTEMPTS;
++}
++async function waitForStallRetry(runtime, configuredDelayMs) {
++    const delayMs = configuredDelayMs !== undefined
++        ? Math.max(0, configuredDelayMs)
++        : 500 + Math.floor(Math.random() * 500);
++    runtime.signal.throwIfAborted();
++    if (delayMs === 0)
++        return;
++    await new Promise((resolve, reject) => {
++        let cancel;
++        const onAbort = () => {
++            cancel?.();
++            reject(runtime.signal.reason ?? new Error("Aborted"));
++        };
++        if (runtime.signal.aborted) {
++            onAbort();
++            return;
++        }
++        cancel = runtime.setTimer(() => {
++            runtime.signal.removeEventListener("abort", onAbort);
++            resolve();
++        }, delayMs);
++        runtime.signal.addEventListener("abort", onAbort, { once: true });
++    });
++}
 +async function settleStall(runtime, model, detail, context, message) {
 +    const { conversationId } = runtime;
 +    await runtime.commit(async (tx) => {
@@ -813,7 +1026,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
  /** The `beforeProviderRequest` replacement chain over one provider request body. */
  async function providerPayload(runtime, model, payload, context) {
      let current = payload;
-@@ -550,7 +801,7 @@ async function providerPayload(runtime, model, payload, context) {
+@@ -550,7 +905,7 @@ async function providerPayload(runtime, model, payload, context) {
   * thinking grew by and applies the argument changes since the last one (`PartialChanges`), so its cost follows the new
   * text, not the strings' length.
   */
@@ -822,7 +1035,15 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
      const interval = runtime.settings.progress.partialIntervalMs;
      let pending;
      let timer;
-@@ -593,7 +844,9 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+@@ -572,6 +927,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+                 await runtime.commit(async (tx) => {
+                     const live = await tx.doc(LiveDoc, runtime.conversationId);
+                     live.generation ??= { attempt };
++                    delete live.generation.stallRetry;
+                     changes.commit(live.generation, message, taken);
+                     return undefined;
+                 }, context, PROGRESS_COMMIT);
+@@ -593,7 +949,9 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
          });
      };
      try {
@@ -832,7 +1053,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
          for await (const event of events) {
              // A partial without content, such as pi-ai's opening `start` event, shows nothing; a deferred response
              // never gets past it, so it never leaves a partial.
-@@ -604,6 +857,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+@@ -604,6 +962,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
              if (timer === undefined && inFlight === undefined)
                  timer = runtime.setTimer(flush, interval);
          }
@@ -840,7 +1061,16 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
          return await events.result();
      }
      finally {
-@@ -873,10 +1127,10 @@ function prepareHookTasks(runtime, requests, prepared) {
+@@ -672,6 +1031,8 @@ async function classify(runtime, request, message, context) {
+     const policy = settings.retry;
+     // An overflow is never retried: only a compaction can make the next request fit.
+     const retry = message.stopReason === "error" &&
++        message.rawStopReason !== "refusal" &&
++        message.rawStopReason !== "model_stream_provider_error" &&
+         !overflow &&
+         isRetryableAssistantError(message) &&
+         policy.enabled &&
+@@ -873,10 +1234,10 @@ function prepareHookTasks(runtime, requests, prepared) {
          throw new AggregateError(rejected, `${rejected.length} hook task requests were rejected`);
  }
  /** Create the tasks hooks asked for, prepared by `prepareHookTasks()`, as children of the generation. */
@@ -853,7 +1083,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
      }
      return tasks;
  }
-@@ -995,7 +1249,7 @@ async function roundSlots(runtime, context) {
+@@ -995,7 +1356,7 @@ async function roundSlots(runtime, context) {
   * (`turn_limit`), end it at a queued reset, or hand it to the next generation at the `postTools` boundary, in the
   * handoff's new context when there is one (spec §8.5).
   */
@@ -862,7 +1092,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
      const conversationId = runtime.conversationId;
      const controls = new Map();
      const outcomes = await runtime.outcomes(tools, context);
-@@ -1065,7 +1319,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1065,7 +1426,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
                  delete live.nestedTools;
                  if (live.run?.taskId === runtime.taskId)
                      live.run.inputs.push(...users);
@@ -872,7 +1102,7 @@ index e456da6c6d234a6898d34e230f16862e3ea074d0..4638d09d5e5c14804ffba94d0a7090b2
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1092,8 +1347,9 @@ export async function startRun(tx, conversationId, live, run, options) {
+@@ -1092,8 +1454,9 @@ export async function startRun(tx, conversationId, live, run, options) {
          delete live.runFailure;
  }
  /** A generation owned by its conversation. */
@@ -896,6 +1126,25 @@ index 0d2d784019ed1d09e622dfe1b74571129ffe5111..cdba4f64de015e9b034f893791902ccf
              agent: (id, snapshot, callContext) => this.resolveAgent(id, snapshot, callContext),
              settings,
              env: (id, callContext) => this.buildEnv(id, callContext),
+diff --git a/dist/harness/live.d.ts b/dist/harness/live.d.ts
+index d83366f55c0b6397528b3291b52d73b4c5928323..e5120e1538375b39a3976e9b4564861c4d9f2660 100644
+--- a/dist/harness/live.d.ts
++++ b/dist/harness/live.d.ts
+@@ -159,6 +159,14 @@ export type LiveState = {
+             at: number;
+             error: string;
+         };
++        /** Current stall-retry attempt number preserved across host restarts. */
++        stallAttempt?: number;
++        stallRetryStarted?: true;
++        /** Active retry attempt after a stalled model stream. */
++        stallRetry?: {
++            attempt: number;
++            maxAttempts: number;
++        };
+         /** Provider-side deferred response being polled. */
+         deferred?: {
+             pollAt: number;
 diff --git a/dist/harness/scheduler.d.ts b/dist/harness/scheduler.d.ts
 index 5881fa888ef51eec3c39e20bf75dbf30bafda05c..1ac19e14cfaf2b2e085404c1947dcebc7c2c05cd 100644
 --- a/dist/harness/scheduler.d.ts
@@ -1067,7 +1316,7 @@ index 9851ba7bee013b2edc3e0f6c3f8e166db36be9c7..27e71ef4b596d7c5cf926b0db3867c1d
          structured: structured ? true : undefined,
          isError: result.isError ?? false,
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index 3f8cb4c526574682416f8b6593a5836deb78d374..9dc0c38e04de9539695b8a595b43eff01b152f70 100644
+index 3f8cb4c526574682416f8b6593a5836deb78d374..c36168d3dff5e5b2fc945b256450520b1d2b9b88 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -15,6 +15,77 @@ export type ModelRef = {
@@ -1171,7 +1420,18 @@ index 3f8cb4c526574682416f8b6593a5836deb78d374..9dc0c38e04de9539695b8a595b43eff0
      /** Default: the settings' `toolExecution`. One sequential call makes its whole round sequential. */
      readonly executionMode?: ToolExecutionMode;
      /**
-@@ -752,6 +826,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
+@@ -608,6 +682,10 @@ export type ConversationCreateOptions = {
+ export type ConversationStreamOptions = {
+     transport?: Transport;
+     timeoutMs?: number;
++    /** Maximum total attempts when a model stream stalls without provider progress. */
++    stallMaxAttempts?: number;
++    /** Optional fixed delay in ms between stalled stream retries (defaults to modest jitter). */
++    stallRetryDelayMs?: number;
+     /** WebSocket connection/open handshake timeout; stream idleness uses `timeoutMs`. */
+     websocketConnectTimeoutMs?: number;
+     /** Custom token budgets for thinking levels on token-based providers. */
+@@ -752,6 +830,8 @@ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
       * one, called at each use, so a host can replace its model configuration without reopening the Harness.
       */
      readonly models: Models | (() => Models);
@@ -1180,7 +1440,7 @@ index 3f8cb4c526574682416f8b6593a5836deb78d374..9dc0c38e04de9539695b8a595b43eff0
      /**
       * How model requests identify the app to providers, merged field by field over `DEFAULT_HARNESS_IDENTITY`
       * (`{ attribution: PI_ATTRIBUTION }`, provider attribution to pi). It applies to every request through the Harness's
-@@ -1030,6 +1106,14 @@ export interface HookApi extends DocumentReader {
+@@ -1030,6 +1110,14 @@ export interface HookApi extends DocumentReader {
  export type HookResult<T> = T | undefined | Promise<T | undefined>;
  /** Hooks of the built-in generation task. */
  export interface GenerationHooks {
@@ -1195,7 +1455,7 @@ index 3f8cb4c526574682416f8b6593a5836deb78d374..9dc0c38e04de9539695b8a595b43eff0
      /** Before every request attempt, including recovery; the result is used for that request only. */
      beforeRequest(request: {
          readonly messages: readonly Message[];
-@@ -1150,6 +1234,14 @@ export interface ToolHooks {
+@@ -1150,6 +1238,14 @@ export interface ToolHooks {
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {

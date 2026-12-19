@@ -53,6 +53,56 @@ test("shared transcript shows a failed run and clears it on incremental state an
   }
 });
 
+test("shared transcript shows stream retry progress and clears it on incremental state and reset", async () => {
+  let session = {
+    sessionId: "main",
+    messages: [],
+    activeTools: [],
+    availableThinkingLevels: [],
+    totalMessageCount: 0,
+    streamRetry: { attempt: 2, maxAttempts: 5 },
+  } as unknown as SessionState;
+  const wrapper = mount(ChatTranscript, {
+    props: {
+      historyEntries: [],
+      tailEntries: [],
+      keptHistoryIndexes: [],
+      isStreaming: true,
+      isPinnedToBottom: true,
+      streamRetry: session.streamRetry,
+    },
+  });
+  try {
+    expect(wrapper.get('[role="status"]').text()).toBe("Retrying… 2/5");
+    session = applyServerEvent(session, {
+      type: "state",
+      state: { streamRetry: { attempt: 3, maxAttempts: 5 } } as never,
+    })!;
+    await wrapper.setProps({ streamRetry: session.streamRetry });
+    expect(wrapper.get('[role="status"]').text()).toBe("Retrying… 3/5");
+    session = applyServerEvent(session, {
+      type: "state",
+      state: { streamRetry: null } as never,
+    })!;
+    await wrapper.setProps({ streamRetry: session.streamRetry });
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    session = applyServerEvent(session, {
+      type: "reset",
+      state: { ...session, streamRetry: { attempt: 4, maxAttempts: 5 } },
+    })!;
+    await wrapper.setProps({ streamRetry: session.streamRetry });
+    expect(wrapper.get('[role="status"]').text()).toBe("Retrying… 4/5");
+    session = applyServerEvent(session, {
+      type: "reset",
+      state: { ...session, streamRetry: null },
+    })!;
+    await wrapper.setProps({ streamRetry: session.streamRetry });
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 const tools = new Map();
 const messages: UiMessage[] = [
   { id: "u", role: "user", timestamp: 1, blocks: [{ type: "text", text: "Question" }] },

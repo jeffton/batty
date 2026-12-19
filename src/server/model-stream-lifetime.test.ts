@@ -14,7 +14,10 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { Harness } from "@earendil-works/pi-durable";
 import * as presentation from "./message-presentation";
 import { loadConfig } from "./config";
-import { MODEL_STREAM_IDLE_TIMEOUT_MS } from "./model-stream-timeout";
+import {
+  MODEL_STREAM_IDLE_TIMEOUT_MS,
+  MODEL_STREAM_STALL_MAX_ATTEMPTS,
+} from "./model-stream-timeout";
 import { writeStoredOptions } from "./options";
 import { Runtime, context } from "./runtime";
 
@@ -59,11 +62,15 @@ async function withRuntime(
         const settings =
           typeof options.settings === "function" ? options.settings() : options.settings;
         expect(settings?.stream?.timeoutMs).toBe(MODEL_STREAM_IDLE_TIMEOUT_MS);
+        expect(settings?.stream?.stallMaxAttempts).toBe(MODEL_STREAM_STALL_MAX_ATTEMPTS);
         return open(
           storage,
           {
             ...options,
-            settings: { ...settings, stream: { ...settings?.stream, timeoutMs } },
+            settings: {
+              ...settings,
+              stream: { ...settings?.stream, timeoutMs, stallRetryDelayMs: 0 },
+            },
           },
           ctx,
         );
@@ -121,11 +128,12 @@ test.each(["provider", "finalization"] as const)(
       };
       if (phase === "finalization")
         vi.spyOn(presentation, "applyMessageAttachments").mockImplementationOnce(stall);
+      const stallAttempts = phase === "provider" ? MODEL_STREAM_STALL_MAX_ATTEMPTS : 1;
       provider.setResponses([
-        async () => {
+        ...Array.from({ length: stallAttempts }, () => async () => {
           if (phase === "provider") await stall();
           return call;
-        },
+        }),
         async (request) => {
           const inputs = request.messages.filter((m) => m.role === "user").map((m) => m.content);
           expect(inputs.slice(-2)).toEqual(["follow-up one", "follow-up two"]);
@@ -177,7 +185,7 @@ test.each(["provider", "finalization"] as const)(
         expect(final.pendingMessageCount).toBe(0);
         expect(final.isStreaming).toBe(false);
         expect(await runtime.orchestration.listRunning()).toHaveLength(0);
-        expect(provider.state.callCount).toBe(2);
+        expect(provider.state.callCount).toBe(stallAttempts + 1);
       } finally {
         release.resolve();
         conclude.resolve();
@@ -254,7 +262,7 @@ test.skipIf(process.platform === "win32")(
       expect(bashSeconds * 1000).toBeGreaterThan(deadlineMs);
       provider.setResponses([
         (_request, options) => {
-          expect(options?.timeoutMs).toBe(deadlineMs);
+          expect(options?.timeoutMs).toBeUndefined();
           signal = options?.signal;
           startedAt = performance.now();
           return tool("bash", { command: `sleep ${bashSeconds} && printf shell-finished` });

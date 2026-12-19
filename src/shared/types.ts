@@ -360,6 +360,8 @@ export interface SessionState {
   availableThinkingLevels: string[];
   isStreaming: boolean;
   isCompacting?: boolean;
+  /** Present while retrying a stalled model stream; null clears it in incremental state events. */
+  streamRetry?: { attempt: number; maxAttempts: number } | null;
   /** Null clears a previous failed run in incremental state events. */
   runFailure?: string | null;
   rewoundRanges?: readonly { after: number; through: number }[];

@@ -420,6 +420,66 @@
               ],
             })),
           };
+        if (detail === "stream-retry-partial") {
+          session.value = {
+            id: "stream-retry",
+            sessionId: "stream-retry",
+            availableThinkingLevels: ["off"],
+            streamId: "stream-retry",
+            revision: 1,
+            totalMessageCount: 1,
+            messages: [{ ...user, id: "sr-u1", blocks: [{ type: "text", text: "Check status" }] }],
+            activeAssistant: {
+              id: "sr-active",
+              role: "assistant",
+              timestamp: 2,
+              turnPhase: "final",
+              blocks: [{ type: "text", text: "Abandoned partial draft" }],
+            },
+            activeTools: [],
+            isStreaming: true,
+            streamRetry: null,
+          };
+        }
+        if (detail === "stream-retry-2") {
+          session.value = applyServerEvent(session.value, {
+            type: "state",
+            streamId: "stream-retry",
+            revision: 2,
+            state: { isStreaming: true, streamRetry: { attempt: 2, maxAttempts: 5 } },
+          });
+          session.value = applyServerEvent(session.value, {
+            type: "assistant",
+            streamId: "stream-retry",
+            revision: 3,
+            assistant: undefined,
+          });
+        }
+        if (detail === "stream-retry-recovered") {
+          session.value = applyServerEvent(session.value, {
+            type: "reset",
+            streamId: "stream-retry",
+            revision: 4,
+            state: {
+              ...session.value,
+              revision: 4,
+              isStreaming: false,
+              streamRetry: null,
+              activeAssistant: undefined,
+              totalMessageCount: 2,
+              messages: [
+                ...session.value.messages,
+                {
+                  id: "sr-a1",
+                  role: "assistant",
+                  timestamp: 3,
+                  turnPhase: "final",
+                  blocks: [{ type: "text", text: "Clean reply after retry" }],
+                },
+              ],
+            },
+          });
+        }
         if (detail === "append")
           session.value = {
             ...session.value,

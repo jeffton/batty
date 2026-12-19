@@ -18,6 +18,10 @@ Remove these hunks when the SDK offers equivalent hooks. The two-crash SQLite fi
 
 Pi records one replay policy per tool. Batty selects it after argument validation: browser opens and plain reads can resume, but a click with an unknown outcome must not repeat. The scheduler checks both the saved and current policy. Remove this hook when Pi supports argument-dependent replay.
 
+## pi-durable 1.10.0: model stream idle watchdog and stall retries
+
+Main `openai-codex` requests enforce the 30-second idle deadline across request preparation and response finalization, fencing late tool admission on the Session line and releasing main's FIFO queue on stall. Across main, workers and cron, when a model stream ends with `rawStopReason === "model_stream_stalled"`, `GenerationTask` clears the abandoned attempt's live partial, records `live.generation.stallAttempt` and `live.generation.stallRetry` (carrying `stallAttempt` across host-restart recovery checkpoints), and retries that same model invocation up to `stream.stallMaxAttempts` (default 5) total attempts without replaying in-process `beforeRequest` hooks or completed tools. A restart can resume a retry that had not been dispatched. An already-dispatched retry ends as interrupted rather than resending a request whose outcome is unknown. Non-stall errors, refusals and user aborts exit the stall-retry loop immediately. Remove these hunks when upstream provides equivalent stall-watchdog retry and main-FIFO release hooks.
+
 ## pi-durable 1.10.0: recent-work retention and context estimation
 
 `selectCut` counts user, assistant and tool-result tokens toward `keepRecentTokens`, excluding system instructions and tool schemas. These form the replayed baseline, not recent conversation work.

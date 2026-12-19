@@ -120,7 +120,7 @@ export async function runAntigravityTurn(
 ): Promise<AntigravityTurnResult> {
   options.signal?.throwIfAborted();
   const input = antigravityInput(options.prompt, options.sessionId);
-  const workspace = await createAntigravityWorkspace(options.workspaceRoot, input.steps);
+  const workspace = await createAntigravityWorkspace(options.workspaceRoot, input.pages);
   try {
     options.signal?.throwIfAborted();
     return await runInWorkspace(options, workspace.cwd, input);

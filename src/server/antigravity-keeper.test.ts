@@ -72,7 +72,8 @@ async function raceInput() {
     const line = JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
     return process.stdout.write((line + "\\n").repeat(2));
   }
-  echo(boundaryMode === "race-bad" ? steps[0].userMessage : steps[1].userMessage);
+  if (boundaryMode === "race-bad") echo(steps[0].userMessage);
+  else for (const step of steps.slice(1)) echo(step.userMessage);
   const response = (await Promise.all(calls)).find((res) => res !== duplicate);
   text((await response.json()).result.content[0].text);
   reply(promptId, { stopReason: "end_turn" });
@@ -121,10 +122,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       deadline = boundaryMode === "deadline";
       cancelWhen = deadline || params.prompt[0].text === "cancel" ? params.prompt[1].text : undefined;
       parallel = deadline || params.prompt[0].text === "parallel";
-      if (existsSync(".agents/agents/batty-mcp/steps.json")) {
-        steps = JSON.parse(readFileSync(".agents/agents/batty-mcp/steps.json", "utf8")).injectSteps;
-        assert.equal(steps.length, 2);
+      const cwd = ".agents/agents/batty-mcp";
+      if (existsSync(cwd + "/hooks.json")) {
+        const { execSync } = require("node:child_process");
+        const hook = JSON.parse(readFileSync(cwd + "/hooks.json", "utf8"))["batty-input"];
+        steps = hook.SessionStart.flatMap(({ command }) =>
+          JSON.parse(execSync(command, { cwd, encoding: "utf8", maxBuffer: 1_048_576 })).injectSteps);
         boundaryMode = steps[0].userMessage.trimEnd();
+        assert.equal(steps.length, boundaryMode === "race-paged" ? 7 : 2);
         echo(steps[0].userMessage);
       } else text(String(process.pid));
       send({ id: "native", method: "session/request_permission", params: {
@@ -211,6 +216,12 @@ async function withKeeper(
   const request: KeeperRequest = {
     prompt: [
       { type: "text", text: mode.startsWith("race-") ? mode.padEnd(191_870) : mode },
+      ...(mode === "race-paged"
+        ? Array.from({ length: 5 }, (_, id) => ({
+            type: "text" as const,
+            text: String(id).repeat(191_870),
+          }))
+        : []),
       { type: "text", text: join(directory, "fixture-cancel") },
     ],
     executable,
@@ -272,10 +283,10 @@ test.skipIf(process.platform === "win32")(
     }),
 );
 
-test.skipIf(process.platform === "win32")(
-  "holds early MCP calls until the last ACP input echo",
-  () =>
-    withKeeper("race-ok", async ({ events, reply, readReceipt }) => {
+test.skipIf(process.platform === "win32").each(["race-ok", "race-paged"])(
+  "holds early MCP calls until the last ACP input echo (%s)",
+  (mode) =>
+    withKeeper(mode, async ({ events, reply, readReceipt }) => {
       const next = await waitFor(async () => (await readReceipt()) ?? (await events())[0]);
       expect(next).toMatchObject({ type: "tool", id: "1", name: "fixture" });
       await reply("1", { result: { content: [{ type: "text", text: "executed once" }] } });

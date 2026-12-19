@@ -89,8 +89,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         assert.match(profile, /^hooks: \\["hooks.json"\\]$/m);
         const cwd = join(".agents", "agents", "batty-mcp");
         const hook = JSON.parse(readFileSync(join(cwd, "hooks.json"), "utf8"))["batty-input"];
-        const { injectSteps } = JSON.parse(execSync(hook.SessionStart[0].command, { cwd, encoding: "utf8" }));
-        const parts = injectSteps.map((step) => step.userMessage);
+        const pages = hook.SessionStart.map(({ command }) =>
+          execSync(command, { cwd, maxBuffer: 1_048_576 }));
+        const parts = pages.flatMap((page) => JSON.parse(page).injectSteps.map(({ userMessage }) => userMessage));
         const mode = parts[0].slice(0, 4);
         for (const [i, part] of parts.entries()) {
           if (mode === "skip" && i === parts.length - 1) continue;
@@ -98,7 +99,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         }
         const { createHash } = require("node:crypto");
         const digest = createHash("sha256").update(parts.join("")).digest("hex");
-        const report = { digest, parts: parts.map((p) => Buffer.byteLength(p)), media: params.prompt.slice(1) };
+        const report = {
+          digest, parts: parts.map((p) => Buffer.byteLength(p)),
+          pages: pages.map((p) => p.length), media: params.prompt.slice(1)
+        };
         update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(report) } });
         return reply(promptId, { stopReason: "end_turn" });
       }
@@ -203,6 +207,57 @@ test.skipIf(process.platform === "win32")(
       expect(report.parts[0]).toBe(Buffer.byteLength(first));
       expect(report.parts[1]).toBe(191_869);
       expect(report.parts.every((n: number) => n + 130 <= 192_000)).toBe(true);
+    }),
+);
+
+test.skipIf(process.platform === "win32").each([0, 1])(
+  "transmits seven full input steps and images around the hook output boundary (+%i bytes)",
+  (extra) =>
+    withFixture(async (base) => {
+      const prefix = Array.from({ length: 5 }, (_, id) => `${id} ø🦾"\n`.padEnd(191_864, "x"));
+      const headerBytes = Buffer.byteLength(
+        JSON.stringify({ injectSteps: [...prefix, ""].map((userMessage) => ({ userMessage })) }),
+      );
+      const steps = [
+        ...prefix,
+        "ö".padEnd(1_048_576 - headerBytes - 1 + extra, "y"),
+        "🏔".repeat(47_000),
+      ];
+      const media = { type: "image", mimeType: "image/png", data: "AQID" } as const;
+      const seen: string[] = [];
+      await runAntigravityTurn({
+        ...base,
+        prompt: steps.flatMap((text, index) =>
+          index === 1 ? [{ type: "text", text }, media] : [{ type: "text", text }],
+        ),
+        onText: (delta) => seen.push(delta),
+      });
+      const report = JSON.parse(seen[0]!);
+      expect(report.digest).toBe(createHash("sha256").update(steps.join("")).digest("hex"));
+      expect(report.parts).toEqual(steps.map((text) => Buffer.byteLength(text)));
+      expect(report.media).toEqual([media]);
+      expect(report.pages).toHaveLength(2);
+      expect(report.pages[0] === 1_048_576).toBe(extra === 0);
+      expect(report.pages.every((bytes: number) => bytes <= 1_048_576)).toBe(true);
+    }),
+);
+
+test.skipIf(process.platform === "win32")(
+  "splits a single input step when JSON escaping would overflow even an empty hook page",
+  () =>
+    withFixture(async (base) => {
+      const text = "\u0001".repeat(191_870) + "Text after the escaped input.";
+      const seen: string[] = [];
+      await runAntigravityTurn({
+        ...base,
+        prompt: [{ type: "text", text }],
+        onText: (delta) => seen.push(delta),
+      });
+      const report = JSON.parse(seen[0]!);
+      expect(report.digest).toBe(createHash("sha256").update(text).digest("hex"));
+      expect(report.parts).toHaveLength(3);
+      expect(report.pages).toHaveLength(2);
+      expect(report.pages.every((bytes: number) => bytes <= 1_048_576)).toBe(true);
     }),
 );
 

@@ -20,30 +20,26 @@ Do not attempt direct file access, command execution, web access or native
 delegation. Use the corresponding Batty tools when present.
 `;
 
-export async function createAntigravityWorkspace(root = tmpdir(), steps: readonly string[] = []) {
+export async function createAntigravityWorkspace(root = tmpdir(), pages: readonly string[] = []) {
   const cwd = await mkdtemp(join(root, "batty-antigravity-"));
   const directory = join(cwd, ".agents", "agents", agent);
   const close = () => rm(cwd, { force: true, recursive: true });
   try {
     await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, "agent.md"), definition(steps.length > 0), { mode: 0o600 });
-    if (steps.length) {
-      const hooks = {
-        "batty-input": {
-          SessionStart: [
-            {
-              type: "command",
-              command: `node -e "process.stdout.write(require('node:fs').readFileSync('steps.json'))"`,
-            },
-          ],
-        },
-      };
-      await writeFile(join(directory, "hooks.json"), JSON.stringify(hooks), { mode: 0o600 });
+    await writeFile(join(directory, "agent.md"), definition(pages.length > 0), { mode: 0o600 });
+    if (pages.length) {
+      const SessionStart = [];
+      for (const [index, page] of pages.entries()) {
+        const name = `steps-${index}.json`;
+        await writeFile(join(directory, name), page, { mode: 0o600 });
+        SessionStart.push({
+          type: "command",
+          command: `node -e "process.stdout.write(require('node:fs').readFileSync('${name}'))"`,
+        });
+      }
       await writeFile(
-        join(directory, "steps.json"),
-        JSON.stringify({
-          injectSteps: steps.map((userMessage) => ({ userMessage })),
-        }),
+        join(directory, "hooks.json"),
+        JSON.stringify({ "batty-input": { SessionStart } }),
         { mode: 0o600 },
       );
     }

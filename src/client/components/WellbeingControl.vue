@@ -140,11 +140,7 @@ async function change(command: WellbeingCommand) {
         @click="change({ action: 'notifications', enabled: !enabled })"
       >
         <Bell />
-        <span
-          >Notifications<small v-if="store.wellbeing?.queued"
-            >{{ store.wellbeing.queued }} waiting</small
-          ></span
-        >
+        <span>Notifications</span>
         <span class="switch" />
       </button>
       <p v-if="denied && enabled" class="notice">Notifications are blocked in this browser.</p>

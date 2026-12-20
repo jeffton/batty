@@ -44,7 +44,7 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
     breakUntil: 0,
     nudgeUntil: Date.now() + 600000,
     notificationsEnabled: true,
-    queued: 0,
+    queued: 7,
     workingHours: {
       timeZone: "Europe/Stockholm",
       days: [1, 2, 3, 4, 5],
@@ -92,6 +92,9 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
     await trigger.click();
     const menu = page.getByRole("dialog", { name: "Wellbeing" });
     expect(await menu.innerText()).not.toContain("All devices");
+    const notifications = menu.getByRole("switch", { name: "Notifications on all devices" });
+    expect(await notifications.innerText()).toBe("Notifications");
+    expect(await notifications.isChecked()).toBe(true);
     await menu.getByRole("button", { name: /Working hours/ }).click();
     expect(await menu.innerText()).not.toContain("Time zone");
     expect(await menu.getByRole("switch", { name: "Use working hours" }).isChecked()).toBe(true);

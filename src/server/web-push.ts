@@ -151,6 +151,20 @@ function isInvalidSubscriptionError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("Unsupported characters set");
 }
 
+function isFcmKeyMismatch(endpoint: string, error: unknown): boolean {
+  return (
+    new URL(endpoint).hostname === "fcm.googleapis.com" &&
+    !!error &&
+    typeof error === "object" &&
+    "statusCode" in error &&
+    error.statusCode === 403 &&
+    "body" in error &&
+    typeof error.body === "string" &&
+    error.body.trim() ===
+      "the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions."
+  );
+}
+
 export class WebPushService {
   readonly foreground = new PushForeground();
   readonly wellbeing: Wellbeing;
@@ -332,7 +346,14 @@ export class WebPushService {
           typeof error === "object" && error && "statusCode" in error
             ? Number(error.statusCode)
             : undefined;
-        if (statusCode === 404 || statusCode === 410 || isInvalidSubscriptionError(error)) {
+        const keyMismatch = isFcmKeyMismatch(subscription.endpoint, error);
+        if (
+          statusCode === 404 ||
+          statusCode === 410 ||
+          isInvalidSubscriptionError(error) ||
+          keyMismatch
+        ) {
+          if (keyMismatch) console.warn("Retiring FCM push subscription: VAPID key mismatch");
           staleSubscriptions.set(subscription.endpoint, subscription);
         } else throw error;
       }

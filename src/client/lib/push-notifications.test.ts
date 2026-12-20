@@ -84,10 +84,7 @@ function installPushCapableBrowser(permission: NotificationPermission = "default
 beforeEach(() => {
   delete window.__BATTY_BASE_URL__;
   vi.clearAllMocks();
-  mockedGetPushPublicKey.mockResolvedValue({
-    publicKey:
-      "BKagOnB4dK8vT0xW4xF6vWZL2j9x0x6g6VGQAcY1O5uN0A2qP8mRjvT1P4h4m0sFfrY6pR5dYl1xJY7f1P9b7Rk",
-  });
+  mockedGetPushPublicKey.mockResolvedValue({ publicKey: "AQID" });
   mockedSavePushSubscription.mockResolvedValue({ ok: true });
   mockedDeletePushSubscription.mockResolvedValue({ ok: true });
 });
@@ -136,6 +133,7 @@ describe("unregisterPushSubscription", () => {
     const unsubscribe = vi.fn().mockResolvedValue(true);
     browser.getSubscription.mockResolvedValue({
       endpoint: "https://push.example/device",
+      options: { applicationServerKey: Uint8Array.of(1, 2, 3).buffer },
       toJSON: () => ({ endpoint: "https://push.example/device" }),
       unsubscribe,
     });
@@ -201,6 +199,46 @@ describe("syncPushSubscription", () => {
     expect(browser.requestPermission).toHaveBeenCalledTimes(1);
     expect(browser.subscribe).toHaveBeenCalledTimes(1);
     expect(mockedSavePushSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ endpoint: "https://push.example/subscription" }),
+    );
+  });
+
+  it("reuses a browser subscription with the current VAPID key", async () => {
+    const browser = installPushCapableBrowser("granted");
+    const unsubscribe = vi.fn();
+    const endpoint = "https://push.example/device";
+    browser.getSubscription.mockResolvedValue({
+      endpoint,
+      options: { applicationServerKey: Uint8Array.of(1, 2, 3).buffer },
+      toJSON: () => ({ endpoint }),
+      unsubscribe,
+    });
+
+    await expect(syncPushSubscription(false)).resolves.toBe(true);
+    expect(mockedSavePushSubscription).toHaveBeenCalledWith({ endpoint });
+    expect(browser.subscribe).not.toHaveBeenCalled();
+    expect(mockedDeletePushSubscription).not.toHaveBeenCalled();
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("retires the old endpoint and saves a subscription made with the current key", async () => {
+    const browser = installPushCapableBrowser("granted");
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    const endpoint = "https://push.example/old";
+    browser.getSubscription.mockResolvedValue({
+      endpoint,
+      options: { applicationServerKey: Uint8Array.of(1, 2, 4).buffer },
+      unsubscribe,
+    });
+
+    await expect(syncPushSubscription(false)).resolves.toBe(true);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(mockedDeletePushSubscription).toHaveBeenCalledWith(endpoint);
+    expect(browser.subscribe).toHaveBeenCalledWith({
+      userVisibleOnly: true,
+      applicationServerKey: Uint8Array.of(1, 2, 3).buffer,
+    });
+    expect(mockedSavePushSubscription).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ endpoint: "https://push.example/subscription" }),
     );
   });

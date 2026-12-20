@@ -9,6 +9,14 @@ function decodeBase64Url(value: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+function sameKey(first: ArrayBuffer, second: ArrayBuffer): boolean {
+  const expected = new Uint8Array(second);
+  return (
+    first.byteLength === expected.length &&
+    new Uint8Array(first).every((byte, index) => byte === expected[index])
+  );
+}
+
 export function supportsWebPush(): boolean {
   return (
     "Notification" in window &&
@@ -73,13 +81,18 @@ async function syncSubscription(requestPermission: boolean): Promise<boolean> {
   }
 
   const { publicKey } = await getPushPublicKey();
-  const existingSubscription = await registration.pushManager.getSubscription();
-  const subscription =
-    existingSubscription ??
-    (await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: decodeBase64Url(publicKey),
-    }));
+  const applicationServerKey = decodeBase64Url(publicKey);
+  let subscription = await registration.pushManager.getSubscription();
+  const currentKey = subscription?.options.applicationServerKey;
+  if (subscription && currentKey && !sameKey(currentKey, applicationServerKey)) {
+    await subscription.unsubscribe();
+    await deletePushSubscription(subscription.endpoint);
+    subscription = null;
+  }
+  subscription ??= await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey,
+  });
   const subscriptionJson = subscription.toJSON();
   await savePushSubscription(subscriptionJson);
   return true;

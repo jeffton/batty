@@ -748,6 +748,71 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
       await restarted.wellbeing.close();
     });
 
+    it("retires an FCM key mismatch at opening without replaying successful devices or dropping unknown 403s", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(new Date("2026-12-20T04:59:30Z"));
+      const config = createConfig(fixture.tempDir);
+      config.workingHours = {
+        timeZone: "Europe/Stockholm",
+        days: [1, 2, 3, 4, 5, 6, 7],
+        start: "06:00",
+        end: "22:50",
+      };
+      const service = new WebPushService(config);
+      await service.initialize();
+      const revoked = "https://fcm.googleapis.com/key-mismatch";
+      const healthy = "https://web.push.apple.com/healthy";
+      const unknown = "https://fcm.googleapis.com/unknown-403";
+      for (const endpoint of [revoked, healthy, unknown])
+        await service.upsertSubscription(subscription(endpoint));
+
+      const attempts: Array<[string, string]> = [];
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const failure = vi.spyOn(console, "error").mockImplementation(() => {});
+      webPushMocks.sendNotification.mockImplementation(async ({ endpoint }, json) => {
+        attempts.push([endpoint, JSON.parse(json).body]);
+        if (endpoint === revoked)
+          throw {
+            statusCode: 403,
+            body: "the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions.\n",
+          };
+        if (endpoint === unknown) throw { statusCode: 403, body: "Forbidden" };
+      });
+
+      await service.notifyAgentCompleted(reply("first"));
+      await service.notifyAgentCompleted(reply("second"));
+      expect(attempts).toEqual([]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.waitFor(() =>
+        expect(attempts).toEqual([
+          [revoked, "first"],
+          [healthy, "first"],
+          [unknown, "first"],
+          [healthy, "second"],
+        ]),
+      );
+      await service.close();
+      expect(service.wellbeing.status().queued).toBe(2);
+      expect(await persistedEndpoints()).toEqual([unknown, healthy]);
+      expect(warning).toHaveBeenCalledOnce();
+      expect(failure).toHaveBeenCalledWith("Deferred push delivery failed (HTTP 403)");
+
+      webPushMocks.sendNotification.mockReset();
+      const restarted = new WebPushService(config);
+      await restarted.initialize();
+      await vi.waitFor(() => expect(restarted.wellbeing.status().queued).toBe(0));
+      expect(
+        webPushMocks.sendNotification.mock.calls.map(([device, json]) => [
+          device.endpoint,
+          JSON.parse(json).body,
+        ]),
+      ).toEqual([
+        [unknown, "first"],
+        [unknown, "second"],
+      ]);
+      await restarted.close();
+    });
+
     it("stops an in-flight deferred request cleanly and retains it for restart", async () => {
       const service = new WebPushService(createConfig(fixture.tempDir));
       await service.initialize();

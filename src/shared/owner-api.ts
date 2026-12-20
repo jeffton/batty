@@ -90,7 +90,7 @@ export interface OwnerInputs {
   "mcp.complete": { attemptId: string; callbackUrl: string };
   "mcp.cancel": { attemptId: string };
   "push.key": Record<string, never>;
-  "push.save": { subscription: PushSubscriptionJSON };
+  "push.save": { subscription: PushSubscriptionJSON; existingOnly: boolean };
   "push.delete": { endpoint: string };
   "push.ack": { clientId: string; challengeId: string };
   "site.catalog": Record<string, never>;
@@ -200,7 +200,7 @@ export interface OwnerOutputs {
   "mcp.complete": Ui.McpAuthAttempt;
   "mcp.cancel": Ui.McpAuthAttempt;
   "push.key": { publicKey: string };
-  "push.save": { ok: true };
+  "push.save": { ok: boolean };
   "push.delete": { ok: true };
   "push.ack": { ok: boolean };
   "site.catalog": SiteCatalog;

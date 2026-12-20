@@ -200,6 +200,7 @@ describe("syncPushSubscription", () => {
     expect(browser.subscribe).toHaveBeenCalledTimes(1);
     expect(mockedSavePushSubscription).toHaveBeenCalledWith(
       expect.objectContaining({ endpoint: "https://push.example/subscription" }),
+      false,
     );
   });
 
@@ -215,7 +216,7 @@ describe("syncPushSubscription", () => {
     });
 
     await expect(syncPushSubscription(false)).resolves.toBe(true);
-    expect(mockedSavePushSubscription).toHaveBeenCalledWith({ endpoint });
+    expect(mockedSavePushSubscription).toHaveBeenCalledWith({ endpoint }, true);
     expect(browser.subscribe).not.toHaveBeenCalled();
     expect(mockedDeletePushSubscription).not.toHaveBeenCalled();
     expect(unsubscribe).not.toHaveBeenCalled();
@@ -240,7 +241,30 @@ describe("syncPushSubscription", () => {
     });
     expect(mockedSavePushSubscription).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ endpoint: "https://push.example/subscription" }),
+      false,
     );
+  });
+
+  it("replaces a retired subscription even if its key still matches, without prompting", async () => {
+    const browser = installPushCapableBrowser("granted");
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    const endpoint = "https://push.example/retired";
+    browser.getSubscription.mockResolvedValue({
+      endpoint,
+      options: { applicationServerKey: Uint8Array.of(1, 2, 3).buffer },
+      toJSON: () => ({ endpoint }),
+      unsubscribe,
+    });
+    mockedSavePushSubscription.mockResolvedValueOnce({ ok: false });
+
+    await expect(syncPushSubscription(false)).resolves.toBe(true);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(browser.subscribe).toHaveBeenCalledOnce();
+    expect(browser.requestPermission).not.toHaveBeenCalled();
+    expect(mockedSavePushSubscription.mock.calls).toEqual([
+      [{ endpoint }, true],
+      [expect.objectContaining({ endpoint: "https://push.example/subscription" }), false],
+    ]);
   });
 
   it("removes the server subscription when permission is not granted", async () => {

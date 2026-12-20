@@ -151,20 +151,6 @@ function isInvalidSubscriptionError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("Unsupported characters set");
 }
 
-function isFcmKeyMismatch(endpoint: string, error: unknown): boolean {
-  return (
-    new URL(endpoint).hostname === "fcm.googleapis.com" &&
-    !!error &&
-    typeof error === "object" &&
-    "statusCode" in error &&
-    error.statusCode === 403 &&
-    "body" in error &&
-    typeof error.body === "string" &&
-    error.body.trim() ===
-      "the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions."
-  );
-}
-
 export class WebPushService {
   readonly foreground = new PushForeground();
   readonly wellbeing: Wellbeing;
@@ -226,11 +212,20 @@ export class WebPushService {
     return this.vapidKeys.publicKey;
   }
 
-  async upsertSubscription(subscription: PushSubscriptionJSON): Promise<void> {
+  async upsertSubscription(subscription: PushSubscriptionJSON, existingOnly = false) {
     const next = toStoredPushSubscription(subscription);
-    await this.serializeSubscriptions(async () => {
+    return this.serializeSubscriptions(async () => {
       const existing = await this.readSubscriptions();
       const previous = existing.find((candidate) => candidate.endpoint === next.endpoint);
+      if (existingOnly) {
+        if (!previous) return false;
+        if (
+          previous.keys.p256dh === next.keys.p256dh &&
+          previous.keys.auth === next.keys.auth &&
+          previous.expirationTime === next.expirationTime
+        )
+          return true;
+      }
       const merged: StoredPushSubscription = previous
         ? {
             ...next,
@@ -244,6 +239,7 @@ export class WebPushService {
         merged,
       ];
       await this.writeSubscriptions(subscriptions);
+      return true;
     });
   }
 
@@ -346,14 +342,13 @@ export class WebPushService {
           typeof error === "object" && error && "statusCode" in error
             ? Number(error.statusCode)
             : undefined;
-        const keyMismatch = isFcmKeyMismatch(subscription.endpoint, error);
         if (
+          statusCode === 403 ||
           statusCode === 404 ||
           statusCode === 410 ||
-          isInvalidSubscriptionError(error) ||
-          keyMismatch
+          isInvalidSubscriptionError(error)
         ) {
-          if (keyMismatch) console.warn("Retiring FCM push subscription: VAPID key mismatch");
+          if (statusCode === 403) console.warn("Retiring push subscription (HTTP 403)");
           staleSubscriptions.set(subscription.endpoint, subscription);
         } else throw error;
       }

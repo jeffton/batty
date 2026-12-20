@@ -378,9 +378,9 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   });
   add("mcp.cancel", ({ attemptId }) => mcp.cancelAuth(attemptId));
   add("push.key", () => ({ publicKey: webPush.getPublicKey() }));
-  add("push.save", async ({ subscription }) => {
-    await webPush.upsertSubscription(subscription);
-    return { ok: true as const };
+  add("push.save", async ({ subscription, existingOnly }) => {
+    if (typeof existingOnly !== "boolean") badInput("Expected existingOnly to be a boolean");
+    return { ok: await webPush.upsertSubscription(subscription, existingOnly) };
   });
   add("push.delete", async ({ endpoint }) => {
     await webPush.removeSubscription(endpoint);

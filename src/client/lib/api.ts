@@ -184,8 +184,8 @@ export function setSitePublic(siteId: string, isPublic: boolean) {
 export function getPushPublicKey() {
   return query("push.key", {});
 }
-export function savePushSubscription(subscription: PushSubscriptionJSON) {
-  return value("push.save", { subscription });
+export function savePushSubscription(subscription: PushSubscriptionJSON, existingOnly: boolean) {
+  return value("push.save", { subscription, existingOnly });
 }
 export function deletePushSubscription(endpoint: string) {
   return value("push.delete", { endpoint });

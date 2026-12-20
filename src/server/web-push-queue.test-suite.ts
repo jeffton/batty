@@ -748,7 +748,7 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
       await restarted.wellbeing.close();
     });
 
-    it("retires an FCM key mismatch at opening without replaying successful devices or dropping unknown 403s", async () => {
+    it("retires 403 subscriptions at opening and preserves transient deliveries across restart", async () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       vi.setSystemTime(new Date("2026-12-20T04:59:30Z"));
       const config = createConfig(fixture.tempDir);
@@ -760,10 +760,10 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
       };
       const service = new WebPushService(config);
       await service.initialize();
-      const revoked = "https://fcm.googleapis.com/key-mismatch";
+      const revoked = "https://fcm.googleapis.com/revoked";
       const healthy = "https://web.push.apple.com/healthy";
-      const unknown = "https://fcm.googleapis.com/unknown-403";
-      for (const endpoint of [revoked, healthy, unknown])
+      const temporary = "https://fcm.googleapis.com/unavailable";
+      for (const endpoint of [revoked, healthy, temporary])
         await service.upsertSubscription(subscription(endpoint));
 
       const attempts: Array<[string, string]> = [];
@@ -771,12 +771,8 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
       const failure = vi.spyOn(console, "error").mockImplementation(() => {});
       webPushMocks.sendNotification.mockImplementation(async ({ endpoint }, json) => {
         attempts.push([endpoint, JSON.parse(json).body]);
-        if (endpoint === revoked)
-          throw {
-            statusCode: 403,
-            body: "the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions.\n",
-          };
-        if (endpoint === unknown) throw { statusCode: 403, body: "Forbidden" };
+        if (endpoint === revoked) throw { statusCode: 403, body: "Forbidden" };
+        if (endpoint === temporary) throw { statusCode: 503 };
       });
 
       await service.notifyAgentCompleted(reply("first"));
@@ -787,19 +783,23 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
         expect(attempts).toEqual([
           [revoked, "first"],
           [healthy, "first"],
-          [unknown, "first"],
+          [temporary, "first"],
           [healthy, "second"],
         ]),
       );
       await service.close();
       expect(service.wellbeing.status().queued).toBe(2);
-      expect(await persistedEndpoints()).toEqual([unknown, healthy]);
-      expect(warning).toHaveBeenCalledOnce();
-      expect(failure).toHaveBeenCalledWith("Deferred push delivery failed (HTTP 403)");
+      expect(await persistedEndpoints()).toEqual([temporary, healthy]);
+      expect(warning).toHaveBeenCalledExactlyOnceWith("Retiring push subscription (HTTP 403)");
+      expect(failure).toHaveBeenCalledWith("Deferred push delivery failed (HTTP 503)");
 
       webPushMocks.sendNotification.mockReset();
       const restarted = new WebPushService(config);
       await restarted.initialize();
+      expect(await restarted.upsertSubscription(subscription(revoked), true)).toBe(false);
+      expect(await restarted.upsertSubscription(subscription(healthy), true)).toBe(true);
+      const replacement = "https://fcm.googleapis.com/replacement";
+      expect(await restarted.upsertSubscription(subscription(replacement))).toBe(true);
       await vi.waitFor(() => expect(restarted.wellbeing.status().queued).toBe(0));
       expect(
         webPushMocks.sendNotification.mock.calls.map(([device, json]) => [
@@ -807,9 +807,10 @@ export function testDeferredDelivery(fixture: ReturnType<typeof useWebPushFixtur
           JSON.parse(json).body,
         ]),
       ).toEqual([
-        [unknown, "first"],
-        [unknown, "second"],
+        [temporary, "first"],
+        [temporary, "second"],
       ]);
+      expect(await persistedEndpoints()).toEqual([replacement, temporary, healthy]);
       await restarted.close();
     });
 

@@ -82,18 +82,18 @@ async function syncSubscription(requestPermission: boolean): Promise<boolean> {
 
   const { publicKey } = await getPushPublicKey();
   const applicationServerKey = decodeBase64Url(publicKey);
-  let subscription = await registration.pushManager.getSubscription();
-  const currentKey = subscription?.options.applicationServerKey;
-  if (subscription && currentKey && !sameKey(currentKey, applicationServerKey)) {
-    await subscription.unsubscribe();
-    await deletePushSubscription(subscription.endpoint);
-    subscription = null;
+  const existing = await registration.pushManager.getSubscription();
+  if (existing) {
+    const currentKey = existing.options.applicationServerKey;
+    const mismatched = currentKey && !sameKey(currentKey, applicationServerKey);
+    if (!mismatched && (await savePushSubscription(existing.toJSON(), true)).ok) return true;
+    await existing.unsubscribe();
+    if (mismatched) await deletePushSubscription(existing.endpoint);
   }
-  subscription ??= await registration.pushManager.subscribe({
+  const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey,
   });
-  const subscriptionJson = subscription.toJSON();
-  await savePushSubscription(subscriptionJson);
-  return true;
+  const { ok } = await savePushSubscription(subscription.toJSON(), false);
+  return ok;
 }

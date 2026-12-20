@@ -128,6 +128,96 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
   }
 });
 
+test.each(
+  [320, 390, 1100].flatMap((width) =>
+    (["light", "dark"] as const).map((colorScheme) => ({ width, colorScheme })),
+  ),
+)(
+  "break reminder points to Wellbeing at $width px ($colorScheme)",
+  async ({ width, colorScheme }) => {
+    const wrapped = width === 390;
+    const page = await browser.newPage({
+      viewport: { width, height: 800 },
+      colorScheme,
+      reducedMotion: "reduce",
+      hasTouch: width < 400,
+    });
+    const commands: WellbeingCommand[] = [];
+    const now = new Date("2026-11-16T15:00:00Z");
+    try {
+      await fixtureOperation(server, page, "settings.wellbeing", (input) => {
+        commands.push(input as WellbeingCommand);
+        return {
+          value: {
+            serverNow: now.getTime(),
+            revision: 2,
+            breakUntil: now.getTime() + 300_000,
+            nudgeUntil: 0,
+            notificationsEnabled: true,
+            queued: 0,
+          } satisfies WellbeingStatus,
+        };
+      });
+      await page.clock.setFixedTime(now);
+      await page.goto(url);
+      const header = page.locator("header.header");
+      if (wrapped) await page.addStyleTag({ content: ".header { width: 330px; }" });
+      const bubble = header.locator(".bubble");
+      const trigger = header.getByRole("button", { name: "Wellbeing", exact: true });
+      const action = bubble.getByRole("button", { name: "Take a 5 minute break" });
+      await action.waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      if (process.env.BATTY_NUDGE_SCREENSHOTS) {
+        if (width === 1100) await action.hover();
+        await header.screenshot({
+          path: `${process.env.BATTY_NUDGE_SCREENSHOTS}/${process.env.BATTY_WEBKIT_BINARY ? "webkit" : "chromium"}-${width}-${colorScheme}.png`,
+        });
+      }
+
+      const pointer = await bubble.evaluate((element) => {
+        const bubble = element.getBoundingClientRect();
+        const tail = getComputedStyle(element, "::before");
+        const base = bubble.bottom - parseFloat(tail.bottom);
+        return {
+          center: bubble.right - parseFloat(tail.right) - parseFloat(tail.width) / 2,
+          top: base - parseFloat(tail.height),
+          base,
+          surface: bubble.top,
+          background: tail.backgroundColor,
+          bubbleColor: getComputedStyle(element).backgroundColor,
+        };
+      });
+      const [palm, button, first, expanded] = await Promise.all([
+        trigger.boundingBox(),
+        action.boundingBox(),
+        header.getByRole("button", { name: "Settings" }).boundingBox(),
+        header.boundingBox(),
+      ]);
+      expect(palm!.y > first!.y).toBe(wrapped);
+      expect(pointer.center).toBeCloseTo(palm!.x + palm!.width / 2, 0);
+      expect(pointer.top).toBeGreaterThan(palm!.y + palm!.height);
+      expect(pointer.base).toBeCloseTo(pointer.surface);
+      expect(pointer.base).toBeLessThanOrEqual(button!.y);
+      expect(pointer.background).toBe(pointer.bubbleColor);
+      expect(button!.height).toBeGreaterThanOrEqual(44);
+      const dismiss = await bubble
+        .getByRole("button", { name: "Dismiss break reminder" })
+        .boundingBox();
+      expect(dismiss!.width).toBeGreaterThanOrEqual(44);
+      expect(dismiss!.height).toBeGreaterThanOrEqual(44);
+      expect(dismiss!.x + dismiss!.width).toBeLessThanOrEqual(width);
+
+      await action.focus();
+      await action.press("Enter");
+      await page.getByRole("dialog", { name: /is taking a break/ }).waitFor();
+      expect(commands).toEqual([{ action: "start", minutes: 5 }]);
+      expect((await header.boundingBox())!.height).toBeLessThan(expanded!.height);
+    } finally {
+      await page.close();
+    }
+  },
+);
+
 test.each([320, 375, 390, 768, 1100])(
   "working hours controls fit and keep the hidden zone at %i pixels",
   async (width) => {

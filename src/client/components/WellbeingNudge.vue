@@ -52,9 +52,11 @@ async function choose(pause: boolean) {
   min-width: 0;
   display: flex;
   justify-content: flex-end;
-  padding-top: 6px;
+  padding-top: 10px;
 }
 .bubble {
+  --palm-from-end: calc(var(--button-size) * 1.5 + var(--header-gap));
+
   position: relative;
   display: flex;
   align-items: center;
@@ -63,17 +65,18 @@ async function choose(pause: boolean) {
   border-radius: 1.15rem;
   padding-left: 1rem;
   font-size: 0.95rem;
-  transform-origin: calc(100% - var(--button-size) * 1.5 - var(--header-gap)) top;
+  transform-origin: calc(100% - var(--palm-from-end)) top;
 }
 .bubble::before {
   position: absolute;
-  top: -5px;
-  right: calc(var(--button-size) * 1.5 + var(--header-gap) - 6px);
+  bottom: 100%;
+  right: calc(var(--palm-from-end) - 6px);
   content: "";
   width: 12px;
-  height: 12px;
+  height: 7px;
   background: inherit;
-  transform: rotate(45deg);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  pointer-events: none;
 }
 .bubble button {
   flex: none;

@@ -13,6 +13,7 @@ const mockedSavePushSubscription = vi.mocked(savePushSubscription);
 const mockedDeletePushSubscription = vi.mocked(deletePushSubscription);
 const originalNotification = globalThis.Notification;
 const originalServiceWorker = navigator.serviceWorker;
+const originalLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
 const originalPushManager = globalThis.PushManager;
 const originalServiceWorkerRegistration = globalThis.ServiceWorkerRegistration;
 
@@ -21,6 +22,7 @@ function installPushCapableBrowser(permission: NotificationPermission = "default
   getSubscription: ReturnType<typeof vi.fn>;
   requestPermission: ReturnType<typeof vi.fn>;
   getRegistration: ReturnType<typeof vi.fn>;
+  requestLock: ReturnType<typeof vi.fn>;
   registration: {
     scope: string;
     active: { state: string };
@@ -67,6 +69,19 @@ function installPushCapableBrowser(permission: NotificationPermission = "default
     pushManager: { getSubscription, subscribe },
   };
   const getRegistration = vi.fn().mockResolvedValue(registration);
+  const locks = new Map<string, Promise<unknown>>();
+  const requestLock = vi.fn((name: string, operation: () => Promise<unknown>) => {
+    const next = (locks.get(name) ?? Promise.resolve()).then(operation);
+    locks.set(
+      name,
+      next.catch(() => {}),
+    );
+    return next;
+  });
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request: requestLock },
+  });
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
     value: { getRegistration },
@@ -77,6 +92,7 @@ function installPushCapableBrowser(permission: NotificationPermission = "default
     getSubscription,
     requestPermission,
     getRegistration,
+    requestLock,
     registration,
   };
 }
@@ -109,6 +125,8 @@ afterEach(() => {
     configurable: true,
     value: originalServiceWorker,
   });
+  if (originalLocks) Object.defineProperty(navigator, "locks", originalLocks);
+  else Reflect.deleteProperty(navigator, "locks");
   delete window.__BATTY_BASE_URL__;
   vi.restoreAllMocks();
 });
@@ -265,6 +283,46 @@ describe("syncPushSubscription", () => {
       [{ endpoint }, true],
       [expect.objectContaining({ endpoint: "https://push.example/subscription" }), false],
     ]);
+  });
+
+  it("does not mistake another tab's in-flight registration for a retired subscription", async () => {
+    const browser = installPushCapableBrowser("granted");
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    const endpoint = "https://push.example/device";
+    const subscription = {
+      endpoint,
+      options: { applicationServerKey: Uint8Array.of(1, 2, 3).buffer },
+      toJSON: () => ({ endpoint }),
+      unsubscribe,
+    };
+    browser.subscribe.mockImplementation(async () => {
+      browser.getSubscription.mockResolvedValue(subscription);
+      return subscription;
+    });
+    let saved = false;
+    const commit = Promise.withResolvers<void>();
+    mockedSavePushSubscription.mockImplementation(async (_, existingOnly) => {
+      if (existingOnly) return { ok: saved };
+      await commit.promise;
+      saved = true;
+      return { ok: true };
+    });
+
+    vi.resetModules();
+    const secondTab = await import("@/client/lib/push-notifications");
+    const first = syncPushSubscription(false);
+    await vi.waitFor(() =>
+      expect(mockedSavePushSubscription).toHaveBeenCalledWith({ endpoint }, false),
+    );
+    const second = secondTab.syncPushSubscription(false);
+    expect(browser.requestLock).toHaveBeenCalledTimes(2);
+    await Promise.resolve();
+    expect(mockedSavePushSubscription).toHaveBeenCalledOnce();
+    commit.resolve();
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+    expect(mockedSavePushSubscription).toHaveBeenLastCalledWith({ endpoint }, true);
+    expect(browser.subscribe).toHaveBeenCalledOnce();
+    expect(unsubscribe).not.toHaveBeenCalled();
   });
 
   it("removes the server subscription when permission is not granted", async () => {

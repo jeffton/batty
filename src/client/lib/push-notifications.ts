@@ -1,4 +1,5 @@
 import { deletePushSubscription, getPushPublicKey, savePushSubscription } from "@/client/lib/api";
+import { installationStorageKey } from "./installation-storage";
 import { getAppServiceWorkerRegistration } from "./service-worker";
 
 function decodeBase64Url(value: string): ArrayBuffer {
@@ -26,21 +27,18 @@ export function supportsWebPush(): boolean {
   );
 }
 
-let subscriptionQueue: Promise<unknown> = Promise.resolve();
-
 function serializeSubscription<T>(operation: () => Promise<T>): Promise<T> {
-  const result = subscriptionQueue.then(operation);
-  subscriptionQueue = result.catch(() => {});
-  return result;
+  return navigator.locks.request(installationStorageKey("push-subscription"), operation);
 }
 
-export function syncPushSubscription(requestPermission: boolean): Promise<boolean> {
+export async function syncPushSubscription(requestPermission: boolean): Promise<boolean> {
+  if (!supportsWebPush()) return false;
   return serializeSubscription(() => syncSubscription(requestPermission));
 }
 
-export function unregisterPushSubscription(): Promise<void> {
+export async function unregisterPushSubscription(): Promise<void> {
+  if (!supportsWebPush()) return;
   return serializeSubscription(async () => {
-    if (!supportsWebPush()) return;
     const registration = await getAppServiceWorkerRegistration();
     const subscription = await registration?.pushManager.getSubscription();
     if (!subscription) return;
@@ -50,10 +48,6 @@ export function unregisterPushSubscription(): Promise<void> {
 }
 
 async function syncSubscription(requestPermission: boolean): Promise<boolean> {
-  if (!supportsWebPush()) {
-    return false;
-  }
-
   const registration = await getAppServiceWorkerRegistration();
   if (!registration) return false;
   const worker = registration.active ?? registration.installing ?? registration.waiting;

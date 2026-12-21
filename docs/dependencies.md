@@ -1,3 +1,29 @@
+# Dependency review — 2026-12-21
+
+Reviewed direct and development dependencies, the pnpm catalogs, maintained-major overrides and the package manager. The 24-hour cutoff is December 20 at 09:00 UTC. DOMPurify 3.5.2, vue-tsc 3.4.4 and Minimatch 11.0.20 are on release-age hold.
+
+| Package                                       | Update                                                                             |
+| --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Fastify; Cookie; ws                           | 5.12.9 → 5.12.10; 11.1.5 → 11.1.6; 8.23.2 → 8.23.4                                 |
+| WebAuthn server; Croner                       | 14.2.0 → 14.2.1; 11.1.0 → 11.2.0                                                   |
+| Lucide Vue; OddBird; Pierre Trees             | 1.91.0 → 1.94.0; 0.10.2 → 0.11.0; 1.3.0 → 1.4.0                                    |
+| Highlight.js; Marked; jsdom; TypeBox          | 11.12.0 → 11.13.0; 18.4.1 → 18.4.2; 31.2.0 → 31.3.0; 1.4.9 → 1.4.10                |
+| Pinia; Virtua; Vue and compiler; Vue Router   | 4.1.0 → 4.1.1; 0.56.0 → 0.56.1; 3.5.47 → 3.5.48; 5.7.1 → 5.7.6                     |
+| Vue plugin; vue-tsc; Vite Plus and Core; pnpm | 6.1.1 → 6.1.2; 3.4.1 → 3.4.3; 1.10.0/8.4.2000 → 1.11.1/8.4.4001; 12.29.0 → 12.30.1 |
+| brace-expansion 5; minimatch 11; semver 6/7   | 5.1.4 → 5.1.6; 11.0.13 → 11.0.19; patched 6.3.2 and 7.8.6                          |
+
+[Fastify](https://github.com/fastify/fastify/releases/tag/v5.12.10) and [ws](https://github.com/websockets/ws/releases/tag/8.23.4) carry security fixes; direct and Fastify WebSockets share the patched version. Cookie rounds fractional lifetimes; Batty uses whole seconds. WebAuthn's new attestation support is not used. [Croner 11.2](https://github.com/Hexagon/croner/releases/tag/11.2.0) changes named job lifecycle, validation and scheduling internals; Batty owns its timers and uses Croner for parsing and next occurrences. [jsdom 31.3](https://github.com/jsdom/jsdom/releases/tag/v31.3.0) removes unused XPath constructors. Vue Router's breaking changes are confined to its experimental query API. Vue Router's bundled migration skill is not registered or approved for Batty. All 12,530 occurrences of the enabled cron expressions matched over a year across both DST transitions. No application API or stored schedule changes were required.
+
+[Vite Plus 1.11.1](https://github.com/voidzero-dev/vite-plus/releases/tag/v1.11.1) pairs with Core 8.4.4001 and keeps Vitest 5.1.2. Stock TypeScript stays at 6.0.3: vue-tsc 3.4.3 still resolves `typescript/lib/tsc`, which stock 7.1.2 does not export. Pi/Chord remain 1.10.0 and Workbox 7.4.1. pnpm retains lockfile format 9.0. The maintained-major [semver overrides](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) patch Pi's exact 7.8.5 dependency and the development chains within their respective majors.
+
+[Patchright 1.66.1](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright/releases/tag/v1.66.1) rebases on [Playwright 1.66.1](https://github.com/microsoft/playwright/releases/tag/v1.66.1). Published and installed browser manifests match; test Chromium is 161.0.8219.4/r1260. Installed and running Chrome match the latest official [Linux Stable 159.0.8154.112](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01147941507.html). The nightly system update already applied it; no Chrome restart was required in this review.
+
+The standalone [Antigravity CLI](https://antigravity.google/docs/cli/commands/changelog/) moved from 1.6.0 to 1.6.1. The release fixes the working directory on ACP resume and improves teardown for dropped HTTP/2 MCP sessions. Portable plugin hooks and interactive media-only turns do not replace Batty's adapter. Service-user usage and ACP startup/resume passed. An offline Batty fixture confirmed all seven input parts and both images on Neon and Hydrogen. Native Gemini carried the exact MCP image in a single invocation and retained it on resume, but the same reply lost part of its 128 KB text and omitted structured content. ACP did not honor the MCP timeout setting in the probe. Retain the image handoff, output paging and exactly-once continuation: the image probe did not measure cache reuse or prove equivalent delivery through Batty's browser and keeper across model routes.
+
+The initial gate exposed existing SQLite migration-test timeouts on the VPS's disk-backed `/var/tmp`; the unchanged baseline reproduced them. The file-backed migration and process-crash fixtures use `/tmp` on Linux. Browser fixtures retain their existing filesystem and test deadlines are unchanged.
+
+Validation against `773c775` (non-documentation diff SHA-256 `91f5af308aca67c6309529ae950012e78b8c2c9287fe499d14b7a0a42236409d`): independent Sol review, frozen install and peer checks passed. The production audit is clean; five moderate advisories remain in development-only Glob and Minimatch chains. The parallel release gate passed in 284 seconds: `pnpm check`, `pnpm test --maxWorkers=4` (282 files, 1,667 passed, two existing skips), both Linux deploy regression scripts, `pnpm build`, and packaged startup, offline and maintenance verification. The system Chrome isolation smoke passed.
+
 # Antigravity CLI review — 2026-12-18
 
 The VPS uses [Antigravity CLI 1.6.0](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0). The [1.5.31](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31) model selection changes respect explicit reasoning levels; [1.5.32](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32) fixes ACP session listing and media validation. The 1.6.0 shared CLI server defaults to off and is not part of Batty's ACP launch.

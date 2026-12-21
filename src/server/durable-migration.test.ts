@@ -129,9 +129,10 @@ function migrationTask(onDeliver: () => void = () => {}) {
 }
 
 const legacyTaskId = 8 as TaskId<number>;
+const sqliteFixtureRoot = process.platform === "linux" ? "/tmp" : tmpdir();
 
 test("real schema-1 database migrates to schema 3 without rewriting durable payloads", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-durable-migration-"));
+  const directory = await mkdtemp(join(sqliteFixtureRoot, "batty-durable-migration-"));
   const path = join(directory, "legacy.sqlite");
   let harness: Harness | undefined;
   try {
@@ -193,7 +194,7 @@ test("real schema-1 database migrates to schema 3 without rewriting durable payl
 });
 
 test("sleeping task persists its deadline and checkpoint, then resumes exactly once after reopen", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-durable-sleep-"));
+  const directory = await mkdtemp(join(sqliteFixtureRoot, "batty-durable-sleep-"));
   const path = join(directory, "sleep.sqlite");
   let harness: Harness | undefined;
   let now = 1000;
@@ -291,7 +292,7 @@ test("sleeping task persists its deadline and checkpoint, then resumes exactly o
 });
 
 test("real Durable 1.4 data preserves rows, migrates pi.live, and recovers tasks across restarts", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-durable-14-"));
+  const directory = await mkdtemp(join(sqliteFixtureRoot, "batty-durable-14-"));
   const path = join(directory, "durable14.sqlite");
   let harness: Harness | undefined;
   let now = 1000;
@@ -432,7 +433,7 @@ test("real Durable 1.4 data preserves rows, migrates pi.live, and recovers tasks
 
 for (const mode of ["generation", "tool"] as const) {
   test(`real 1.4 in-flight ${mode} migrates and settles its existing input once`, async () => {
-    const directory = await mkdtemp(join(tmpdir(), `batty-durable14-${mode}-`));
+    const directory = await mkdtemp(join(sqliteFixtureRoot, `batty-durable14-${mode}-`));
     const path = join(directory, "turn.sqlite");
     let harness: Harness | undefined;
     let toolExecutions = 0;
@@ -556,7 +557,7 @@ for (const mode of ["generation", "tool"] as const) {
 }
 
 test("an interrupted real 1.4 model request with no retry budget settles unanswered without resending", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-durable14-no-retry-"));
+  const directory = await mkdtemp(join(sqliteFixtureRoot, "batty-durable14-no-retry-"));
   const path = join(directory, "turn.sqlite");
   let harness: Harness | undefined;
   const faux = fauxProvider({ models: [{ id: "migration" }] });
@@ -596,7 +597,7 @@ test("an interrupted real 1.4 model request with no retry budget settles unanswe
 });
 
 test("a real process crash ends its restart-limited task and a new task recovers the work", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-durable-crash-"));
+  const directory = await mkdtemp(join(sqliteFixtureRoot, "batty-durable-crash-"));
   const path = join(directory, "crash.sqlite");
   let harness: Harness | undefined;
   try {

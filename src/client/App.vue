@@ -78,6 +78,7 @@ watch(
       v-slot="{ now }"
       :schedule="store.workingHours"
       :appearance="store.settings.appearance"
+      :wellbeing="store.wellbeing"
     >
       <RouterView />
       <BreakScreen v-if="store.authenticated && onBreak" :now="now" />

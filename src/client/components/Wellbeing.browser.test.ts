@@ -370,7 +370,7 @@ test("the return time is the same on the button and break screen, not the curren
     const dialog = page.getByRole("dialog", { name: /is taking a break/ });
     await dialog.waitFor();
     expect(commands[0]).toEqual({ action: "restOfDay" });
-    expect(await dialog.innerText()).toContain("Notifications will wait until working hours.");
+    await dialog.getByText(/Notifications will wait until you’re back/).waitFor();
     await dialog.getByText("Back at 6:00 tomorrow").waitFor();
     await dialog.getByRole("button", { name: "End break it’s urgent" }).click();
     await dialog.waitFor({ state: "hidden" });

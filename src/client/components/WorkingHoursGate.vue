@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import RestScreenStatus from "@/client/components/RestScreenStatus.vue";
 import { logoUrl } from "@/client/lib/appearance";
 import type { AppAppearance } from "@/shared/appearance";
+import type { WellbeingStatus } from "@/shared/wellbeing";
 import {
   isWithinWorkingHours,
   workingHoursDateKey,
   type WorkingHours,
 } from "@/shared/working-hours";
 
-const props = defineProps<{ schedule?: WorkingHours; appearance: AppAppearance }>();
+const props = defineProps<{
+  schedule?: WorkingHours;
+  appearance: AppAppearance;
+  wellbeing?: Pick<WellbeingStatus, "breakUntil" | "notificationsEnabled">;
+}>();
 const face = computed<AppAppearance>(() =>
   props.appearance.costume === "shades"
     ? { ...props.appearance, costume: "none" }
@@ -92,12 +98,12 @@ onUnmounted(() => {
 <template>
   <main
     v-if="blocked"
-    class="working-hours-rest"
+    class="working-hours-rest rest-layout"
     :class="{ waking: wakingDay }"
     aria-labelledby="working-hours-title"
     @animationend.self="finishWake"
   >
-    <div class="working-hours-scene" aria-hidden="true">
+    <div class="working-hours-scene rest-art" aria-hidden="true">
       <svg class="working-hours-moon" viewBox="0 0 48 48">
         <path d="M36 4a22 22 0 1 0 8 32A24 24 0 0 1 36 4Z" />
       </svg>
@@ -125,18 +131,21 @@ onUnmounted(() => {
       />
       <span class="working-hours-zzz"><span>z</span><span>z</span><span>z</span></span>
     </div>
-    <h1 id="working-hours-title" ref="heading" tabindex="-1">
-      {{ appearance.assistantName }} is sleeping
-    </h1>
-    <button
-      type="button"
-      class="chrome-button working-hours-override"
-      :disabled="!!wakingDay"
-      :aria-busy="!!wakingDay"
-      @click="wake"
-    >
-      Wake up it's important
-    </button>
+    <div>
+      <h1 id="working-hours-title" ref="heading" tabindex="-1">
+        {{ appearance.assistantName }} is sleeping
+      </h1>
+      <RestScreenStatus :now="now" :schedule="schedule" :wellbeing="wellbeing" />
+      <button
+        type="button"
+        class="chrome-button"
+        :disabled="!!wakingDay"
+        :aria-busy="!!wakingDay"
+        @click="wake"
+      >
+        Wake up it's important
+      </button>
+    </div>
   </main>
   <!-- Unmount the entire app, including its Teleports and global shortcuts. -->
   <slot v-else :now="now" />
@@ -144,14 +153,10 @@ onUnmounted(() => {
 
 <style scoped>
 .working-hours-rest {
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
   padding: max(2rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
     max(2rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
   color: var(--color-text);
   background: var(--color-bg-app);
 }
@@ -272,23 +277,10 @@ onUnmounted(() => {
   }
 }
 .working-hours-rest h1 {
-  margin: 0 0 1.5rem;
+  margin: 0 0 0.8rem;
   overflow-wrap: anywhere;
   font-size: 1.6rem;
   font-weight: 600;
   outline: none;
-}
-.working-hours-override {
-  --chrome-button-ink: var(--color-text-muted);
-  --chrome-button-hover: var(--color-bg-panel);
-  --chrome-button-active: var(--color-bg-hover);
-  font-size: 0.875rem;
-  -webkit-tap-highlight-color: transparent;
-}
-.working-hours-override:disabled {
-  opacity: 0.7;
-}
-.working-hours-override:focus-visible {
-  outline-color: var(--color-text-muted);
 }
 </style>

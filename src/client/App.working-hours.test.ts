@@ -71,7 +71,7 @@ test("offline cached schedule still gates after failed refresh; override makes n
   finishBootstrap();
   await flushPromises();
   expect(wrapper.get("h1").text()).toBe("Batty is sleeping");
-  await wrapper.get(".working-hours-override").trigger("click");
+  await wrapper.get(".working-hours-rest button").trigger("click");
   expect(wrapper.find("#routed-action").exists()).toBe(false);
   await wrapper.get("main").trigger("animationend");
   expect(wrapper.find("#routed-action").exists()).toBe(true);

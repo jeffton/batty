@@ -30,6 +30,16 @@ afterAll(async () => {
   if (server) await closeBrowserFixtureServer(server);
 });
 
+async function expectLandscapeRestFits(page: Page, screen: string) {
+  const panel = page.locator(screen);
+  for (const selector of [".rest-art", "button"]) {
+    const bounds = (await panel.locator(selector).boundingBox())!;
+    expect(bounds.y).toBeGreaterThanOrEqual(0);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  }
+  expect(await panel.evaluate((element) => element.scrollHeight <= innerHeight)).toBe(true);
+}
+
 async function wakeFrame(page: Page, time: number) {
   return page.locator(".working-hours-rest").evaluate((rest, time) => {
     for (const animation of rest.getAnimations({ subtree: true })) {
@@ -114,7 +124,9 @@ for (const [name, viewport] of [
       await heading.waitFor();
       expect(await page.evaluate(() => (window as any).routedUiSeen)).toBe(false);
       expect(await page.getByRole("heading").count()).toBe(1);
-      expect(await page.locator(".working-hours-rest p").count()).toBe(0);
+      await page.getByText("Agents keep working.").waitFor();
+      await page.getByText("Back at 9:00 tomorrow").waitFor();
+      expect(await page.getByText(/^Notifications/).count()).toBe(0);
       expect(await page.getByRole("button").count()).toBe(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
@@ -182,6 +194,7 @@ test("real app passes from the Friday break to sleep, then opens on Monday", asy
   const page = await browser.newPage({
     viewport: { width: 390, height: 800 },
     timezoneId: "America/Los_Angeles",
+    locale: "en-US",
     reducedMotion: "reduce",
   });
   const friday = Date.parse("2026-11-20T21:48:00Z");
@@ -268,6 +281,8 @@ test("real app passes from the Friday break to sleep, then opens on Monday", asy
     await capture("until-monday");
     await until.click();
     await page.getByText("Back at 6:00 Monday").waitFor();
+    await page.setViewportSize({ width: 568, height: 320 });
+    await expectLandscapeRestFits(page, ".break-screen");
     expect(commands).toEqual([{ action: "restOfDay" }]);
     await capture("break");
 
@@ -275,6 +290,9 @@ test("real app passes from the Friday break to sleep, then opens on Monday", asy
     await page.clock.pauseAt(closing);
     await sleeping.waitFor();
     expect(await page.locator(".break-screen").count()).toBe(0);
+    await page.getByText("Back at 6:00 Monday").waitFor();
+    await page.getByText(/Notifications will wait until you’re back/).waitFor();
+    await expectLandscapeRestFits(page, ".working-hours-rest");
     await capture("sleeping");
     status = { ...status, serverNow: closing, revision: 3, breakUntil: 0 };
     await page.clock.resume();
@@ -291,6 +309,40 @@ test("real app passes from the Friday break to sleep, then opens on Monday", asy
     await wellbeing.waitFor();
     expect(await page.locator(".break-screen").count()).toBe(0);
     expect(commands).toHaveLength(1);
+
+    // In March Stockholm changes offset between the same Friday closing and Monday opening.
+    // The global break continues another 30 minutes after opening on the authenticated device.
+    const springClosing = Date.parse("2026-03-27T21:50:00Z");
+    status = {
+      ...status,
+      revision: 4,
+      serverNow: springClosing,
+      notificationsEnabled: false,
+      breakUntil: Date.parse("2026-03-30T04:30:00Z"),
+    };
+    await page.clock.setSystemTime(springClosing);
+    await page.reload();
+    await sleeping.waitFor();
+    await page.getByText("Notifications are off.").waitFor();
+    await page.getByText("Back at 6:30 Monday").waitFor();
+    await page.clock.setSystemTime(new Date("2026-03-30T04:00:00Z"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const breakDialog = page.getByRole("dialog", { name: /is taking a break/ });
+    await breakDialog.getByText("Back at 6:30").waitFor();
+    await breakDialog.getByText("Notifications are off.").waitFor();
+
+    const offHours = Date.parse("2026-03-30T03:00:00Z");
+    status = {
+      ...status,
+      revision: 5,
+      serverNow: offHours,
+      workingHours: undefined,
+      breakUntil: offHours + 5 * 60_000,
+    };
+    await page.clock.setSystemTime(offHours);
+    await page.reload();
+    await breakDialog.getByText("Back at 08:05 PM").waitFor();
+    expect(await sleeping.count()).toBe(0);
   } finally {
     await page.close();
   }

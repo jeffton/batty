@@ -2,29 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useAppStore } from "@/client/stores/app";
 import { logoUrl } from "@/client/lib/appearance";
-import { isWithinWorkingHours } from "@/shared/working-hours";
-import { workingTimeLabel } from "@/client/lib/working-hours-label";
-import { workingAvailability } from "@/shared/working-hours-boundary";
+import RestScreenStatus from "@/client/components/RestScreenStatus.vue";
 
-const props = defineProps<{ now: Date }>();
+defineProps<{ now: Date }>();
 const store = useAppStore();
 const screen = ref<HTMLDialogElement>();
 const busy = ref(false);
 const error = ref("");
 const appearance = computed(() => store.settings.appearance);
-const end = computed(() => new Date(store.wellbeing!.breakUntil));
-const waitingForHours = computed(() => !isWithinWorkingHours(store.workingHours, end.value));
-const resumeTime = computed(() => {
-  const schedule = store.workingHours;
-  if (!schedule) return end.value.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return workingTimeLabel(schedule, workingAvailability(schedule, end.value), props.now);
-});
-const pushNote = computed(() => {
-  if (!store.wellbeing!.notificationsEnabled) return "Notifications are off.";
-  return waitingForHours.value
-    ? "Notifications will wait until working hours."
-    : "Notifications will wait until you’re back.";
-});
 
 onMounted(() => screen.value!.showModal());
 onBeforeUnmount(() => screen.value?.close());
@@ -51,8 +36,8 @@ async function resume() {
     @cancel.prevent="resume"
     @keydown.stop
   >
-    <div class="rest">
-      <div class="scene" aria-hidden="true">
+    <div class="rest rest-layout">
+      <div class="scene rest-art" aria-hidden="true">
         <svg viewBox="0 0 232 186" fill="none">
           <defs>
             <linearGradient id="tropical-sun" x1="0" x2="0" y1="0" y2="1">
@@ -113,20 +98,16 @@ async function resume() {
           </g>
         </svg>
       </div>
-      <h1 id="break-title">
-        {{ appearance.assistantName }} is taking a break.<br />You should too.
-      </h1>
-      <p>Agents keep working.<br />{{ pushNote }}</p>
-      <div class="resume-time">Back at {{ resumeTime }}</div>
-      <button
-        type="button"
-        class="chrome-button chrome-button--primary"
-        :disabled="busy"
-        @click="resume"
-      >
-        End break it’s urgent
-      </button>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <div>
+        <h1 id="break-title">
+          {{ appearance.assistantName }} is taking a break.<br />You should too.
+        </h1>
+        <RestScreenStatus :now="now" :schedule="store.workingHours" :wellbeing="store.wellbeing" />
+        <button type="button" class="chrome-button" :disabled="busy" @click="resume">
+          End break it’s urgent
+        </button>
+        <p v-if="error" role="alert">{{ error }}</p>
+      </div>
     </div>
   </dialog>
 </template>
@@ -147,12 +128,7 @@ async function resume() {
   overscroll-behavior: contain;
 }
 .rest {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   min-height: 100%;
-  text-align: center;
   padding: max(1.5rem, var(--safe-area-top)) max(1rem, var(--safe-area-right))
     max(1.5rem, var(--safe-area-bottom)) max(1rem, var(--safe-area-left));
 }
@@ -164,31 +140,17 @@ async function resume() {
   display: block;
 }
 h1 {
-  margin: 0.6rem 0 0.8rem;
+  margin: 0.6rem auto 0.8rem;
   font-size: 1.65rem;
   line-height: 1.18;
   font-weight: 600;
   overflow-wrap: anywhere;
   max-width: min(26rem, 100%);
 }
-p {
-  margin: 0;
-  color: var(--color-text-muted);
-  overflow-wrap: anywhere;
-}
 p[role="alert"] {
-  margin-top: 1rem;
+  margin: 1rem 0 0;
   color: var(--color-error);
-}
-.resume-time {
-  margin: 1.6rem 0 0.6rem;
-  font-size: 0.95rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-button {
-  padding: 0 1.25rem;
-  min-height: 44px;
+  overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: no-preference) {
   .scene {

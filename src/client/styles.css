@@ -315,6 +315,29 @@ button,
   padding: 0;
 }
 
+.rest-layout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  text-align: center;
+}
+
+.rest-art {
+  flex: none;
+}
+
+@media (orientation: landscape) and (max-height: 450px) {
+  .rest-layout {
+    flex-direction: row;
+    gap: clamp(0.5rem, 3vw, 2rem);
+  }
+
+  .rest-layout .rest-art {
+    margin-bottom: 0;
+  }
+}
+
 /* Quiet actions, one treatment across toolbars and popover headers. */
 .chrome-button {
   display: inline-flex;

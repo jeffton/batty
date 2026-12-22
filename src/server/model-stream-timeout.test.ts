@@ -235,6 +235,48 @@ test.each([
   },
 );
 
+test("raw provider refusal notifies onProviderRefusal once without injecting a synthetic start event", async () => {
+  const onProviderRefusal = vi.fn();
+  const source = new AssistantMessageEventStream();
+  let capturedOptions: Parameters<ReturnType<typeof withModelStreamTimeout>>[2];
+  const output = withModelStreamTimeout((_m, _c, options) => {
+    capturedOptions = options;
+    return source;
+  })(model, { messages: [] }, {
+    onProviderRefusal,
+  } as Parameters<ReturnType<typeof withModelStreamTimeout>>[2]);
+  const reply = fauxAssistantMessage([fauxText("I cannot assist with that.")]);
+  const observed: string[] = [];
+  const consumer = (async () => {
+    for await (const event of output) observed.push(event.type);
+  })();
+  source.push({ type: "start", partial: { ...reply, content: [] } });
+  await Promise.resolve();
+  await capturedOptions!.onProviderStreamEvent!(
+    {
+      type: "response.content_part.added",
+      output_index: 0,
+      content_index: 0,
+      part: { type: "refusal", refusal: "" },
+    },
+    model,
+  );
+  await capturedOptions!.onProviderStreamEvent!(
+    {
+      type: "response.refusal.delta",
+      output_index: 0,
+      content_index: 0,
+      delta: "I cannot assist with that.",
+    },
+    model,
+  );
+  source.push({ type: "done", reason: "stop", message: reply });
+  source.end(reply);
+  await consumer;
+  expect(onProviderRefusal).toHaveBeenCalledTimes(1);
+  expect(observed).toEqual(["start", "done"]);
+});
+
 test("upstream errors remain errors and release the idle timer", async () => {
   vi.useFakeTimers();
   const state = pending();

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { GenerationTask, Harness, hook, LiveDoc } from "@earendil-works/pi-durable";
+import { Harness, LiveDoc } from "@earendil-works/pi-durable";
 import type { AssistantMessage, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { streamSimple as codexStream } from "@earendil-works/pi-ai/api/openai-codex-responses";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
@@ -23,7 +23,7 @@ import {
   MODEL_STREAM_STALL_MAX_ATTEMPTS,
   withModelStreamTimeout,
 } from "./model-stream-timeout";
-import { recoverNetwork } from "./network-recovery";
+import { doneStream, installTimeoutWrapper } from "./model-stream-retry-test-fixture";
 import { writeStoredOptions } from "./options";
 import { fixture, until } from "./orchestration-test-fixture";
 import { Runtime } from "./runtime";
@@ -33,64 +33,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-
-function installTimeoutWrapper(
-  state: Awaited<ReturnType<typeof fixture>>,
-  stream: Parameters<typeof withModelStreamTimeout>[0],
-  timeoutMs: number,
-  stallRetryDelayMs = 0,
-  stallMaxAttempts?: number,
-) {
-  const wrapped = recoverNetwork(withModelStreamTimeout(stream), {
-    online: async () => true,
-  });
-  state.models.streamSimple = (model, request, options) =>
-    wrapped(model, request, { ...options, timeoutMs });
-  const originalOpen = Harness.open;
-  vi.spyOn(Harness, "open").mockImplementation((storage, options, ctx) => {
-    const settings = typeof options.settings === "function" ? options.settings() : options.settings;
-    return originalOpen(
-      storage,
-      {
-        ...options,
-        settings: {
-          ...settings,
-          stream: {
-            ...settings?.stream,
-            timeoutMs,
-            stallRetryDelayMs,
-            ...(stallMaxAttempts !== undefined ? { stallMaxAttempts } : {}),
-          },
-        },
-      },
-      ctx,
-    );
-  });
-}
-
-function doneStream(message: AssistantMessage): AssistantMessageEventStream {
-  const stream = new AssistantMessageEventStream();
-  queueMicrotask(() => {
-    stream.push({ type: "start", partial: { ...message, content: [] } });
-    for (const [index, block] of message.content.entries()) {
-      if (block.type === "text") {
-        stream.push({
-          type: "text_delta",
-          contentIndex: index,
-          delta: block.text,
-          partial: message,
-        });
-      }
-    }
-    stream.push({
-      type: "done",
-      reason: message.stopReason === "toolUse" ? "toolUse" : "stop",
-      message,
-    });
-    stream.end(message);
-  });
-  return stream;
-}
 
 test("fake timers: 30s stalls retry up to exactly 5 attempts and fail visibly after the 5th", async () => {
   vi.useFakeTimers();
@@ -770,77 +712,6 @@ test("real Codex WebSocket closes stalled connection and succeeds on a fresh ret
     await rm(directory, { recursive: true, force: true });
   }
 });
-
-test.each([false, true])(
-  "SQLite reopen preserves the five-attempt cap (fifth already dispatched: %s)",
-  async (dispatched) => {
-    const state = await fixture();
-    const beforeRequestCalls = vi.fn();
-    state.registry.install({
-      name: "before-request-counter",
-      hooks: [
-        hook(GenerationTask, {
-          beforeRequest: async () => {
-            beforeRequestCalls();
-            return undefined;
-          },
-        }),
-      ],
-    });
-    let providerCalls = 0;
-    const wrapped = recoverNetwork(
-      withModelStreamTimeout(() => {
-        providerCalls++;
-        return new AssistantMessageEventStream();
-      }),
-      { online: async () => true },
-    );
-    state.models.streamSimple = (model, request, options) =>
-      wrapped(model, request, { ...options, timeoutMs: 30 });
-    const originalOpen = Harness.open;
-    vi.spyOn(Harness, "open").mockImplementation((storage, options, ctx) => {
-      const settings =
-        typeof options.settings === "function" ? options.settings() : options.settings;
-      return originalOpen(
-        storage,
-        {
-          ...options,
-          settings: {
-            ...settings,
-            retry: { enabled: true, maxRetries: 3, baseDelayMs: 10 },
-            stream: { ...settings?.stream, timeoutMs: 30, stallRetryDelayMs: 250 },
-          },
-        },
-        ctx,
-      );
-    });
-
-    let { harness, main } = await state.open();
-    await main.submit({ type: "input", content: "cap across restart" }, context);
-    await until(
-      async () =>
-        (await harness.snapshot(LiveDoc, main.id, context))?.generation?.stallRetry?.attempt === 5,
-    );
-    expect(providerCalls).toBe(4);
-    expect(beforeRequestCalls).toHaveBeenCalledTimes(1);
-    if (dispatched) {
-      await until(async () => providerCalls === 5);
-    }
-    await harness.close(context);
-    ({ harness, main } = await state.open());
-    await main.waitForIdle(context);
-
-    expect(providerCalls).toBe(5);
-    expect(beforeRequestCalls).toHaveBeenCalledTimes(dispatched ? 1 : 2);
-    const live = await harness.snapshot(LiveDoc, main.id, context);
-    expect(live?.run).toBeUndefined();
-    expect(live?.runFailure).toMatchObject(
-      dispatched
-        ? { reason: "interrupted", detail: expect.stringContaining("being retried") }
-        : { reason: "model_error", detail: expect.stringContaining("(after 5 attempts)") },
-    );
-  },
-);
 
 test("real Codex WebSocket refusal that stalls before completion is preserved", async () => {
   const ws = new WebSocketServer({ host: "127.0.0.1", port: 0 });

@@ -162,7 +162,11 @@ export function withModelStreamTimeout(
       const prepared = prepareRequest ? await prepareRequest(context) : context;
       if (settled) return;
       // Keep the provider's own idle/header timer from racing this watchdog at the same deadline.
-      const { timeoutMs: _timeoutMs, ...upstreamOptions } = options ?? {};
+      const {
+        timeoutMs: _timeoutMs,
+        onProviderRefusal,
+        ...upstreamOptions
+      } = (options as (typeof options & { onProviderRefusal?: () => void }) | undefined) ?? {};
       sourceStarted = true;
       const source = streamSimple(model, prepared, {
         ...upstreamOptions,
@@ -174,7 +178,10 @@ export function withModelStreamTimeout(
         },
         onProviderStreamEvent: (event, eventModel) => {
           if (settled) return;
-          if (isProviderRefusalEvent(event)) sawRefusal = true;
+          if (isProviderRefusalEvent(event) && !sawRefusal) {
+            sawRefusal = true;
+            onProviderRefusal?.();
+          }
           if (
             event &&
             typeof event === "object" &&

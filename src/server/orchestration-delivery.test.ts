@@ -743,12 +743,20 @@ test.each(["assistant", "direct"] as const)(
   15000,
 );
 
-test.each(["NO_REPLY", "error"])("direct cron handles %s", async (output) => {
+test.each(["NO_REPLY", "error", "refusal"])("direct cron handles %s", async (output) => {
   const { faux, orchestration, open } = await fixture();
   const { main } = await open();
   faux.setResponses([
     () => {
       if (output === "error") throw new Error("provider failed");
+      if (output === "refusal")
+        return {
+          ...fauxAssistantMessage([], {
+            stopReason: "error",
+            errorMessage: "Response blocked by content filter",
+          }),
+          rawStopReason: "incomplete.content_filter",
+        };
       return fauxAssistantMessage([fauxText(output)]);
     },
     fauxAssistantMessage([fauxText("failure handled")]),
@@ -782,6 +790,7 @@ test.each(["NO_REPLY", "error"])("direct cron handles %s", async (output) => {
       "delivery=direct — scheduled run failed; no direct result was delivered",
     );
     expect(failure.text).toContain(`Cron job: "${job.title}"`);
+    if (output === "refusal") expect(failure.text).toContain("Response blocked by content filter");
     expect(failure.data?.cron).toMatchObject({
       title: job.title,
       jobId: job.id,

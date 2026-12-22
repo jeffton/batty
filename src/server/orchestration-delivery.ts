@@ -298,15 +298,20 @@ export function createDeliveryTask(services: OrchestrationServices) {
           let text: string;
           let presentation: MessagePresentation | undefined;
           let send = task.input.report;
-          const failed = settled.status === "unanswered";
+          let failed = settled.status === "unanswered";
           if (settled.status === "done" && settled.type === "input") {
             const entry = await tx.entry(AssistantEntry, settled.answer);
             const message = entry?.model?.[0] as PresentedAssistant | undefined;
-            presentation = message?.battyPresentation;
-            text =
-              message?.role === "assistant"
-                ? message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n")
-                : "";
+            if (message?.stopReason === "length") {
+              failed = true;
+              text = `Task ${task.input.workerId} failed: the model reached its output limit before completing.`;
+            } else {
+              presentation = message?.battyPresentation;
+              text =
+                message?.role === "assistant"
+                  ? message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n")
+                  : "";
+            }
             if (task.input.report) {
               send = !worker!.reported.includes(settled.answer);
               if (send) worker!.reported.push(settled.answer);

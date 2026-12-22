@@ -26,49 +26,70 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-test("five-minute gaps are inclusive, 25 minutes exact, with dismissal and restart", async () => {
-  vi.useFakeTimers();
-  const start = Date.now();
-  let wellbeing = new Wellbeing(config, vi.fn());
-  const first = vi.fn();
-  const second = vi.fn();
-  wellbeing.subscribe(first);
-  wellbeing.subscribe(second);
-  const message = (elapsed: number) => {
-    vi.setSystemTime(start + elapsed);
-    wellbeing.message(Date.now());
-  };
-  message(0);
-  for (const minute of [5, 10, 15, 20]) message(minute * 60_000);
-  await wellbeing.close();
-  wellbeing = new Wellbeing(config, vi.fn());
-  wellbeing.subscribe(first);
-  wellbeing.subscribe(second);
-  message(24 * 60_000 + 59_000);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(25 * 60_000);
-  expect(wellbeing.status().nudgeUntil).toBe(Date.now() + 300_001);
-  expect(first.mock.calls).toEqual(second.mock.calls);
-  await wellbeing.change({ action: "dismiss" });
-  wellbeing.message(start + 24 * 60_000);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  await wellbeing.close();
-  wellbeing = new Wellbeing(config, vi.fn());
-  message(26 * 60_000);
-  message(31 * 60_000 + 1);
-  for (const minute of [36, 41, 46, 51]) message(minute * 60_000 + 1);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(56 * 60_000 + 1);
-  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
-  vi.advanceTimersByTime(300_001);
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  for (const minute of [62, 67, 72, 77, 82, 87]) message(minute * 60_000 + 1);
-  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
-  await wellbeing.change({ action: "start", minutes: 5 });
-  expect(wellbeing.status().nudgeUntil).toBe(0);
-  message(88 * 60_000);
-  await wellbeing.close();
-});
+test.each([599_999, 600_000, 600_001])(
+  "a %i ms idle gap preserves the streak only through ten minutes",
+  async (gap) => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const wellbeing = new Wellbeing(config, vi.fn());
+    const listener = vi.fn();
+    wellbeing.subscribe(listener);
+    const message = (elapsed: number) => {
+      vi.setSystemTime(start + elapsed);
+      wellbeing.message(Date.now());
+    };
+
+    for (const elapsed of [0, gap, 19 * 60_000, 24 * 60_000]) message(elapsed);
+    vi.advanceTimersByTime(60_000);
+    expect(listener).toHaveBeenCalledOnce();
+    expect(wellbeing.status().nudgeUntil).toBe(0);
+    message(25 * 60_000);
+
+    if (gap > 600_000) {
+      expect(wellbeing.status().nudgeUntil).toBe(0);
+      message(30 * 60_000);
+      message(gap + 25 * 60_000);
+    }
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(wellbeing.status().nudgeUntil).toBe(Date.now() + 600_001);
+    vi.advanceTimersByTime(600_001);
+    expect(listener.mock.lastCall?.[0].nudgeUntil).toBe(0);
+    await wellbeing.close();
+  },
+);
+
+test.each(["expiry", "resume"])(
+  "a deliberate five-minute break starts a new streak after %s, across restart",
+  async (end) => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    let wellbeing = new Wellbeing(config, vi.fn());
+    const message = (minute: number) => {
+      vi.setSystemTime(start + minute * 60_000);
+      wellbeing.message(Date.now());
+    };
+
+    for (const minute of [0, 10, 20]) message(minute);
+    const { breakUntil } = await wellbeing.change({ action: "start", minutes: 5 });
+    expect(breakUntil).toBe(start + 25 * 60_000);
+    message(21);
+    await wellbeing.close();
+    wellbeing = new Wellbeing(config, vi.fn());
+    expect(wellbeing.status().breakUntil).toBe(breakUntil);
+
+    const finishedAt = end === "expiry" ? 25 : 23;
+    vi.advanceTimersByTime((finishedAt - 21) * 60_000);
+    if (end === "resume") await wellbeing.change({ action: "resume", breakUntil });
+    expect(wellbeing.status().breakUntil).toBe(0);
+    message(finishedAt + 1);
+    wellbeing.message(start + (finishedAt - 1) * 60_000);
+    for (const after of [5, 10, 15, 20, 24]) message(finishedAt + 1 + after);
+    expect(wellbeing.status().nudgeUntil).toBe(0);
+    message(finishedAt + 26);
+    expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
+    await wellbeing.close();
+  },
+);
 
 test("upgrade clears old activity windows but preserves pause, settings and pending notifications", async () => {
   vi.useFakeTimers();
@@ -90,6 +111,7 @@ test("upgrade clears old activity windows but preserves pause, settings and pend
   await fs.writeFile(
     path.join(config.webPushDir, "wellbeing.json"),
     JSON.stringify({
+      activityGapMs: 300_000,
       activity: { start, last: start + 20 * 60_000 },
       previousActivity: { start: start - 60_000, last: start - 60_000 },
       notificationsEnabled: false,
@@ -109,6 +131,7 @@ test("upgrade clears old activity windows but preserves pause, settings and pend
   const saved = JSON.parse(
     await fs.readFile(path.join(config.webPushDir, "wellbeing.json"), "utf8"),
   );
+  expect(saved.previousActivity).toBeUndefined();
   expect(saved.breakUntil).toBe(start + 24 * 60_000);
   expect(saved.pending).toEqual(pending);
   wellbeing = new Wellbeing(config, vi.fn());
@@ -120,24 +143,40 @@ test("upgrade clears old activity windows but preserves pause, settings and pend
   await wellbeing.close();
 });
 
-test("owner interaction joins the message window and stale marks cannot undo dismissal", async () => {
+test("shared activity joins the streak and dismissal starts a fresh 25 minutes across restart", async () => {
   vi.useFakeTimers();
-  const wellbeing = new Wellbeing(config, vi.fn());
-  const handler = createOwnerRpcHandler(
-    { config, tools: {} } as Runtime,
-    { webPush: { wellbeing } } as OwnerRpcServices,
-  );
+  let wellbeing = new Wellbeing(config, vi.fn());
   const rpc = { signal: new AbortController().signal };
+  const interact = (at = Date.now()) =>
+    createOwnerRpcHandler(
+      { config, tools: {} } as Runtime,
+      { webPush: { wellbeing } } as OwnerRpcServices,
+    )("wellbeing.activity", { at }, rpc);
   const start = Date.now();
-  for (const minute of [0, 5, 10, 15, 20, 25]) {
+  const message = async (minute: number) => {
     vi.setSystemTime(start + minute * 60_000);
     if (minute % 10 === 0) wellbeing.message(Date.now());
-    else await handler("wellbeing.activity", { at: Date.now() }, rpc);
-  }
+    else await interact();
+  };
+
+  for (const minute of [0, 10, 19, 25]) await message(minute);
   expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
+  const first = vi.fn();
+  const second = vi.fn();
+  wellbeing.subscribe(first);
+  wellbeing.subscribe(second);
   await wellbeing.change({ action: "dismiss" });
-  await handler("wellbeing.activity", { at: start + 24 * 60_000 }, rpc);
+  expect(first.mock.lastCall?.[0].nudgeUntil).toBe(0);
+  expect(second.mock.calls).toEqual(first.mock.calls);
+  await wellbeing.close();
+  wellbeing = new Wellbeing(config, vi.fn());
+
+  await message(26);
+  await interact(start + 24 * 60_000);
+  for (const minute of [30, 40, 50]) await message(minute);
   expect(wellbeing.status().nudgeUntil).toBe(0);
+  await message(51);
+  expect(wellbeing.status().nudgeUntil).toBeGreaterThan(Date.now());
   await wellbeing.close();
 });
 
@@ -160,13 +199,13 @@ test("a delayed tab interaction bridges two windows in timestamp order across re
   const start = Date.now();
   let wellbeing = new Wellbeing(config, vi.fn());
   wellbeing.message(start);
-  vi.setSystemTime(start + 5 * 60_000 + 100);
+  vi.setSystemTime(start + 10 * 60_000 + 100);
   wellbeing.message(Date.now());
   await wellbeing.close();
 
   wellbeing = new Wellbeing(config, vi.fn());
-  wellbeing.message(start + 5 * 60_000 - 200);
-  for (const minute of [10, 15, 20]) {
+  wellbeing.message(start + 10 * 60_000 - 200);
+  for (const minute of [15, 20]) {
     vi.setSystemTime(start + minute * 60_000);
     wellbeing.message(Date.now());
   }

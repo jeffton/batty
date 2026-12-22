@@ -1,4 +1,4 @@
-export const BREAK_GAP_MS = 5 * 60_000;
+export const BREAK_GAP_MS = 10 * 60_000;
 export const BREAK_AFTER_MS = 25 * 60_000;
 
 export interface BreakActivityWindow {

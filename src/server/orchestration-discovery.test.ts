@@ -34,7 +34,7 @@ const siteRef = siteArtifactRef(artifacts.sites[0]!.id);
 
 test("discovery paginates and exposes selected refs without attaching inspected artifacts", async () => {
   const { faux, registry, orchestration, open } = await fixture(
-    1_000_000,
+    0,
     console.error,
     undefined,
     undefined,

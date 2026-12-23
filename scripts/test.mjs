@@ -2,10 +2,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 
-// Linux profile fixtures move into /var/lib; /tmp may be a separate filesystem.
 const env = { ...process.env };
 if (process.platform === "linux") {
-  env.TMPDIR ??= "/var/tmp";
+  if (env.TMPDIR === "/var/tmp") env.TMPDIR = "/tmp";
   env.BATTY_EPHEMERAL_BROWSER = "1";
 }
 const started = performance.now();

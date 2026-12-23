@@ -116,6 +116,7 @@ export default defineConfig({
       {
         test: {
           name: "browser",
+          globalSetup: ["src/client/test/build-browser-fixtures.ts"],
           // Browser startup, fixture compilation and systemd-backed calls are
           // integration work, not 5-second unit tests. Locator waits still fail fast.
           testTimeout: 30_000,

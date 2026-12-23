@@ -8,6 +8,18 @@ export async function createBrowserFixtureServer(
   config: InlineConfig,
   options: { socket?: boolean } = {},
 ) {
+  if (process.env.VITEST && fixture.startsWith("src/client/components/")) {
+    const { inject } = await import("vite-plus/test");
+    const server = await createServer({
+      ...config,
+      configFile: false,
+      publicDir: inject("browserFixtures"),
+      optimizeDeps: { noDiscovery: true },
+      server: { ...config.server, watch: null, hmr: false },
+    });
+    if (options.socket !== false) attachFixtureSocket(server);
+    return server;
+  }
   // Keep Vite's dependency cache between runs, with one namespace per fixture.
   // Vite invalidates it when dependencies or optimizer configuration change.
   const cacheDir = path.resolve(

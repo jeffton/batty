@@ -4,9 +4,11 @@ import type { Worker } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
 import { closeSharedBrowser } from "./browser-runtime";
 import { once } from "node:events";
-import { expect, test, vi } from "vite-plus/test";
+import { afterAll, expect, test, vi } from "vite-plus/test";
 import { runWebSearch, runWebSearchForTests } from "./web-search";
 import { createWebProxy, isPublicIpAddress } from "./web-network";
+
+afterAll(closeSharedBrowser);
 
 test("web content extracts HTML articles without loading scripts or resources", async () => {
   const requests: string[] = [];
@@ -246,31 +248,27 @@ test("a pathological article cannot occupy the main thread and cancellation reap
 
 test("bounds rendered HTML and preserves bounded raw XML in Chromium", async () => {
   const xml = '<?xml version="1.0"?><foo><bar>Test data</bar></foo>';
-  try {
-    await serve(
-      (request, response) => {
-        if (request.headers["sec-fetch-dest"] !== "document") {
-          response.writeHead(403).end();
-          return;
-        }
-        if (request.url === "/feed.xml") {
-          response.writeHead(200, { "content-type": "application/xml" });
-          response.end(xml);
-          return;
-        }
-        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        response.end('<body><script>document.body.innerText="æ".repeat(3000000)</script></body>');
-      },
-      async (base) => {
-        expect(await content(base)).toContain(
-          "Browser fallback failed: Page exceeds the 5 MiB size limit",
-        );
-        expect(await content(base + "/feed.xml")).toBe(xml);
-      },
-    );
-  } finally {
-    await closeSharedBrowser();
-  }
+  await serve(
+    (request, response) => {
+      if (request.headers["sec-fetch-dest"] !== "document") {
+        response.writeHead(403).end();
+        return;
+      }
+      if (request.url === "/feed.xml") {
+        response.writeHead(200, { "content-type": "application/xml" });
+        response.end(xml);
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end('<body><script>document.body.innerText="æ".repeat(3000000)</script></body>');
+    },
+    async (base) => {
+      expect(await content(base)).toContain(
+        "Browser fallback failed: Page exceeds the 5 MiB size limit",
+      );
+      expect(await content(base + "/feed.xml")).toBe(xml);
+    },
+  );
 }, 30_000);
 
 function textPdf(): Buffer {
@@ -471,55 +469,51 @@ test("blocks redirects to non-public addresses and caps excessive redirect hops"
 
 test("blocks private destinations and browser redirects in Chromium fallback", async () => {
   let internalHits = 0;
-  try {
-    await serve(
-      (_request, response) => {
-        internalHits++;
-        response.writeHead(200, { "Content-Type": "text/html" });
-        response.end("<article><h1>Internal Secret</h1><p>Should never be reached.</p></article>");
-      },
-      async (internalBase) => {
-        await serve(
-          (request, response) => {
-            if (request.headers["sec-fetch-dest"] !== "document") {
-              response.writeHead(403).end();
-              return;
-            }
-            if (request.url === "/browser-redirect") {
-              response.writeHead(302, { Location: `${internalBase}/secret` }).end();
-              return;
-            }
-            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-            response.end(`<!doctype html><html><body>
-              <article><h1>Public Shell</h1><p>${"Visible public content. ".repeat(15)}</p></article>
-              <script>
-                fetch(${JSON.stringify(`${internalBase}/api`)}).catch(() => {});
-              </script>
-            </body></html>`);
-          },
-          async (publicBase) => {
-            const subresource = await runWebSearchForTests(
-              { action: "content", apiKey: "fixture", url: `${publicBase}/subresource` },
-              undefined,
-              { allowPrivateOrigins: [publicBase] },
-            );
-            expect(subresource.details.content).toContain("Public Shell");
-            expect(internalHits).toBe(0);
+  await serve(
+    (_request, response) => {
+      internalHits++;
+      response.writeHead(200, { "Content-Type": "text/html" });
+      response.end("<article><h1>Internal Secret</h1><p>Should never be reached.</p></article>");
+    },
+    async (internalBase) => {
+      await serve(
+        (request, response) => {
+          if (request.headers["sec-fetch-dest"] !== "document") {
+            response.writeHead(403).end();
+            return;
+          }
+          if (request.url === "/browser-redirect") {
+            response.writeHead(302, { Location: `${internalBase}/secret` }).end();
+            return;
+          }
+          response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          response.end(`<!doctype html><html><body>
+            <article><h1>Public Shell</h1><p>${"Visible public content. ".repeat(15)}</p></article>
+            <script>
+              fetch(${JSON.stringify(`${internalBase}/api`)}).catch(() => {});
+            </script>
+          </body></html>`);
+        },
+        async (publicBase) => {
+          const subresource = await runWebSearchForTests(
+            { action: "content", apiKey: "fixture", url: `${publicBase}/subresource` },
+            undefined,
+            { allowPrivateOrigins: [publicBase] },
+          );
+          expect(subresource.details.content).toContain("Public Shell");
+          expect(internalHits).toBe(0);
 
-            const browserRedirect = await runWebSearchForTests(
-              { action: "content", apiKey: "fixture", url: `${publicBase}/browser-redirect` },
-              undefined,
-              { allowPrivateOrigins: [publicBase] },
-            );
-            expect(browserRedirect.details.content).not.toContain("Internal Secret");
-            expect(internalHits).toBe(0);
-          },
-        );
-      },
-    );
-  } finally {
-    await closeSharedBrowser();
-  }
+          const browserRedirect = await runWebSearchForTests(
+            { action: "content", apiKey: "fixture", url: `${publicBase}/browser-redirect` },
+            undefined,
+            { allowPrivateOrigins: [publicBase] },
+          );
+          expect(browserRedirect.details.content).not.toContain("Internal Secret");
+          expect(internalHits).toBe(0);
+        },
+      );
+    },
+  );
 }, 30_000);
 
 test("pins resolved DNS address on the HTTP connection without re-resolving", async () => {
@@ -550,67 +544,59 @@ test("pins resolved DNS address on the HTTP connection without re-resolving", as
 });
 
 test("browser fallback revisits cookie-setting redirects before rendering the final article", async () => {
-  try {
-    await serve(
-      (req, res) => {
-        if (req.url === "/start")
-          return void res
-            .writeHead(302, { Location: "/end", "Set-Cookie": "fixture=1; Path=/" })
-            .end();
-        if (req.headers.cookie !== "fixture=1") return void res.writeHead(403).end();
-        res.writeHead(200, { "Content-Type": "text/html" });
-        res.end(
-          "<article><h1>Cookie article</h1><p>" + "Accessible text. ".repeat(30) + "</p></article>",
-        );
-      },
-      async (base) => {
-        expect(await content(base + "/start")).toContain("Cookie article");
-      },
-    );
-  } finally {
-    await closeSharedBrowser();
-  }
+  await serve(
+    (req, res) => {
+      if (req.url === "/start")
+        return void res
+          .writeHead(302, { Location: "/end", "Set-Cookie": "fixture=1; Path=/" })
+          .end();
+      if (req.headers.cookie !== "fixture=1") return void res.writeHead(403).end();
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end(
+        "<article><h1>Cookie article</h1><p>" + "Accessible text. ".repeat(30) + "</p></article>",
+      );
+    },
+    async (base) => {
+      expect(await content(base + "/start")).toContain("Cookie article");
+    },
+  );
 }, 30_000);
 
 test("renders a DNS-pinned site, including a redirect and JavaScript subresource", async () => {
   const hosts: string[] = [];
-  try {
-    await serve(
-      (req, res) => {
-        hosts.push(req.headers.host!);
-        if (hosts.length === 1) return void res.writeHead(403).end();
-        if (req.url === "/start") return void res.writeHead(302, { Location: "/end" }).end();
-        if (req.url === "/page.js") {
-          res.writeHead(200, { "Content-Type": "text/javascript" });
-          res.end('document.querySelector("h1").textContent = "Rendered article"');
-          return;
-        }
-        res.writeHead(200, { "Content-Type": "text/html" });
-        res.end(
-          "<article><h1></h1><p>" +
-            "Visible content. ".repeat(30) +
-            '</p></article><script src="/page.js"></script>',
-        );
-      },
-      async (base) => {
-        const host = "pinned.invalid:" + new URL(base).port;
-        const origin = "http://" + host;
-        const response = await runWebSearchForTests(
-          { action: "content", apiKey: "fixture", url: origin + "/start" },
-          undefined,
-          {
-            allowPrivateOrigins: [origin],
-            lookup: async () => [{ address: "127.0.0.1", family: 4 }],
-          },
-        );
-        expect(response.text).toContain("Rendered article");
-        expect(hosts.length).toBeGreaterThanOrEqual(4);
-        expect(new Set(hosts)).toEqual(new Set([host]));
-      },
-    );
-  } finally {
-    await closeSharedBrowser();
-  }
+  await serve(
+    (req, res) => {
+      hosts.push(req.headers.host!);
+      if (hosts.length === 1) return void res.writeHead(403).end();
+      if (req.url === "/start") return void res.writeHead(302, { Location: "/end" }).end();
+      if (req.url === "/page.js") {
+        res.writeHead(200, { "Content-Type": "text/javascript" });
+        res.end('document.querySelector("h1").textContent = "Rendered article"');
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end(
+        "<article><h1></h1><p>" +
+          "Visible content. ".repeat(30) +
+          '</p></article><script src="/page.js"></script>',
+      );
+    },
+    async (base) => {
+      const host = "pinned.invalid:" + new URL(base).port;
+      const origin = "http://" + host;
+      const response = await runWebSearchForTests(
+        { action: "content", apiKey: "fixture", url: origin + "/start" },
+        undefined,
+        {
+          allowPrivateOrigins: [origin],
+          lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+        },
+      );
+      expect(response.text).toContain("Rendered article");
+      expect(hosts.length).toBeGreaterThanOrEqual(4);
+      expect(new Set(hosts)).toEqual(new Set([host]));
+    },
+  );
 }, 30_000);
 
 test("the Chromium proxy pins CONNECT tunnels and rejects private DNS destinations", async () => {

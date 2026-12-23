@@ -210,19 +210,16 @@ export class BrowserViewer {
   private async cloudStateFor(session: BrowserSession): Promise<CloudBrowserState> {
     const page = resolvePage(session);
     await session.pageIdentityPromises.get(page);
-    return {
-      ...this.cloudView(session, page),
-      url: page.url(),
-      title: await page.title(),
-      focused: (await this.focusedInput(page))?.focused,
-      login: (
-        await page.evaluate(credentialDocumentOperation, {
-          action: "detect" as const,
-          id: randomUUID(),
-        })
-      ).login,
-      pages: await pageDetails(session),
-    };
+    const view = this.cloudView(session, page);
+    const url = page.url();
+    const title = await page.title();
+    const focused = (await this.focusedInput(page))?.focused;
+    const { login } = await page.evaluate(credentialDocumentOperation, {
+      action: "detect" as const,
+      id: randomUUID(),
+    });
+    const pages = await pageDetails(session, undefined, { pageId: view.pageId, url, title });
+    return { ...view, url, title, focused, login, pages };
   }
 
   async cloudVideoGeometry(id: string, state: CloudBrowserState): Promise<NativeCaptureGeometry> {

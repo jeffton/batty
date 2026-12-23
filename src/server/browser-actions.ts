@@ -235,12 +235,13 @@ export async function performPageAction(
 export async function pageDetails(
   session: BrowserSession,
   selectedPageId = session.activePageId,
+  inspected?: { pageId: string; url: string; title: string },
 ): Promise<BrowserPageDetails[]> {
   return Promise.all(
     [...session.pages].map(async ([id, page]) => ({
       id,
-      url: page.url(),
-      title: await page.title(),
+      url: inspected?.pageId === id ? inspected.url : page.url(),
+      title: inspected?.pageId === id ? inspected.title : await page.title(),
       active: id === selectedPageId,
       identity: session.pageIdentities.get(page) ?? "auto",
     })),
@@ -343,7 +344,7 @@ export async function snapshotResult(
   output: ActionOutput = {},
 ): Promise<BrowserActionResult> {
   const location = await actionLocation(session, input.action, page, frame);
-  const pages = await pageDetails(session, session.agentPages.get(clientId) ?? "");
+  const pages = await pageDetails(session, session.agentPages.get(clientId) ?? "", location);
   const details = { ...location, pages };
   const header = locationHeader(location, frame === page.mainFrame());
   if (pages.length > 1) header.push(`Open pages: ${pages.map((entry) => entry.id).join(", ")}`);

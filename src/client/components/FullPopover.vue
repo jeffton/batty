@@ -16,6 +16,7 @@ const props = withDefaults(
     subtitle?: string;
     closeLabel?: string;
     reserveBottomInset?: boolean;
+    deferBody?: boolean;
   }>(),
   {
     subtitle: undefined,
@@ -29,6 +30,7 @@ const emit = defineEmits<{
 
 const popoverElement = ref<InstanceType<typeof BasePopover> | null>(null);
 const stackId = Symbol();
+const bodyOpened = ref(false);
 const stackOffset = computed(() => `${Math.max(0, openPopovers.value.indexOf(stackId)) * 6}px`);
 
 function removeFromStack(): void {
@@ -52,6 +54,7 @@ onBeforeUnmount(removeFromStack);
     ref="popoverElement"
     class="full-popover"
     :style="{ '--full-popover-stack-offset': stackOffset }"
+    @beforetoggle="bodyOpened = true"
     @toggle="onToggle"
   >
     <header class="full-popover__header">
@@ -82,7 +85,7 @@ onBeforeUnmount(removeFromStack);
       class="full-popover__body"
       :class="{ 'full-popover__body--reserve-bottom': props.reserveBottomInset }"
     >
-      <slot />
+      <slot v-if="!props.deferBody || bodyOpened" />
     </div>
     <slot name="footer" />
   </BasePopover>

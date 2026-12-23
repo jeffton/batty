@@ -90,6 +90,8 @@ export function registerRemoteWorkerCatalogTests() {
       b = await openInstance(directory, "b");
       const local = a;
       const remote = b;
+      const latestEntryId = remote.runtime.latestEntryId.bind(remote.runtime);
+      const cursor = vi.spyOn(remote.runtime, "latestEntryId");
       remote.faux.setResponses([
         fauxAssistantMessage(
           [
@@ -127,9 +129,8 @@ export function registerRemoteWorkerCatalogTests() {
       const historicalId = historical[0]!.sessionId;
 
       const historicalWorker = await remote.runtime.conversation(historicalId);
-      const expectedCursor = await remote.runtime.latestEntryId(historicalWorker.id);
+      const expectedCursor = await latestEntryId(historicalWorker.id);
       const reads = vi.spyOn(remote.runtime.storage, "scanEntries");
-      const cursor = vi.spyOn(remote.runtime, "latestEntryId");
       await connect(local, remote);
       await eventually(
         async () =>

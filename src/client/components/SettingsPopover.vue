@@ -41,6 +41,7 @@ function handlePopoverToggle(event: Event): void {
     :popover-id="props.popoverId"
     title="Settings"
     close-label="Close settings"
+    defer-body
     @toggle="handlePopoverToggle"
   >
     <template #header-content>

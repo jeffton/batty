@@ -268,13 +268,15 @@ test("Chromium quota error aborts atomically and keeps the previous cache", asyn
   const result = await evaluate(page, async () => {
     const c = (window as any).cache;
     let error = "";
+    let rowQueued = false;
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, key) {
-      if (value.order?.[1] === 2) throw new DOMException("Quota exceeded", "QuotaExceededError");
-      return put.call(this, value, key);
+      if (value.order?.[1] === 3) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      const request = put.call(this, value, key);
+      if (value.order?.[1] === 2) rowQueued = true;
+      return request;
     };
     try {
-      const noise = Array.from({ length: 80_000 }, () => crypto.randomUUID()).join("");
       await c.saveMainCache(
         { cacheScope: "quota", cacheExpiresAt: Date.now() + 60_000 },
         {
@@ -282,14 +284,12 @@ test("Chromium quota error aborts atomically and keeps the previous cache", asyn
           sessionId: "1",
           revision: 2,
           streamId: "a",
-          messages: [
-            {
-              id: "2",
-              role: "user",
-              timestamp: Date.now(),
-              blocks: [{ type: "text", text: noise }],
-            },
-          ],
+          messages: ["2", "3"].map((id) => ({
+            id,
+            role: "user",
+            timestamp: Date.now(),
+            blocks: [{ type: "text", text: `new message ${id}` }],
+          })),
           activeTools: [],
         },
       );
@@ -298,10 +298,31 @@ test("Chromium quota error aborts atomically and keeps the previous cache", asyn
     } finally {
       IDBObjectStore.prototype.put = put;
     }
-    return { error, restored: await c.readMainCache() };
+    const restored = await c.readMainCache();
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(c.installationStorageKey("main-reading-v1"));
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      const count = await new Promise<number>((resolve, reject) => {
+        const request = db.transaction("messages").objectStore("messages").count();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return {
+        error,
+        rowQueued,
+        revision: restored.session.revision,
+        ids: restored.session.messages.map((message: { id: string }) => message.id),
+        count,
+      };
+    } finally {
+      db.close();
+    }
   });
   expect(result.error).toContain("Quota");
-  expect(result.restored.session.messages[0].id).toBe("1");
+  expect(result).toMatchObject({ rowQueued: true, revision: 1, ids: ["1"], count: 1 });
   await context.close();
 });
 

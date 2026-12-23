@@ -93,6 +93,7 @@ onBeforeUnmount(() => {
     title="Cron"
     subtitle="Cron jobs and logs across all workspaces"
     close-label="Close cron popover"
+    defer-body
     @toggle="toggle"
   >
     <template #header-content>

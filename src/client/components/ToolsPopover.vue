@@ -88,6 +88,7 @@ onBeforeUnmount(() => {
     :popover-id="props.popoverId"
     title="Workspaces and tools"
     close-label="Close workspaces and tools"
+    defer-body
     @toggle="handleToggle"
   >
     <template #header-content>

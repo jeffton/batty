@@ -54,7 +54,6 @@ async function withRuntime(
       api: "openai-codex-responses",
       provider: "openai-codex",
       models: [{ id: mainModel }],
-      tokensPerSecond: 100_000,
     });
     if (timeoutMs !== undefined) {
       const open = Harness.open;
@@ -117,21 +116,21 @@ test.each(["provider", "finalization"] as const)(
   "a stalled %s releases main's FIFO, records one visible failure and fences late subagent.run",
   async (phase) => {
     await withRuntime(async (runtime, provider) => {
-      const entered = Promise.withResolvers<void>();
+      const stallAttempts = phase === "provider" ? MODEL_STREAM_STALL_MAX_ATTEMPTS : 1;
+      const entered = Array.from({ length: stallAttempts }, () => Promise.withResolvers<void>());
       const release = Promise.withResolvers<void>();
       const followup = Promise.withResolvers<void>();
       const conclude = Promise.withResolvers<void>();
       const call = tool("subagent", { action: "run", prompt: "must not be dispatched" });
-      const stall = async () => {
-        entered.resolve();
+      const stall = async (attempt: number) => {
+        entered[attempt]!.resolve();
         await release.promise;
       };
       if (phase === "finalization")
-        vi.spyOn(presentation, "applyMessageAttachments").mockImplementationOnce(stall);
-      const stallAttempts = phase === "provider" ? MODEL_STREAM_STALL_MAX_ATTEMPTS : 1;
+        vi.spyOn(presentation, "applyMessageAttachments").mockImplementationOnce(() => stall(0));
       provider.setResponses([
-        ...Array.from({ length: stallAttempts }, () => async () => {
-          if (phase === "provider") await stall();
+        ...entered.map((_, attempt) => async () => {
+          if (phase === "provider") await stall(attempt);
           return call;
         }),
         async (request) => {
@@ -142,12 +141,13 @@ test.each(["provider", "finalization"] as const)(
           return fauxAssistantMessage("queue drained");
         },
       ]);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const first = await runtime.main.submit(
           { type: "input", content: "start worker" },
           context,
         );
-        await entered.promise;
+        await entered[0]!.promise;
         const queued = [];
         for (const number of ["one", "two"]) {
           queued.push(
@@ -156,6 +156,10 @@ test.each(["provider", "finalization"] as const)(
               context,
             ),
           );
+        }
+        for (const attempt of entered) {
+          await attempt.promise;
+          await vi.advanceTimersByTimeAsync(shortDeadlineMs);
         }
         expect(await first.wait(context)).toMatchObject({
           status: "unanswered",
@@ -187,6 +191,7 @@ test.each(["provider", "finalization"] as const)(
         expect(await runtime.orchestration.listRunning()).toHaveLength(0);
         expect(provider.state.callCount).toBe(stallAttempts + 1);
       } finally {
+        vi.useRealTimers();
         release.resolve();
         conclude.resolve();
       }

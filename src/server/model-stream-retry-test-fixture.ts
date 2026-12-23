@@ -2,7 +2,7 @@ import { Harness } from "@earendil-works/pi-durable";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { vi } from "vite-plus/test";
-import { withModelStreamTimeout } from "./model-stream-timeout";
+import { MODEL_STREAM_STALL_MAX_ATTEMPTS, withModelStreamTimeout } from "./model-stream-timeout";
 import { recoverNetwork } from "./network-recovery";
 import type { fixture } from "./orchestration-test-fixture";
 
@@ -11,7 +11,7 @@ export function installTimeoutWrapper(
   stream: Parameters<typeof withModelStreamTimeout>[0],
   timeoutMs: number | (() => number),
   stallRetryDelayMs = 0,
-  stallMaxAttempts?: number,
+  stallMaxAttempts = MODEL_STREAM_STALL_MAX_ATTEMPTS,
   retry?: { enabled: boolean; maxRetries: number; baseDelayMs: number },
 ) {
   const wrapped = recoverNetwork(withModelStreamTimeout(stream), {
@@ -36,7 +36,7 @@ export function installTimeoutWrapper(
             ...settings?.stream,
             timeoutMs: typeof timeoutMs === "function" ? timeoutMs() : timeoutMs,
             stallRetryDelayMs,
-            ...(stallMaxAttempts !== undefined ? { stallMaxAttempts } : {}),
+            stallMaxAttempts,
           },
         },
       },

@@ -18,11 +18,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { loadConfig } from "./config";
-import {
-  MODEL_STREAM_IDLE_TIMEOUT_MS,
-  MODEL_STREAM_STALL_MAX_ATTEMPTS,
-  withModelStreamTimeout,
-} from "./model-stream-timeout";
+import { MODEL_STREAM_IDLE_TIMEOUT_MS, withModelStreamTimeout } from "./model-stream-timeout";
 import { doneStream, installTimeoutWrapper } from "./model-stream-retry-test-fixture";
 import { writeStoredOptions } from "./options";
 import { fixture, until } from "./orchestration-test-fixture";
@@ -34,68 +30,83 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-test("fake timers: 30s stalls retry up to exactly 5 attempts and fail visibly after the 5th", async () => {
-  vi.useFakeTimers();
-  const state = await fixture();
-  const calls: { startedAt: number; signal?: AbortSignal }[] = [];
-  const started = Array.from({ length: MODEL_STREAM_STALL_MAX_ATTEMPTS }, () =>
-    Promise.withResolvers<void>(),
-  );
-  installTimeoutWrapper(
-    state,
-    (_model, _request, options) => {
-      const index = calls.length;
-      calls.push({ startedAt: Date.now(), signal: options?.signal });
-      started[index]?.resolve();
-      return new AssistantMessageEventStream();
-    },
-    MODEL_STREAM_IDLE_TIMEOUT_MS,
-    1_000,
-  );
-  const { harness, main } = await state.open();
-  const submission = await main.submit({ type: "input", content: "stall five times" }, context);
-  const settled = submission.wait(context);
-
-  for (let attempt = 1; attempt <= MODEL_STREAM_STALL_MAX_ATTEMPTS; attempt++) {
-    await started[attempt - 1]!.promise;
-    await vi.advanceTimersByTimeAsync(MODEL_STREAM_IDLE_TIMEOUT_MS - 1);
-    expect(calls[attempt - 1]!.signal?.aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(calls[attempt - 1]!.signal?.aborted).toBe(true);
-    if (attempt < MODEL_STREAM_STALL_MAX_ATTEMPTS) {
-      // Let the immediate retry-state commit settle without advancing fake timers.
-      for (let i = 0; i < 20; i++) {
-        if ((await harness.snapshot(LiveDoc, main.id, context))?.generation?.stallRetry) break;
-        await Promise.resolve();
-      }
-      expect((await harness.snapshot(LiveDoc, main.id, context))?.generation?.stallRetry).toEqual({
-        attempt: attempt + 1,
-        maxAttempts: MODEL_STREAM_STALL_MAX_ATTEMPTS,
-      });
-      await vi.advanceTimersByTimeAsync(1_000);
-    }
-  }
-
-  expect(await settled).toMatchObject({
-    status: "unanswered",
-    reason: "model_error",
-    detail: expect.stringContaining("(after 5 attempts)"),
-  });
-  expect(calls).toHaveLength(5);
-  const entries = (await main.context(context)).entries;
-  const assistantErrors = entries
-    .flatMap((entry) => entry.model ?? [])
-    .filter(
-      (message): message is AssistantMessage =>
-        message.role === "assistant" && message.stopReason === "error",
+test.each(["recovers", "stalls"] as const)(
+  "a native stream that %s on attempt 10 stops there after nine 60-second stalls",
+  async (outcome) => {
+    vi.useFakeTimers();
+    const state = await fixture();
+    const signals: (AbortSignal | undefined)[] = [];
+    const started = Array.from({ length: 10 }, () => Promise.withResolvers<void>());
+    installTimeoutWrapper(
+      state,
+      (_model, _request, options) => {
+        const index = signals.push(options?.signal) - 1;
+        started[index]?.resolve();
+        if (outcome === "recovers" && index === 9)
+          return doneStream(fauxAssistantMessage([fauxText("Recovered on attempt ten")]));
+        return new AssistantMessageEventStream();
+      },
+      MODEL_STREAM_IDLE_TIMEOUT_MS,
+      1_000,
     );
-  expect(assistantErrors).toHaveLength(1);
-  expect(assistantErrors[0]!.errorMessage).toContain("Model stream stalled");
-  expect(assistantErrors[0]!.errorMessage).toContain("(after 5 attempts)");
-  const live = await harness.snapshot(LiveDoc, main.id, context);
-  expect(live?.generation).toBeUndefined();
-  expect(live?.run).toBeUndefined();
-});
+    const { harness, main } = await state.open();
+    const submission = await main.submit(
+      { type: "input", content: "test watchdog budget" },
+      context,
+    );
+    const settled = submission.wait(context);
+
+    for (let attempt = 1; attempt <= 10; attempt++) {
+      await started[attempt - 1]!.promise;
+      if (outcome === "recovers" && attempt === 10) break;
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(signals[attempt - 1]?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signals[attempt - 1]?.aborted).toBe(true);
+      if (attempt < 10) {
+        // Let the immediate retry-state commit settle without advancing fake timers.
+        for (let i = 0; i < 20; i++) {
+          if ((await harness.snapshot(LiveDoc, main.id, context))?.generation?.stallRetry) break;
+          await Promise.resolve();
+        }
+        expect((await harness.snapshot(LiveDoc, main.id, context))?.generation?.stallRetry).toEqual(
+          {
+            attempt: attempt + 1,
+            maxAttempts: 10,
+          },
+        );
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+    }
+
+    const result = await settled;
+    expect(signals).toHaveLength(10);
+    const replies = (await main.context(context)).entries
+      .flatMap((entry) => entry.model ?? [])
+      .filter((message): message is AssistantMessage => message.role === "assistant");
+    expect(replies).toHaveLength(1);
+    if (outcome === "recovers") {
+      expect(result.status).toBe("done");
+      expect(replies[0]).toMatchObject({
+        stopReason: "stop",
+        content: [expect.objectContaining({ text: "Recovered on attempt ten" })],
+      });
+    } else {
+      const detail = expect.stringMatching(
+        /Model stream stalled: no provider progress for 60000 ms .* \(after 10 attempts\)/,
+      );
+      expect(result).toMatchObject({ status: "unanswered", reason: "model_error", detail });
+      expect(replies[0]).toMatchObject({
+        stopReason: "error",
+        rawStopReason: "model_stream_stalled",
+        errorMessage: detail,
+      });
+    }
+    const live = await harness.snapshot(LiveDoc, main.id, context);
+    expect(live?.generation).toBeUndefined();
+    expect(live?.run).toBeUndefined();
+  },
+);
 
 test("fake timers: 1st attempt success stops immediately and 3rd attempt success recovers cleanly", async () => {
   vi.useFakeTimers();
@@ -215,7 +226,7 @@ test("abandoned partial text, thinking and tool call are cleared before retry wi
   await attempt2Started.promise;
   const retryingLive = await harness.snapshot(LiveDoc, main.id, context);
   expect(retryingLive?.generation?.message).toBeUndefined();
-  expect(retryingLive?.generation?.stallRetry).toEqual({ attempt: 2, maxAttempts: 5 });
+  expect(retryingLive?.generation?.stallRetry).toEqual({ attempt: 2, maxAttempts: 10 });
 
   attempt2Gate.resolve();
   expect((await submission.wait(context)).status).toBe("done");
@@ -350,6 +361,23 @@ test.each([
       rawStopReason: "content_filter",
     }),
     expectedStatus: "unanswered",
+  },
+  {
+    name: "provider Request blocked error",
+    response: () =>
+      fauxAssistantMessage([], {
+        stopReason: "error",
+        errorMessage: "Codex error: Request blocked",
+      }),
+    expectedStatus: "unanswered",
+  },
+  {
+    name: "provider output limit",
+    response: () => ({
+      ...fauxAssistantMessage([], { stopReason: "length" }),
+      rawStopReason: "incomplete.max_output_tokens",
+    }),
+    expectedStatus: "done",
   },
   {
     name: "provider 401 auth error",

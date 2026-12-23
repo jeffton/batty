@@ -96,13 +96,13 @@ test("reasoning and raw provider progress extend the idle deadline beyond total 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("tool arguments reset the default 30-second idle deadline but transport pings do not", async () => {
+test("tool arguments reset the default 60-second idle deadline but transport pings do not", async () => {
   vi.useFakeTimers();
   const state = pending();
   const progress = state.options().onProviderStreamEvent!;
-  await vi.advanceTimersByTimeAsync(29_000);
+  await vi.advanceTimersByTimeAsync(59_000);
   await progress({ type: "response.function_call_arguments.delta", delta: "part" }, model);
-  await vi.advanceTimersByTimeAsync(29_000);
+  await vi.advanceTimersByTimeAsync(59_000);
   await progress({ type: "ping" }, model);
   await vi.advanceTimersByTimeAsync(999);
   expect(state.options().signal!.aborted).toBe(false);
@@ -110,7 +110,7 @@ test("tool arguments reset the default 30-second idle deadline but transport pin
   expect(state.options().signal!.aborted).toBe(true);
   expect(await state.output.result()).toMatchObject({
     stopReason: "error",
-    errorMessage: expect.stringContaining("no provider progress for 30000 ms"),
+    errorMessage: expect.stringContaining("no provider progress for 60000 ms"),
   });
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -123,7 +123,7 @@ test("status events, duplicate deltas and unchanged tool arguments cannot extend
   const partial = fauxAssistantMessage([call]);
   state.source.push({ type: "toolcall_start", contentIndex: 0, partial });
   for (let i = 0; i < 3; i++) {
-    await vi.advanceTimersByTimeAsync(29_000);
+    await vi.advanceTimersByTimeAsync(59_000);
     call.arguments.prompt += "a";
     state.source.push({ type: "toolcall_delta", contentIndex: 0, partial, delta: "a" });
     await vi.advanceTimersByTimeAsync(0);
@@ -136,7 +136,7 @@ test("status events, duplicate deltas and unchanged tool arguments cannot extend
     "codex.rate_limits",
     "response.function_call_arguments.delta",
   ]) {
-    await vi.advanceTimersByTimeAsync(5999);
+    await vi.advanceTimersByTimeAsync(11_999);
     await raw({ type, delta: "a", sequence_number: 12 }, model);
     state.source.push({ type: "toolcall_delta", contentIndex: 0, partial, delta: "a" });
   }
@@ -161,7 +161,7 @@ test.each(["done", "end"])(
     vi.spyOn(state.source, "result").mockReturnValue(late.promise);
     if (end === "done") state.source.push({ type: "done", message: completed, reason: "toolUse" });
     else state.source.end();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(await state.output.result()).toMatchObject({
       stopReason: "error",
       rawStopReason: "model_stream_stalled",
@@ -227,7 +227,7 @@ test.each([
     vi.useFakeTimers();
     const state = pending();
     await state.options().onProviderStreamEvent!(event, model);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(await state.output.result()).toMatchObject({
       stopReason: "error",
       rawStopReason: "refusal",
@@ -303,7 +303,7 @@ test("a known Codex HTTP failure is not retryable when its response body stalls"
     ),
   )(model, { messages: [] }, { onResponse: () => received.resolve() });
   await received.promise;
-  await vi.advanceTimersByTimeAsync(30_000);
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(await stream.result()).toMatchObject({
     stopReason: "error",
     rawStopReason: "model_stream_provider_error",
@@ -311,7 +311,7 @@ test("a known Codex HTTP failure is not retryable when its response body stalls"
   });
 });
 
-test("Codex cancels a silent SSE response body at the default 30-second idle deadline", async () => {
+test("Codex cancels a silent SSE response body at the default 60-second idle deadline", async () => {
   vi.useFakeTimers();
   const cancel = vi.fn();
   const body = new ReadableStream<Uint8Array>({
@@ -333,12 +333,12 @@ test("Codex cancels a silent SSE response body at the default 30-second idle dea
       { ...options, apiKey, transport: "sse", fetch },
     ),
   )(model, { messages: [] });
-  await vi.advanceTimersByTimeAsync(29_999);
+  await vi.advanceTimersByTimeAsync(59_999);
   expect(cancel).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(await output.result()).toMatchObject({
     stopReason: "error",
-    errorMessage: expect.stringContaining("no provider progress for 30000 ms"),
+    errorMessage: expect.stringContaining("no provider progress for 60000 ms"),
   });
   await vi.advanceTimersByTimeAsync(0);
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -428,11 +428,11 @@ test.each(["websocket", "sse"] as const)(
       });
       const chunks = ["\\u", "0", "0", "4", "1", "x"];
       for (const [seq, chunk] of chunks.entries()) {
-        await vi.advanceTimersByTimeAsync(12_000);
+        await vi.advanceTimersByTimeAsync(59_000);
         await packet(argument(seq + 3, chunk));
       }
       for (const type of ["heartbeat", "ping", "response.in_progress"]) {
-        await vi.advanceTimersByTimeAsync(9_000);
+        await vi.advanceTimersByTimeAsync(19_000);
         send!(argument(8, "x"));
         send!(events[1]!);
         await packet({ type });

@@ -15,8 +15,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test.each([2, 3, 4, 5])(
-  "SQLite reopen resumes an interrupted dispatched watchdog retry (attempt %i/5) in the same generation and finishes",
+test.each([2, 3, 4, 5, 10])(
+  "SQLite reopen resumes an interrupted dispatched watchdog retry (attempt %i/10) in the same generation and finishes",
   async (interruptAt) => {
     const state = await fixture();
     let providerCalls = 0;
@@ -74,18 +74,18 @@ test.each([2, 3, 4, 5])(
   },
 );
 
-test("SQLite reopen during dispatched attempt 5 keeps the stall counter so a subsequent stall fails without a 7th call", async () => {
+test("SQLite reopen during dispatched attempt 10 keeps the stall counter so a subsequent stall fails without a 12th call", async () => {
   const state = await fixture();
   let providerCalls = 0;
-  const fifthDispatched = Promise.withResolvers<void>();
+  const lastDispatched = Promise.withResolvers<void>();
   installTimeoutWrapper(
     state,
     () => {
       providerCalls++;
-      if (providerCalls === 5) fifthDispatched.resolve();
+      if (providerCalls === 10) lastDispatched.resolve();
       return new AssistantMessageEventStream();
     },
-    () => (providerCalls === 4 ? 5_000 : 30),
+    () => (providerCalls === 9 ? 5_000 : 30),
     0,
     undefined,
     FAST_RETRY,
@@ -93,19 +93,19 @@ test("SQLite reopen during dispatched attempt 5 keeps the stall counter so a sub
 
   let { harness, main } = await state.open();
   await main.submit({ type: "input", content: "stall even after reopen" }, context);
-  await fifthDispatched.promise;
-  expect(providerCalls).toBe(5);
+  await lastDispatched.promise;
+  expect(providerCalls).toBe(10);
 
   await harness.close(context);
   ({ harness, main } = await state.open());
   await main.waitForIdle(context);
 
-  expect(providerCalls).toBe(6);
+  expect(providerCalls).toBe(11);
   const live = await harness.snapshot(LiveDoc, main.id, context);
   expect(live?.run).toBeUndefined();
   expect(live?.runFailure).toMatchObject({
     reason: "model_error",
-    detail: expect.stringContaining("(after 5 attempts)"),
+    detail: expect.stringContaining("(after 10 attempts)"),
   });
 });
 
@@ -169,11 +169,10 @@ test("SQLite reopen during dispatched attempt 2 preserves the remaining watchdog
   ({ harness, main } = await state.open());
   await main.waitForIdle(context);
 
-  // Calls 1–2 before restart, then resumed attempt 2 + watchdog retries 3, 4, 5 = 6 total (not 7).
-  expect(providerCalls).toBe(6);
+  expect(providerCalls).toBe(11);
   expect((await harness.snapshot(LiveDoc, main.id, context))?.runFailure).toMatchObject({
     reason: "model_error",
-    detail: expect.stringContaining("(after 5 attempts)"),
+    detail: expect.stringContaining("(after 10 attempts)"),
   });
 });
 
@@ -427,33 +426,33 @@ test.each([
   },
 );
 
-test("unclean crash during dispatched attempt 5 recovers via native interrupted retry without resetting stallAttempt", async () => {
+test("unclean crash during dispatched attempt 10 recovers via native interrupted retry without resetting stallAttempt", async () => {
   const state = await fixture();
   let providerCalls = 0;
-  const fifthDispatched = Promise.withResolvers<void>();
+  const lastDispatched = Promise.withResolvers<void>();
   installTimeoutWrapper(
     state,
     () => {
       providerCalls++;
-      if (providerCalls < 5) return new AssistantMessageEventStream();
-      if (providerCalls === 5) {
-        fifthDispatched.resolve();
+      if (providerCalls < 10) return new AssistantMessageEventStream();
+      if (providerCalls === 10) {
+        lastDispatched.resolve();
         return new AssistantMessageEventStream();
       }
       return doneStream(fauxAssistantMessage([fauxText("Recovered after unclean crash")]));
     },
-    () => (providerCalls === 4 ? 5_000 : 30),
+    () => (providerCalls === 9 ? 5_000 : 30),
     0,
     undefined,
     FAST_RETRY,
   );
 
   let { harness, main } = await state.open();
-  await main.submit({ type: "input", content: "crash on 5th" }, context);
-  await fifthDispatched.promise;
+  await main.submit({ type: "input", content: "crash on tenth attempt" }, context);
+  await lastDispatched.promise;
   const taskBefore = (await harness.snapshot(LiveDoc, main.id, context))?.run?.taskId;
   expect(taskBefore).toBeDefined();
-  expect(providerCalls).toBe(5);
+  expect(providerCalls).toBe(10);
 
   await harness.close(context);
   // Simulate an unclean crash (SIGKILL) where close() could not revert running -> pending.
@@ -469,7 +468,7 @@ test("unclean crash during dispatched attempt 5 recovers via native interrupted 
   ({ harness, main } = await state.open());
   await main.waitForIdle(context);
 
-  expect(providerCalls).toBe(6);
+  expect(providerCalls).toBe(11);
   const live = await harness.snapshot(LiveDoc, main.id, context);
   expect(live?.run).toBeUndefined();
   expect(live?.runFailure).toBeUndefined();

@@ -25,7 +25,7 @@ const realDeadline = process.env.BATTY_TEST_REAL_MODEL_DEADLINE === "1";
 const shortDeadlineMs = 600;
 const deadlineMs = realDeadline ? MODEL_STREAM_IDLE_TIMEOUT_MS : shortDeadlineMs;
 const timeoutOverrideMs = realDeadline ? undefined : shortDeadlineMs;
-const bashSeconds = realDeadline ? 61 : 1.5;
+const bashSeconds = realDeadline ? deadlineMs / 1000 + 1 : 1.5;
 const mainModel = "stream-lifetime-fixture";
 
 const tool = (name: string, args: Record<string, JsonValue>) =>
@@ -192,7 +192,7 @@ test.each(["provider", "finalization"] as const)(
       }
     }, shortDeadlineMs);
   },
-  15_000,
+  30_000,
 );
 
 test("stalled membership resolution cannot admit a late tool checkpoint", async () => {
@@ -288,7 +288,7 @@ test.skipIf(process.platform === "win32")(
       });
     }, timeoutOverrideMs);
   },
-  realDeadline ? 80_000 : 15_000,
+  realDeadline ? deadlineMs + 20_000 : 15_000,
 );
 
 test(
@@ -356,5 +356,5 @@ test(
       }
     }, timeoutOverrideMs);
   },
-  realDeadline ? 50_000 : 15_000,
+  realDeadline ? deadlineMs + 20_000 : 15_000,
 );

@@ -3,8 +3,8 @@ import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { modelStreamProgress } from "./model-stream-progress";
 
-export const MODEL_STREAM_IDLE_TIMEOUT_MS = 30_000;
-export const MODEL_STREAM_STALL_MAX_ATTEMPTS = 5;
+export const MODEL_STREAM_IDLE_TIMEOUT_MS = 60_000;
+export const MODEL_STREAM_STALL_MAX_ATTEMPTS = 10;
 
 function isProviderRefusalEvent(event: unknown): boolean {
   if (!event || typeof event !== "object") return false;

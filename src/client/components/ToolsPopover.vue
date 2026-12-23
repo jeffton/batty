@@ -2,6 +2,7 @@
 import LoadingIndicator from "@/client/components/LoadingIndicator.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import FullPopover from "@/client/components/FullPopover.vue";
+import { usePopoverPanel } from "@/client/lib/popover-panel";
 import WorkspaceCodePopover from "./WorkspaceCodePopover.vue";
 import type { WorkspaceInfo } from "@/shared/types";
 import PopoverTabs from "./PopoverTabs.vue";
@@ -18,6 +19,7 @@ const tabs = ["Workspaces", "Skills", "MCPs", "Tools"] as const;
 type Tab = (typeof tabs)[number];
 const activeTab = ref<string>("Workspaces");
 const open = ref(false);
+const { active: mcpOpen, mounted: mcpMounted } = usePopoverPanel(open, activeTab, "MCPs");
 const browsingWorkspace = ref<WorkspaceInfo>();
 const loading = ref(false);
 const error = ref("");
@@ -139,7 +141,7 @@ onBeforeUnmount(() => {
       :aria-labelledby="tabId('MCPs')"
       class="tools-popover__pane tools-popover__mcp"
     >
-      <McpSettingsPanel :active="open" />
+      <McpSettingsPanel v-if="mcpMounted" :active="mcpOpen" />
     </div>
     <div
       v-for="tab in ['Skills', 'Tools'] as const"

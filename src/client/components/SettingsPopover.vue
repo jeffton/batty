@@ -2,6 +2,7 @@
 import { LogOut } from "@lucide/vue";
 import { ref } from "vue";
 import FullPopover from "@/client/components/FullPopover.vue";
+import { usePopoverPanel } from "@/client/lib/popover-panel";
 import PopoverTabs from "./PopoverTabs.vue";
 import AssistantSettings from "./settings/AssistantSettings.vue";
 import AuthSettings from "./settings/AuthSettings.vue";
@@ -15,6 +16,7 @@ const emit = defineEmits<{ logout: [] }>();
 const tabs = ["Assistant", "Auth", "Remote"] as const;
 const activeTab = ref<string>("Assistant");
 const open = ref(false);
+const { active: authOpen, mounted: authMounted } = usePopoverPanel(open, activeTab, "Auth");
 const expandedItemId = ref<string>();
 
 function closePopover(): void {
@@ -61,9 +63,9 @@ function handlePopoverToggle(event: Event): void {
         <AssistantSettings :open="open" />
       </template>
       <RemoteSettings v-else-if="tab === 'Remote'" :open="open && activeTab === 'Remote'" />
-      <template v-else>
-        <AuthSettings v-model:expanded-item-id="expandedItemId" :open="open" />
-        <EnvironmentSettings :open="open" />
+      <template v-else-if="authMounted">
+        <AuthSettings v-model:expanded-item-id="expandedItemId" :open="authOpen" />
+        <EnvironmentSettings :open="authOpen" />
         <section class="settings-popover__section settings-popover__section--logout">
           <button
             class="settings-popover__action settings-popover__action--danger"

@@ -763,11 +763,13 @@ for (const width of [390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const appearanceRequests: unknown[] = [];
     const environmentRequests: unknown[] = [];
+    let environmentLoads = 0;
     let environmentNames = ["PROJECT_ROOT"];
     try {
-      await fixtureOperation(server, page, "environment.list", async () => ({
-        value: { names: environmentNames },
-      }));
+      await fixtureOperation(server, page, "environment.list", async () => {
+        environmentLoads++;
+        return { value: { names: environmentNames } };
+      });
       await fixtureOperation(server, page, "environment.set", async (input) => {
         environmentRequests.push(input);
         environmentNames = ["PROJECT_ROOT", "NEW_KEY"];
@@ -830,7 +832,10 @@ for (const width of [390]) {
       expect(await page.getByRole("textbox", { name: "Assistant name" }).inputValue()).toBe(
         "Unsaved name",
       );
+      expect(environmentLoads).toBe(0);
       await page.getByRole("tab", { name: "Auth", exact: true }).click();
+      await page.getByText("PROJECT_ROOT", { exact: true }).waitFor();
+      expect(environmentLoads).toBe(1);
       await page.getByRole("button", { name: "Edit Gemini API key" }).click();
       const keyInput = page.getByPlaceholder("Paste Gemini API key");
       await keyInput.fill("Unsaved key draft");
@@ -848,6 +853,7 @@ for (const width of [390]) {
       ).toBe("Unsaved name");
       await page.getByRole("tab", { name: "Auth", exact: true }).click();
       expect(await keyInput.inputValue()).toBe("Unsaved key draft");
+      expect(environmentLoads).toBe(1);
       expect(
         await page.getByRole("textbox", { name: "Variable name", exact: true }).inputValue(),
       ).toBe("NEW_KEY");

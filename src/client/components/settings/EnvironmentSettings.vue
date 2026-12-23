@@ -64,6 +64,7 @@ watch(
       environmentValue.value = "";
     }
   },
+  { immediate: true },
 );
 </script>
 

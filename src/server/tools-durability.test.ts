@@ -448,83 +448,109 @@ describe("durable tool bridge", () => {
     view.stop();
   });
 
-  it("stops a worker's native shell after an explicit subagent stop", async () => {
-    const { directory, harness, main, registry, faux } = await fixture();
-    const orchestration = createOrchestration({
-      workspaces: [
-        {
-          id: "test",
-          path: directory,
-          label: "test",
-          kind: "workspace",
-          isPinned: false,
-          isAssistant: false,
-        },
-      ],
-    });
-    registry.install(orchestration.extension);
+  const workerStopTimeout = 15_000;
 
-    await orchestration.bind(harness, main);
-    cleanups.push(async () => {
-      orchestration.close();
-    });
-    let workerId = "";
-    faux.setResponses(
-      Array.from({ length: 20 }, () => (request) => {
-        const last = request.messages.findLast((message) => message.role !== "system");
-        if (last?.role === "user" && last.content === "launch worker")
-          return fauxAssistantMessage(
-            [fauxToolCall("subagent", { action: "run", prompt: "worker shell" })],
-            { stopReason: "toolUse" },
-          );
-        if (
-          last?.role === "user" &&
-          typeof last.content === "string" &&
-          last.content.endsWith("Assigned task:\n\nworker shell")
-        )
-          return fauxAssistantMessage(
-            [
-              fauxToolCall(shellName, {
-                command:
-                  process.platform === "win32"
-                    ? "Set-Content worker-started started; Start-Sleep 2; Set-Content worker-marker survived"
-                    : "echo started > worker-started; sleep 2; echo survived > worker-marker",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        if (last?.role === "user" && last.content === "stop worker")
-          return fauxAssistantMessage(
-            [fauxToolCall("subagent", { action: "stop", sessionId: workerId })],
-            { stopReason: "toolUse" },
-          );
-        return fauxAssistantMessage([fauxText("done")]);
-      }),
-    );
-    await (
-      await main.submit({ type: "input", content: "launch worker" }, BACKGROUND_CONTEXT)
-    ).wait(BACKGROUND_CONTEXT);
-    for (let attempt = 0; attempt < 200; attempt++) {
-      try {
-        await fs.access(path.join(directory, "worker-started"));
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  it(
+    "stops a worker's native shell after an explicit subagent stop",
+    async () => {
+      const { directory, harness, main, registry, faux } = await fixture();
+      const command = (
+        process.platform === "win32"
+          ? [
+              "Set-Content worker-pid.tmp $PID",
+              "Move-Item worker-pid.tmp worker-started",
+              "$wait = [Diagnostics.Stopwatch]::StartNew()",
+              `while (!(Test-Path worker-release)) { if ($wait.ElapsedMilliseconds -ge ${workerStopTimeout}) { exit 1 }; Start-Sleep -Milliseconds 25 }`,
+              "Set-Content worker-marker survived",
+            ]
+          : [
+              'echo "$$" > worker-pid.tmp',
+              "mv worker-pid.tmp worker-started",
+              `deadline=$((SECONDS + ${workerStopTimeout / 1000} + 1))`,
+              "while [ ! -f worker-release ]; do (( SECONDS < deadline )) || exit 1; sleep 0.025; done",
+              "echo survived > worker-marker",
+            ]
+      ).join("; ");
+      const orchestration = createOrchestration({
+        workspaces: [
+          {
+            id: "test",
+            path: directory,
+            label: "test",
+            kind: "workspace",
+            isPinned: false,
+            isAssistant: false,
+          },
+        ],
+      });
+      registry.install(orchestration.extension);
+
+      await orchestration.bind(harness, main);
+      cleanups.push(async () => {
+        orchestration.close();
+      });
+      let workerId = "";
+      faux.setResponses(
+        Array.from({ length: 20 }, () => (request) => {
+          const last = request.messages.findLast((message) => message.role !== "system");
+          if (last?.role === "user" && last.content === "launch worker")
+            return fauxAssistantMessage(
+              [fauxToolCall("subagent", { action: "run", prompt: "worker shell" })],
+              { stopReason: "toolUse" },
+            );
+          if (
+            last?.role === "user" &&
+            typeof last.content === "string" &&
+            last.content.endsWith("Assigned task:\n\nworker shell")
+          )
+            return fauxAssistantMessage([fauxToolCall(shellName, { command })], {
+              stopReason: "toolUse",
+            });
+          if (last?.role === "user" && last.content === "stop worker")
+            return fauxAssistantMessage(
+              [fauxToolCall("subagent", { action: "stop", sessionId: workerId })],
+              { stopReason: "toolUse" },
+            );
+          return fauxAssistantMessage([fauxText("done")]);
+        }),
+      );
+      await (
+        await main.submit({ type: "input", content: "launch worker" }, BACKGROUND_CONTEXT)
+      ).wait(BACKGROUND_CONTEXT);
+      for (let attempt = 0; attempt < 200; attempt++) {
+        try {
+          await fs.access(path.join(directory, "worker-started"));
+          break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        await delay(10);
       }
-      await delay(10);
-    }
-    await fs.access(path.join(directory, "worker-started"));
-    workerId = Object.keys(
-      (await harness.snapshot(OrchestrationDoc, BACKGROUND_CONTEXT))!.workers,
-    )[0]!;
-    await (
-      await main.submit({ type: "input", content: "stop worker" }, BACKGROUND_CONTEXT)
-    ).wait(BACKGROUND_CONTEXT);
-    await delay(2200);
-    await expect(fs.access(path.join(directory, "worker-marker"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  }, 15_000);
+      const shellPid = Number(await fs.readFile(path.join(directory, "worker-started"), "utf8"));
+      workerId = Object.keys(
+        (await harness.snapshot(OrchestrationDoc, BACKGROUND_CONTEXT))!.workers,
+      )[0]!;
+      await (
+        await main.submit({ type: "input", content: "stop worker" }, BACKGROUND_CONTEXT)
+      ).wait(BACKGROUND_CONTEXT);
+      await fs.writeFile(path.join(directory, "worker-release"), "");
+      await expect
+        .poll(() => {
+          try {
+            process.kill(shellPid, 0);
+            return false;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+            throw error;
+          }
+        })
+        .toBe(true);
+      await expect(fs.access(path.join(directory, "worker-marker"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+    workerStopTimeout,
+  );
 
   it("gives two subagent calls distinct durable identities and exposes their details", async () => {
     const { directory, harness, main, registry, faux } = await fixture();

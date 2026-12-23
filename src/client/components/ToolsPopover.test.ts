@@ -69,6 +69,7 @@ describe("Workspaces and tools", () => {
       expect(workspacePanel.text()).toContain("/work/project");
       expect(workspacePanel.text()).toContain("feature/current");
       expect(getWorkspaces).toHaveBeenCalledTimes(1);
+      expect(wrapper.findComponent({ name: "McpSettingsPanel" }).exists()).toBe(false);
       await workspacePanel.get("button").trigger("click");
       expect(wrapper.getComponent({ name: "WorkspaceCodePopover" }).props("workspace")).toEqual(
         store.workspaces[0],
@@ -83,6 +84,7 @@ describe("Workspaces and tools", () => {
       expect(wrapper.getComponent({ name: "McpSettingsPanel" }).props("active")).toBe(true);
       await wrapper.get("#tools-test-MCPs-tab").trigger("keydown", { key: "ArrowRight" });
       const toolsPanel = wrapper.get("#tools-test-Tools-panel");
+      expect(wrapper.getComponent({ name: "McpSettingsPanel" }).props("active")).toBe(true);
       expect(toolsPanel.text()).toContain("Read files");
       for (const tool of (await vi.mocked(getSessionResources).mock.results[0]!.value).tools) {
         expect(toolsPanel.text()).toContain(tool.name);

@@ -212,6 +212,7 @@ watch(
       void store.refreshProviderAuthStatus();
     }
   },
+  { immediate: true },
 );
 </script>
 

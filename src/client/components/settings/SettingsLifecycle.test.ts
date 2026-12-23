@@ -31,7 +31,7 @@ function setup() {
         FullPopover: {
           name: "FullPopover",
           emits: ["toggle"],
-          template: '<div class="settings-popover"><slot /></div>',
+          template: '<div class="settings-popover"><slot name="header-content" /><slot /></div>',
         },
         ModelConfigSelector: true,
         RouterLink: { template: "<a><slot /></a>" },
@@ -50,11 +50,15 @@ function section(wrapper: ReturnType<typeof setup>["wrapper"], title: string) {
 }
 
 describe("Settings popover lifecycle", () => {
-  it("refreshes remote settings on opening and clears environment drafts on closing", async () => {
+  it("loads Auth only when visited and clears environment drafts on closing", async () => {
     const { wrapper, refreshAuth, toggle } = setup();
     expect(refreshAuth).not.toHaveBeenCalled();
     expect(listEnvironmentVariables).not.toHaveBeenCalled();
     await toggle("open");
+    expect(refreshAuth).not.toHaveBeenCalled();
+    expect(listEnvironmentVariables).not.toHaveBeenCalled();
+    await wrapper.get("#settings-test-Auth-tab").trigger("click");
+    await flushPromises();
     expect(refreshAuth).toHaveBeenCalledTimes(1);
     expect(listEnvironmentVariables).toHaveBeenCalledTimes(1);
     const environment = section(wrapper, "Environment variables");
@@ -82,6 +86,7 @@ describe("Settings popover lifecycle", () => {
     const { wrapper, store, toggle } = setup();
     vi.spyOn(store, "setBraveSearchApiKey").mockRejectedValue(new Error("Invalid search key"));
     await toggle("open");
+    await wrapper.get("#settings-test-Auth-tab").trigger("click");
     const auth = section(wrapper, "Brave Search API key");
     await auth.get("button").trigger("click");
     await auth.get("input").setValue("invalid");

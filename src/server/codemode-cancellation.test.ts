@@ -20,10 +20,12 @@ const { fixture, cleanups } = createToolsTestFixture();
 it("joins real nested browser recovery before a sandbox timeout returns, preventing delayed mutations", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-codemode-browser-cancel-"));
   const service = new BrowserService(undefined, 4, root);
-  let evaluationStarted!: () => void;
-  const entered = new Promise<void>((resolve) => (evaluationStarted = resolve));
+  const evaluationStarted = Promise.withResolvers<http.ServerResponse>();
   const website = http.createServer((request, response) => {
-    if (request.url === "/started") evaluationStarted();
+    if (request.url === "/write") {
+      evaluationStarted.resolve(response);
+      return;
+    }
     response.end("<h1>Ready</h1>");
   });
   cleanups.push(async () => {
@@ -92,12 +94,11 @@ it("joins real nested browser recovery before a sandbox timeout returns, prevent
       },
     },
   ]);
-  const script =
-    "() => new Promise(() => { setTimeout(() => localStorage.setItem('late', 'bad'), 3000); void fetch('/started'); })";
+  const script = "async () => { await fetch('/write'); localStorage.setItem('late', 'bad'); }";
   const pending = run(
     `// @options: {"timeout_ms": 1000}\nawait tools.browser({script: ${JSON.stringify(script)}});`,
   );
-  await entered;
+  const response = await evaluationStarted.promise;
   const result = await pending;
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toContain("Execution timed out after");
@@ -105,8 +106,8 @@ it("joins real nested browser recovery before a sandbox timeout returns, prevent
   expect(closedWhenCodemodeReturned).toBe(true);
   const remaining = await service.execute("worker", { action: "pages" });
   expect(remaining.details.pages?.map((page) => page.id)).toEqual(["page-1"]);
-  // Wait past the page's delayed write, not merely past receipt of abort.
-  await new Promise((resolve) => setTimeout(resolve, 3100));
+  response.end();
+  expect(target.isClosed()).toBe(true);
   expect(
     (
       await service.execute("worker", {

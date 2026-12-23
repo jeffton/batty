@@ -11,6 +11,7 @@ import { utf8Bytes } from "./memory-view";
 
 export const NODE_BYTES = 512;
 export class MemoryFatalError extends Error {}
+export class MemoryRetryStoppedError extends Error {}
 
 export function createMemoryCompressor(
   config: MemoryConfig,
@@ -24,17 +25,27 @@ export function createMemoryCompressor(
     context: Context,
     attribution: Pick<MemoryCall, "operation" | "generation" | "start" | "count">,
     force = false,
+    retrySignal?: AbortSignal,
   ) {
     if (!source || (!force && utf8Bytes(source) <= nodeBytes)) return source;
     let callNumber = 0;
     let attempts = 0;
     let shortest = "";
     const sourceHash = createHash("sha256").update(source).digest("hex");
-    for (;;) {
+    const checkStopped = () => {
       context.abortSignal?.throwIfAborted();
+      if (retrySignal?.aborted) throw new MemoryRetryStoppedError("Memory batch stopped retries");
+    };
+    const sleepSignal = () =>
+      context.abortSignal && retrySignal
+        ? AbortSignal.any([context.abortSignal, retrySignal])
+        : (context.abortSignal ?? retrySignal);
+    for (;;) {
+      checkStopped();
       try {
         if (config.compress) {
           while (attempts < 5) {
+            checkStopped();
             const result = (await config.compress(source, context.abortSignal)).trim();
             if (!result) throw new Error("Empty memory summary");
             attempts++;
@@ -61,6 +72,7 @@ export function createMemoryCompressor(
           },
         ];
         for (let attempt = attempts; attempt < 5; attempt++) {
+          checkStopped();
           // Leave increasing headroom instead of asking the model to shave bytes
           // off the same rejected answer. Each attempt uses the original source.
           const target = Math.max(1, Math.floor(nodeBytes * 0.75 ** attempt));
@@ -124,9 +136,18 @@ export function createMemoryCompressor(
         return shortest;
       } catch (error) {
         context.abortSignal?.throwIfAborted();
-        if (error instanceof MemoryFatalError) throw error;
+        if (error instanceof MemoryFatalError || error instanceof MemoryRetryStoppedError)
+          throw error;
+        if (retrySignal?.aborted) throw new MemoryRetryStoppedError("Memory batch stopped retries");
         report(error);
-        await delay(config.retryMs ?? 10_000, undefined, { signal: context.abortSignal });
+        try {
+          await delay(config.retryMs ?? 10_000, undefined, { signal: sleepSignal() });
+        } catch (delayError) {
+          context.abortSignal?.throwIfAborted();
+          if (retrySignal?.aborted)
+            throw new MemoryRetryStoppedError("Memory batch stopped retries");
+          throw delayError;
+        }
       }
     }
   }

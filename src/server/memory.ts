@@ -32,7 +32,12 @@ import {
   type ViewBatch,
 } from "./memory-view";
 import { isMemoryNoise, stripNoiseClauses } from "./memory-noise";
-import { createMemoryCompressor, MemoryFatalError, NODE_BYTES } from "./memory-compression";
+import {
+  createMemoryCompressor,
+  MemoryFatalError,
+  MemoryRetryStoppedError,
+  NODE_BYTES,
+} from "./memory-compression";
 import { createMemoryReader } from "./memory-reader";
 import { createMemoryRequests } from "./memory-requests";
 import {
@@ -341,13 +346,20 @@ export function createMemory(config: MemoryConfig, models: Models) {
     generation = index.generation ?? 0,
     operation: MemoryCall["operation"] = "incremental",
     force = false,
+    retrySignal?: AbortSignal,
   ) {
     const existing = await nodeAt(part, context, generation);
     if (!force && existing !== undefined) return;
     const source = await nodeSource(part, context, (child) =>
       childText(child, context, generation),
     );
-    const text = await compress(source.trim(), context, { ...part, operation, generation });
+    const text = await compress(
+      source.trim(),
+      context,
+      { ...part, operation, generation },
+      false,
+      retrySignal,
+    );
     await main.commit(async (tx) => {
       (await tx.doc(Nodes, main.id, storedKey(part, generation), { text })).text = text;
     }, context);
@@ -461,39 +473,42 @@ export function createMemory(config: MemoryConfig, models: Models) {
     repairs?: Set<string>,
   ) {
     if (start + count > end) return;
-    const pipeline = withCancel(context);
     let next = start;
-    let failure: unknown;
+    const failures = new Map<number, unknown>();
+    const stopRetries = new AbortController();
     try {
       const workers = Array.from({ length: 7 }, async () => {
-        try {
-          for (;;) {
-            pipeline.context.abortSignal?.throwIfAborted();
-            const id = next;
-            next += count;
-            if (id + count > end) return;
+        while (failures.size === 0) {
+          context.abortSignal?.throwIfAborted();
+          const id = next;
+          next += count;
+          if (id + count > end) return;
+          try {
             await build(
               { start: id, count },
-              pipeline.context,
+              context,
               generation,
               operation,
               repairs?.has(key({ start: id, count })),
+              stopRetries.signal,
             );
             if (operation === "rebuild" && count === 1) {
               rebuildProgress!.completed++;
-              if (isMemoryNoise(await leafAt(id, pipeline.context))) rebuildProgress!.excluded++;
+              if (isMemoryNoise(await leafAt(id, context))) rebuildProgress!.excluded++;
             }
+          } catch (reason) {
+            if (reason instanceof MemoryRetryStoppedError) return;
+            failures.set(id, reason);
+            stopRetries.abort();
+            return;
           }
-        } catch (error) {
-          failure ??= error;
-          pipeline.cancel(error);
-          throw error;
         }
       });
       await Promise.allSettled(workers);
-      if (failure) throw failure;
+      context.abortSignal?.throwIfAborted();
+      if (failures.size) throw failures.get(Math.min(...failures.keys()));
     } finally {
-      pipeline.cancel();
+      stopRetries.abort();
     }
   }
   async function settleNow(context: Context, total = index.count) {

@@ -143,23 +143,24 @@ test.each(["provider", "finalization"] as const)(
           return fauxAssistantMessage("queue drained");
         },
       ]);
-      const phaseDeadline = AbortSignal.timeout(deadlineMs + 5000);
+      const phaseDeadline = AbortSignal.timeout(shortDeadlineMs + 5000);
       const phaseContext = withAbortSignal(phaseDeadline, context);
       const waitForAbort = once(phaseDeadline, "abort").then(() => phaseDeadline.throwIfAborted());
       const waitForPhase = <T>(promise: Promise<T>) => Promise.race([promise, waitForAbort]);
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        const first = await runtime.main.submit(
-          { type: "input", content: "start worker" },
-          phaseContext,
+        const first = await waitForPhase(
+          runtime.main.submit({ type: "input", content: "start worker" }, phaseContext),
         );
         await waitForPhase(entered[0]!.promise);
         const queued = [];
         for (const number of ["one", "two"]) {
           queued.push(
-            await runtime.main.submit(
-              { type: "input", whenBusy: "followUp", content: `follow-up ${number}` },
-              phaseContext,
+            await waitForPhase(
+              runtime.main.submit(
+                { type: "input", whenBusy: "followUp", content: `follow-up ${number}` },
+                phaseContext,
+              ),
             ),
           );
         }

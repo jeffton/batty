@@ -9,6 +9,10 @@ import { browserAdmin } from "./browser-privilege";
 const ROOT = "/var/lib/batty-browser";
 const USER = "batty-browser";
 
+export function browserProfileStorageDirectory(): string {
+  return process.env.VITEST === "true" ? "/dev/shm" : path.join(ROOT, "sessions");
+}
+
 export interface BrowserIsolation {
   uid: number;
   gid: number;
@@ -40,7 +44,7 @@ export async function prepareBrowserIsolation(
         gid,
         directory: await browserAdmin("/usr/bin/mktemp", [
           "-d",
-          path.join(ROOT, "sessions", "browser-XXXXXXXXXX"),
+          path.join(browserProfileStorageDirectory(), "browser-XXXXXXXXXX"),
         ]),
         executable: installed,
       };

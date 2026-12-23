@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 const env = { ...process.env };
 if (process.platform === "linux") {
-  env.TMPDIR ??= "/dev/shm";
   env.BATTY_EPHEMERAL_BROWSER = "1";
 }
 const started = performance.now();

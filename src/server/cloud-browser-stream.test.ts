@@ -5,14 +5,14 @@ import { CloudBrowserStreams, type NativeCaptureFactory } from "./cloud-browser-
 import type { CloudBrowserFrame, CloudBrowserState } from "@/shared/cloud-browser";
 import type { BrowserFramePacket } from "./cloud-browser-events";
 
-function fixture() {
+function fixture(deviceScaleFactor = 3) {
   vi.useFakeTimers();
   let state: CloudBrowserState = {
     pageId: "page",
     revision: "initial",
     width: 358,
     height: 757,
-    deviceScaleFactor: 3,
+    deviceScaleFactor,
     mobile: true,
     url: "https://example.com",
     title: "",
@@ -147,6 +147,27 @@ test("motion lowers density once, a held finger keeps it, and inertia delays sha
     await vi.advanceTimersByTimeAsync(2000);
     expect(f.captures).toHaveLength(5);
     expect(f.captures.every(({ stop }) => stop.mock.calls.length === 1)).toBe(true);
+  } finally {
+    await f.streams.close();
+  }
+});
+
+test("DPR2 motion keeps the encoder running unless the view changes", async () => {
+  const f = fixture(2);
+  try {
+    await f.subscribe();
+    f.streams.scrolling("id", true);
+    await vi.advanceTimersByTimeAsync(2000);
+    f.paint(0);
+    f.streams.scrolling("id", false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.captures.map(({ density }) => density)).toEqual([2]);
+    expect(f.captures[0]!.stop).not.toHaveBeenCalled();
+    expect(f.frames()).toMatchObject([{ revision: "initial", streamId: "encoder-0" }]);
+    f.rotate();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f.captures.map(({ density }) => density)).toEqual([2, 2]);
+    expect(f.captures[0]!.stop).toHaveBeenCalledOnce();
   } finally {
     await f.streams.close();
   }

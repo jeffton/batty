@@ -8,7 +8,7 @@ import {
 import { ANTIGRAVITY, antigravityThinkingLevel } from "./antigravity-effort";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { readToolOutput } from "./tool-output-pages";
+import { readToolOutput } from "./tool-output-format";
 import { WorkerDoc } from "./orchestration-state";
 import { battyPiToolNamesForPlatform } from "../shared/pi-tools";
 

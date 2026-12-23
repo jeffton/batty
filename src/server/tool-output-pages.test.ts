@@ -14,7 +14,8 @@ import {
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import { expect, test, vi } from "vite-plus/test";
-import { createReadToolOutput, previewToolOutput, readToolOutput } from "./tool-output-pages";
+import { previewToolOutput, readToolOutput } from "./tool-output-format";
+import { createReadToolOutput } from "./tool-output-pages";
 import { migrateWorkerToolAllowlists } from "./orchestration-worker-config";
 
 test("pages the original tool receipt without splitting UTF-8 across byte boundaries", async () => {

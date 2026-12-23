@@ -33,7 +33,7 @@ const artifacts = {
 const siteRef = siteArtifactRef(artifacts.sites[0]!.id);
 
 test("discovery paginates and exposes selected refs without attaching inspected artifacts", async () => {
-  const { faux, registry, orchestration, open } = await fixture(
+  const { faux, registry, orchestration, openTransient } = await fixture(
     0,
     console.error,
     undefined,
@@ -68,7 +68,7 @@ test("discovery paginates and exposes selected refs without attaching inspected 
       ],
     }),
   );
-  const { harness, main } = await open();
+  const { harness, main } = await openTransient();
   faux.setResponses(
     Array.from({ length: 60 }, () => (request) => {
       const last = request.messages.findLast((message) => message.role !== "system")!;
@@ -281,12 +281,12 @@ test.each([
 ])(
   "workers discover across workspaces regardless of assistant-workspace configuration: %j",
   async ({ workspaceId, assistantWorkspaceId }) => {
-    const { faux, open, orchestration } = await fixture(
+    const { faux, openTransient, orchestration } = await fixture(
       10_000,
       console.error,
       assistantWorkspaceId,
     );
-    const { harness, main } = await open();
+    const { harness, main } = await openTransient();
     faux.setResponses([
       call({ action: "run", prompt: "first", workspaceId: "test" }),
       done(),
@@ -332,8 +332,8 @@ test.each([
 );
 
 test("nested readers retain cross-workspace discovery when moved by resume", async () => {
-  const { faux, orchestration, open } = await fixture(10_000, console.error, "other");
-  const { harness, main } = await open();
+  const { faux, orchestration, openTransient } = await fixture(10_000, console.error, "other");
+  const { harness, main } = await openTransient();
   let targetId: string;
   faux.setResponses(
     Array.from({ length: 100 }, () => (request) => {
@@ -395,8 +395,8 @@ test("nested readers retain cross-workspace discovery when moved by resume", asy
 });
 
 test("main discovers and inspects cron descendants in the assistant workspace", async () => {
-  const { faux, orchestration, open } = await fixture(10_000, console.error, "test");
-  const { harness, main } = await open();
+  const { faux, orchestration, openTransient } = await fixture(10_000, console.error, "test");
+  const { harness, main } = await openTransient();
   faux.setResponses(
     Array.from({ length: 50 }, () => (request) => {
       const last = request.messages.findLast((message) => message.role !== "system")!;
@@ -452,8 +452,8 @@ test("main discovers and inspects cron descendants in the assistant workspace", 
 });
 
 test("cron and ordinary workers coordinate across workspaces and runs", async () => {
-  const { faux, orchestration, open } = await fixture(10_000, console.error, "test");
-  const { harness, main } = await open();
+  const { faux, orchestration, openTransient } = await fixture(10_000, console.error, "test");
+  const { harness, main } = await openTransient();
   faux.setResponses(
     Array.from({ length: 300 }, () => (request) => {
       const last = request.messages.findLast((message) => message.role !== "system")!;
@@ -573,7 +573,7 @@ test("cron and ordinary workers coordinate across workspaces and runs", async ()
 });
 
 test("running discovery bypasses old conversations, filters workspace, and paginates separately from history", async () => {
-  const { faux, registry, orchestration, open } = await fixture();
+  const { faux, registry, orchestration, openTransient } = await fixture();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -596,7 +596,7 @@ test("running discovery bypasses old conversations, filters workspace, and pagin
       ],
     }),
   );
-  const { main } = await open();
+  const { main } = await openTransient();
   faux.setResponses(
     Array.from({ length: 30 }, () => (request) => {
       const last = request.messages.findLast((message) => message.role !== "system")!;
@@ -669,8 +669,8 @@ test("running discovery bypasses old conversations, filters workspace, and pagin
 });
 
 test("coordinator discovery filters and paginates remote mirrors after local history", async () => {
-  const { faux, orchestration, open } = await fixture();
-  const { main } = await open();
+  const { faux, orchestration, openTransient } = await fixture();
+  const { main } = await openTransient();
   const mirrors = [
     { sessionId: "remote:peer:1", workspaceId: "test", status: "running" },
     { sessionId: "remote:peer:2", workspaceId: "test", status: "completed" },
@@ -733,7 +733,7 @@ test("coordinator discovery filters and paginates remote mirrors after local his
 });
 
 test("inspect can read a worker across a concurrent workspace move", async () => {
-  const { faux, registry, orchestration, open } = await fixture();
+  const { faux, registry, orchestration, openTransient } = await fixture();
   const subagent = orchestration.extension.tools!.find((tool) => tool.name === "subagent")!;
   const executeSubagent = subagent.execute as (
     args: {
@@ -814,7 +814,7 @@ test("inspect can read a worker across a concurrent workspace move", async () =>
       ],
     }),
   );
-  const { harness, main } = await open();
+  const { harness, main } = await openTransient();
   faux.setResponses([
     call({ action: "run", prompt: "target", workspaceId: "test" }),
     ...Array.from(

@@ -1,13 +1,9 @@
 // @vitest-environment node
-import { expect, test, vi } from "vite-plus/test";
-import fs from "node:fs/promises";
+import { afterAll, expect, test, vi } from "vite-plus/test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { removeTestBrowserRoot } from "./test-browser-cleanup";
-import os from "node:os";
-import path from "node:path";
-import http from "node:http";
 import { once, EventEmitter } from "node:events";
+import { cloudBrowserFixture as fixture } from "./cloud-browser-test-fixture";
 import fastify from "fastify";
 import type WebSocket from "ws";
 import { BrowserService } from "./browser-service";
@@ -25,33 +21,6 @@ vi.mock("./cloud-browser-stream", () => ({
     scrolling() {}
   },
 }));
-
-async function fixture() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-cloud-browser-"));
-  const website = http.createServer((_, response) =>
-    response.end(`<!doctype html>
-    <html><head><title>Shared browser</title></head><body style="margin:0;height:3000px">
-    <button style="width:160px;height:60px" onclick="window.clicks=(window.clicks||0)+1">Click</button>
-    <input style="display:block;width:200px;height:40px" id="text">
-    <input id="other"><a href="/next">Next</a></body></html>`),
-  );
-  website.listen(0, "127.0.0.1");
-  await once(website, "listening");
-  const url = `http://127.0.0.1:${(website.address() as { port: number }).port}/`;
-  const service = new BrowserService(undefined, 4, root);
-  return {
-    root,
-    url,
-    service,
-    async close() {
-      await service.closeSession("shared");
-      await service.dispose();
-      website.closeAllConnections();
-      await new Promise<void>((resolve) => website.close(() => resolve()));
-      await removeTestBrowserRoot(root);
-    },
-  };
-}
 
 test("native capture restores the viewer tab after an agent opens a different foreground tab", async () => {
   const f = await fixture();
@@ -430,11 +399,36 @@ test("native owner browser control validates commands and preserves browser sele
   }
 }, 30_000);
 
+let controls: { fixture: Awaited<ReturnType<typeof fixture>>; browserId: string } | undefined;
+
+async function controlTab() {
+  if (!controls) {
+    const f = await fixture();
+    try {
+      const { browserId } = await f.service.openCloudBrowser("shared");
+      controls = { fixture: f, browserId };
+    } catch (error) {
+      await f.close();
+      throw error;
+    }
+  }
+  const { fixture: f, browserId: id } = controls;
+  const { pageId } = await f.service.cloudControl(id, { action: "new-page" });
+  await f.service.cloudControl(id, { action: "viewport", width: 390, height: 640, mobile: false });
+  await f.service.execute("shared", { action: "open", pageId, url: f.url });
+  return {
+    service: f.service,
+    id,
+    close: () => f.service.cloudControl(id, { action: "close-page", pageId }),
+  };
+}
+
+afterAll(() => controls?.fixture.close());
+
 test("capture targets retain view fences without querying page status", async () => {
-  const f = await fixture();
+  const f = await controlTab();
+  const { id } = f;
   try {
-    const opened = await f.service.execute("shared", { action: "open", url: f.url, cloud: true });
-    const id = opened.details.sites![0]!.browserId!;
     const full = await f.service.cloudTarget(id);
     const title = vi.spyOn(full.page, "title");
     const frames = vi.spyOn(full.page, "frames");
@@ -461,10 +455,9 @@ test("capture targets retain view fences without querying page status", async ()
 }, 30_000);
 
 test("native touch ownership survives competing viewers and releases on coordinate changes", async () => {
-  const f = await fixture();
+  const f = await controlTab();
+  const { id } = f;
   try {
-    const opened = await f.service.execute("shared", { action: "open", url: f.url, cloud: true });
-    const id = opened.details.sites![0]!.browserId!;
     await f.service.cloudControl(id, { action: "viewport", width: 390, height: 640, mobile: true });
     const { page, state } = await f.service.cloudTarget(id);
     await page.setContent(
@@ -504,10 +497,9 @@ test("native touch ownership survives competing viewers and releases on coordina
 }, 30_000);
 
 test("direct wheel input targets iframe and nested scrollers without synthetic hover events", async () => {
-  const f = await fixture();
+  const f = await controlTab();
+  const { id } = f;
   try {
-    const opened = await f.service.execute("shared", { action: "open", url: f.url, cloud: true });
-    const id = opened.details.sites![0]!.browserId!;
     const { page } = await f.service.cloudTarget(id);
     await page.setContent(`
       <body style="margin:0;height:3000px" onmousemove="this.dataset.moves=String(Number(this.dataset.moves||0)+1)">

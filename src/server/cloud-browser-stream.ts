@@ -47,7 +47,7 @@ export class CloudBrowserStreams {
       let nextStatusAt = Date.now() + 500;
       let refreshPending: Promise<void> | undefined;
       let captureQueue = Promise.resolve();
-      let activeMode: boolean | undefined;
+      let activeDensity: number | undefined;
       let moving = false;
       let touching = false;
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -70,18 +70,17 @@ export class CloudBrowserStreams {
         });
         void stream!.stop();
       };
+      const desiredDensity = ({ deviceScaleFactor }: CloudBrowserState) =>
+        moving ? Math.min(2, deviceScaleFactor) : deviceScaleFactor;
       const configure = (next: Target, changed = false) => {
         captureQueue = captureQueue.then(async () => {
-          if (stopped || (!changed && activeMode === moving)) return;
+          if (stopped || (!changed && activeDensity === desiredDensity(next.state))) return;
           const generation = ++epoch;
           const previous = capture;
           capture = undefined;
           await previous?.stop();
           if (stopped || generation !== epoch) return;
-          const mode = moving;
-          const density = mode
-            ? Math.min(2, next.state.deviceScaleFactor)
-            : next.state.deviceScaleFactor;
+          const density = desiredDensity(next.state);
           const frame = (value: CloudBrowserFrame) => {
             if (!stopped && generation === epoch)
               broadcast("frame", encodeBrowserFrame(value, this.nextFrameId++));
@@ -105,7 +104,7 @@ export class CloudBrowserStreams {
             // Discard that setup; the next poll observes the authoritative view.
             if ((cause as { statusCode?: number }).statusCode === 409) {
               target = undefined;
-              activeMode = undefined;
+              activeDensity = undefined;
               return;
             }
             throw cause;
@@ -115,7 +114,7 @@ export class CloudBrowserStreams {
             return;
           }
           capture = created;
-          activeMode = mode;
+          activeDensity = density;
         });
         return captureQueue;
       };

@@ -73,9 +73,9 @@ export async function fixture(
   );
   registry.install(orchestration.extension);
   let harness: Harness;
-  const open = async () => {
+  const openStorage = async (database: string) => {
     harness = await Harness.open(
-      await openNodeSqliteStorage(join(directory, "session.sqlite")),
+      await openNodeSqliteStorage(database),
       {
         models,
         registry,
@@ -94,5 +94,13 @@ export async function fixture(
     orchestration.close();
     await harness.close(context);
   });
-  return { faux, models, orchestration, open, registry, directory };
+  return {
+    faux,
+    models,
+    orchestration,
+    open: () => openStorage(join(directory, "session.sqlite")),
+    openTransient: () => openStorage(":memory:"),
+    registry,
+    directory,
+  };
 }

@@ -42,7 +42,7 @@ const browserId = browser.browserId;
 test.each([false, true])(
   "nonterminal report selects attachments only for the actual parent (nested=%s)",
   async (nested) => {
-    const { faux, orchestration, open, registry } = await fixture(
+    const { faux, orchestration, openTransient, registry } = await fixture(
       10_000,
       console.error,
       "other",
@@ -87,7 +87,7 @@ test.each([false, true])(
         ],
       }),
     );
-    const { harness, main } = await open();
+    const { harness, main } = await openTransient();
     const call = (name: string, args: Record<string, JsonValue>) =>
       fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
     faux.setResponses(
@@ -190,8 +190,8 @@ test.each([false, true])(
 );
 
 test("main cannot send a report or select an arbitrary recipient", async () => {
-  const { faux, open } = await fixture();
-  const { main } = await open();
+  const { faux, openTransient } = await fixture();
+  const { main } = await openTransient();
   faux.setResponses([
     fauxAssistantMessage([fauxToolCall("subagent", { action: "report", prompt: "invalid" })], {
       stopReason: "toolUse",

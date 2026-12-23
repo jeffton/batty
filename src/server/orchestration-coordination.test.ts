@@ -11,8 +11,8 @@ const call = (args: Record<string, JsonValue>) =>
 const done = () => fauxAssistantMessage([fauxText("done")]);
 
 test("run cannot reuse a session and lifecycle actions cannot create one implicitly", async () => {
-  const { faux, open, orchestration } = await fixture(10_000);
-  const { harness, main } = await open();
+  const { faux, openTransient, orchestration } = await fixture(10_000);
+  const { harness, main } = await openTransient();
   const probe = async (args: Record<string, JsonValue>) => {
     faux.setResponses([call(args), done(), done()]);
     await (await main.submit({ type: "input", content: "probe" }, context)).wait(context);
@@ -39,8 +39,8 @@ test("run cannot reuse a session and lifecycle actions cannot create one implici
 test.each(["steer", "stop", "queue", "resume"])(
   "%s can manage a worker in another workspace",
   async (action) => {
-    const { faux, open, orchestration } = await fixture(10_000, console.error, "other");
-    const { harness, main } = await open();
+    const { faux, openTransient, orchestration } = await fixture(10_000, console.error, "other");
+    const { harness, main } = await openTransient();
     faux.setResponses([
       call({ action: "run", prompt: "target", workspaceId: "other" }),
       done(),
@@ -89,8 +89,8 @@ test.each(["steer", "stop", "queue", "resume"])(
 );
 
 test.each(["run", "resume"])("project cron can %s across workspaces", async (action) => {
-  const { faux, open, orchestration } = await fixture(10_000, console.error, "test");
-  const { harness, main } = await open();
+  const { faux, openTransient, orchestration } = await fixture(10_000, console.error, "test");
+  const { harness, main } = await openTransient();
   const idleTarget = action === "resume";
   if (idleTarget) {
     faux.setResponses([
@@ -154,8 +154,8 @@ test.each(["run", "resume"])("project cron can %s across workspaces", async (act
 test.each(["single", "group"] as const)(
   "%s await remains limited to direct children",
   async (mode) => {
-    const { faux, open, orchestration } = await fixture(10_000);
-    const { harness, main } = await open();
+    const { faux, openTransient, orchestration } = await fixture(10_000);
+    const { harness, main } = await openTransient();
     faux.setResponses([
       call({ action: "run", prompt: "first reader", workspaceId: "other" }),
       done(),

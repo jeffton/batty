@@ -17,7 +17,7 @@ import {
   type KeeperToolReply,
 } from "./antigravity-keeper-protocol";
 import { externalMcpDeadline, startExternalMcpBridge } from "./external-mcp";
-import { previewToolOutput, readToolOutput } from "./tool-output-pages";
+import { previewToolOutput, readToolOutput } from "./tool-output-format";
 
 const antigravityIdleTimeoutMs = 300_000;
 const spoolIntervalMs = 100;

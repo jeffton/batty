@@ -33,6 +33,18 @@ export const NODE_BYTES = 512;
 export class MemoryFatalError extends Error {}
 export class MemoryRetryStoppedError extends Error {}
 
+export function resolveNativeMemoryFallbackEffort(
+  explicit: string | undefined,
+  primaryReasoning: string | undefined,
+): ModelThinkingLevel {
+  if (explicit !== undefined) return (explicit || "off") as ModelThinkingLevel;
+  return (
+    primaryReasoning && DEFAULT_THINKING_LEVELS.includes(primaryReasoning as DefaultThinkingLevel)
+      ? primaryReasoning
+      : DEFAULT_MEMORY_REASONING
+  ) as ModelThinkingLevel;
+}
+
 function memoryPrompt(
   source: string,
   language: string,
@@ -202,21 +214,25 @@ export function createMemoryCompressor(
         const modelId = target.kind === "antigravity" ? target.modelId : target.model.id;
         const from = `${provider}/${modelId}`;
         const language = config.memoryLanguage ?? "English";
-        const effort =
-          target.kind === "antigravity"
-            ? config.memoryReasoning || undefined
-            : fallback
-              ? clampMemoryThinkingLevel(
-                  target.model,
-                  config.memoryReasoning &&
-                    DEFAULT_THINKING_LEVELS.includes(config.memoryReasoning as DefaultThinkingLevel)
-                    ? config.memoryReasoning
-                    : DEFAULT_MEMORY_REASONING,
-                )
-              : (() => {
-                  const preference = config.memoryReasoning ?? "medium";
-                  return preference ? clampMemoryThinkingLevel(target.model, preference) : "off";
-                })();
+        const effort = (() => {
+          if (fallback) {
+            if (target.kind === "antigravity") {
+              return config.memoryFallbackReasoning || config.memoryReasoning || undefined;
+            }
+            return clampMemoryThinkingLevel(
+              target.model,
+              resolveNativeMemoryFallbackEffort(
+                config.memoryFallbackReasoning,
+                config.memoryReasoning,
+              ),
+            );
+          }
+          if (target.kind === "antigravity") {
+            return config.memoryReasoning || undefined;
+          }
+          const preference = config.memoryReasoning ?? "medium";
+          return preference ? clampMemoryThinkingLevel(target.model, preference) : "off";
+        })();
         let switched = false;
         for (let attempt = attempts; attempt < 5; attempt++) {
           checkStopped();

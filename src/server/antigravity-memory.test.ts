@@ -43,6 +43,7 @@ function promptText(options: AntigravityTurnOptions) {
 async function memoryFixture(options: {
   memoryModel: string;
   memoryFallbackModel?: string;
+  memoryFallbackReasoning?: string;
   memoryReasoning?: string;
   retryMs?: number;
   reasoning?: boolean;
@@ -630,4 +631,52 @@ test("batch concurrency runs concurrent Antigravity nodes and stops sibling retr
   expect(maxActive).toBeGreaterThan(1);
   expect((await state.node("0+1"))?.text).toBe("ok summary");
   expect((await state.node("3+1"))?.text).toBe("ok summary");
+});
+
+test("memory fallback uses explicit fallback effort across native and Antigravity models", async () => {
+  const runTurn = vi.fn(async (opts: AntigravityTurnOptions): Promise<AntigravityTurnResult> => {
+    if (opts.modelId === "primary-agy") return { sessionId: "s-fail", stopReason: "refusal" };
+    opts.onText?.(`AGY:${opts.modelId}:${opts.effort ?? "default"}`, "message");
+    return { sessionId: "s-ok", stopReason: "end_turn" };
+  });
+
+  // Native primary (high) -> AGY fallback with explicit low effort.
+  const nativeToAgy = await memoryFixture({
+    memoryModel: "faux/faux-1",
+    memoryFallbackModel: "antigravity/backup-agy",
+    memoryReasoning: "high",
+    memoryFallbackReasoning: "low",
+    reasoning: true,
+    antigravity: { enabled: () => true, runTurn },
+  });
+  nativeToAgy.complete.mockResolvedValueOnce(failed("HTTP 503"));
+  await nativeToAgy.append(0);
+  await nativeToAgy.prepare();
+  expect((await nativeToAgy.node("0+1"))?.text).toBe("AGY:backup-agy:low");
+
+  // AGY primary (eco) -> native fallback with explicit high effort.
+  const agyToNative = await memoryFixture({
+    memoryModel: "antigravity/primary-agy",
+    memoryFallbackModel: "faux/faux-1",
+    memoryReasoning: "eco",
+    memoryFallbackReasoning: "high",
+    reasoning: true,
+    antigravity: { enabled: () => true, runTurn },
+  });
+  agyToNative.complete.mockResolvedValueOnce(fauxAssistantMessage("native high summary"));
+  await agyToNative.append(0);
+  await agyToNative.prepare();
+  expect(agyToNative.complete.mock.calls[0]?.[2]?.reasoning).toBe("high");
+
+  // AGY primary (high) -> AGY fallback with explicit low effort.
+  const agyToAgy = await memoryFixture({
+    memoryModel: "antigravity/primary-agy",
+    memoryFallbackModel: "antigravity/backup-agy",
+    memoryReasoning: "high",
+    memoryFallbackReasoning: "low",
+    antigravity: { enabled: () => true, runTurn },
+  });
+  await agyToAgy.append(0);
+  await agyToAgy.prepare();
+  expect((await agyToAgy.node("0+1"))?.text).toBe("AGY:backup-agy:low");
 });

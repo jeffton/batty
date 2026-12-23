@@ -165,55 +165,104 @@ test("main and memory fallbacks are independently persisted, validated, and clea
     expect(config.mainFallbackModel).toBeUndefined();
     expect(config.memoryFallbackModel).toBeUndefined();
     const faux = fauxProvider({
-      models: [{ id: "chat" }, { id: "summary" }, { id: "a" }, { id: "tools/b" }],
+      models: [
+        { id: "chat", reasoning: true },
+        { id: "summary", reasoning: true },
+        { id: "a", reasoning: true },
+        { id: "tools/b", reasoning: false },
+      ],
     });
     runtime = await Runtime.open(config, {
       resume: false,
       beforeStart: (opened) => opened.models.registerNativeProvider(faux.provider),
     });
-    const owner = createOwnerRpcHandler(runtime, {
+    const openedRuntime = runtime;
+    const owner = createOwnerRpcHandler(openedRuntime, {
       settingsStatus: () => ({
         mainFallbackModel: config.mainFallbackModel,
+        mainFallbackThinkingLevel: openedRuntime.configuredMainFallbackEffort(),
         memoryFallbackModel: config.memoryFallbackModel,
+        memoryFallbackReasoning: openedRuntime.configuredMemoryFallbackEffort(),
       }),
     } as OwnerRpcServices);
     const rpc = { signal: new AbortController().signal };
-    const set = (scope: "main" | "memory", modelId: string | null) =>
-      owner(`settings.${scope}-fallback-model`, { modelId }, rpc).then(({ value }) => value);
+    const set = (scope: "main" | "memory", modelId: string | null, thinkingLevel?: string) =>
+      owner(`settings.${scope}-fallback-model`, { modelId, thinkingLevel }, rpc).then(
+        ({ value }) => value,
+      );
 
-    const validateAgy = vi.spyOn(runtime, "validateAntigravityModel").mockResolvedValue(undefined);
+    const validateAgy = vi
+      .spyOn(openedRuntime, "validateAntigravityModel")
+      .mockResolvedValue(undefined);
     await expect(set("main", "unknown/a")).rejects.toMatchObject({ code: "BAD_INPUT" });
-    expect(await set("main", "antigravity/neon")).toEqual({
+    expect(await set("main", "antigravity/neon", "high")).toEqual({
       mainFallbackModel: "antigravity/neon",
+      mainFallbackThinkingLevel: "high",
       memoryFallbackModel: undefined,
+      memoryFallbackReasoning: undefined,
     });
-    expect(await set("memory", "antigravity/neon")).toEqual({
+    expect(await set("memory", "antigravity/neon", "low")).toEqual({
       mainFallbackModel: "antigravity/neon",
+      mainFallbackThinkingLevel: "high",
       memoryFallbackModel: "antigravity/neon",
+      memoryFallbackReasoning: "low",
+    });
+    expect(await loadConfig(directory)).toMatchObject({
+      mainFallbackModel: "antigravity/neon",
+      mainFallbackThinkingLevel: "agy:high",
+      memoryFallbackModel: "antigravity/neon",
+      memoryFallbackReasoning: "agy:low",
     });
     validateAgy.mockRejectedValueOnce(
       new Error("Antigravity does not offer model antigravity/missing"),
     );
     await expect(set("memory", "antigravity/missing")).rejects.toMatchObject({ code: "BAD_INPUT" });
-    await set("main", "faux/a");
+    await expect(set("main", "faux/a", "xhigh")).rejects.toMatchObject({ code: "BAD_INPUT" });
+    await expect(set("memory", "faux/tools/b", "high")).rejects.toMatchObject({
+      code: "BAD_INPUT",
+    });
+
+    // Omitted native effort inherits valid previous effort / clamps to model support.
+    expect(await set("main", "faux/a")).toEqual({
+      mainFallbackModel: "faux/a",
+      mainFallbackThinkingLevel: "high",
+      memoryFallbackModel: "antigravity/neon",
+      memoryFallbackReasoning: "low",
+    });
+    expect(await set("main", "faux/a", "low")).toEqual({
+      mainFallbackModel: "faux/a",
+      mainFallbackThinkingLevel: "low",
+      memoryFallbackModel: "antigravity/neon",
+      memoryFallbackReasoning: "low",
+    });
     expect(await set("memory", "faux/tools/b")).toEqual({
       mainFallbackModel: "faux/a",
+      mainFallbackThinkingLevel: "low",
       memoryFallbackModel: "faux/tools/b",
+      memoryFallbackReasoning: "off",
     });
     expect(await loadConfig(directory)).toMatchObject({
       mainFallbackModel: "faux/a",
+      mainFallbackThinkingLevel: "low",
       memoryFallbackModel: "faux/tools/b",
+      memoryFallbackReasoning: "off",
     });
     expect(await set("main", null)).toEqual({
       mainFallbackModel: undefined,
+      mainFallbackThinkingLevel: undefined,
       memoryFallbackModel: "faux/tools/b",
+      memoryFallbackReasoning: "off",
     });
     expect(await readStoredOptions(directory)).not.toHaveProperty("mainFallbackModel");
+    expect(await readStoredOptions(directory)).not.toHaveProperty("mainFallbackThinkingLevel");
     await set("memory", null);
     expect(await readStoredOptions(directory)).not.toHaveProperty("memoryFallbackModel");
+    expect(await readStoredOptions(directory)).not.toHaveProperty("memoryFallbackReasoning");
     expect(await loadConfig(directory)).toMatchObject({
       mainFallbackModel: undefined,
+      mainFallbackThinkingLevel: undefined,
       memoryFallbackModel: undefined,
+      memoryFallbackReasoning: undefined,
       defaultModel: "chat",
       memoryModel: "faux/summary",
     });

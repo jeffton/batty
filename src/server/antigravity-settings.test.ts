@@ -227,13 +227,32 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         memoryModel: model,
         memoryReasoning: "agy:eco",
       });
-      await call("settings.memory-fallback-model", { modelId: model });
-      expect((await loadConfig(directory)).memoryFallbackModel).toBe(model);
+      await expect(
+        call("settings.main-fallback-model", { modelId: model, thinkingLevel: "xhigh" }),
+      ).rejects.toThrow("does not offer effort xhigh");
+      await call("settings.main-fallback-model", { modelId: model, thinkingLevel: "budget" });
+      expect(active.configuredMainFallbackEffort()).toBe("budget");
+      expect(await loadConfig(directory)).toMatchObject({
+        mainFallbackModel: model,
+        mainFallbackThinkingLevel: "agy:budget",
+      });
+      await call("settings.main-fallback-model", { modelId: null });
+      expect(active.configuredMainFallbackEffort()).toBeUndefined();
+      await expect(
+        call("settings.memory-fallback-model", { modelId: model, thinkingLevel: "xhigh" }),
+      ).rejects.toThrow("does not offer effort xhigh");
+      await call("settings.memory-fallback-model", { modelId: model, thinkingLevel: "eco" });
+      expect(active.configuredMemoryFallbackEffort()).toBe("eco");
+      expect(await loadConfig(directory)).toMatchObject({
+        memoryFallbackModel: model,
+        memoryFallbackReasoning: "agy:eco",
+      });
       await call("settings.memory-model", { modelId: "antigravity/fixed" });
       expect(active.configuredMemoryEffort()).toBe("");
       expect((await loadConfig(directory)).memoryReasoning).toBeUndefined();
       await call("settings.memory-model", { modelId: "faux/native" });
       await call("settings.memory-fallback-model", { modelId: null });
+      expect(active.configuredMemoryFallbackEffort()).toBeUndefined();
       expect(await readFile(log, "utf8")).toBe("acp\nacp\n");
 
       const configured = await orchestration.addJob({

@@ -67,6 +67,13 @@
         store.settings.memoryModel = "antigravity/gemini-4-neon";
         store.settings.memoryReasoning = "high";
       }
+      if (new URLSearchParams(location.search).has("agy-fallback")) {
+        store.settings.antigravityEnabled = true;
+        store.settings.mainFallbackModel = "antigravity/gemini-4-neon";
+        store.settings.mainFallbackThinkingLevel = "high";
+        store.settings.memoryFallbackModel = "antigravity/gemini-helium";
+        store.settings.memoryFallbackReasoning = "low";
+      }
       store.getBattyAgentsFile = async () => "Global instructions";
       store.setBattyAgentsFile = async (content) => content;
       store.providerAuth = {

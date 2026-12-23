@@ -35,8 +35,10 @@ export interface AppConfig {
   defaultProvider?: string;
   defaultModel?: string;
   mainFallbackModel?: string;
+  mainFallbackThinkingLevel?: string;
   memoryModel: string;
   memoryFallbackModel?: string;
+  memoryFallbackReasoning?: string;
   memoryReasoning?: string;
   memoryLanguage: string;
   defaultThinkingLevel?: string;
@@ -148,8 +150,10 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     defaultProvider: options.defaultProvider,
     defaultModel: options.defaultModel,
     mainFallbackModel: options.mainFallbackModel,
+    mainFallbackThinkingLevel: options.mainFallbackThinkingLevel,
     memoryModel: options.memoryModel,
     memoryFallbackModel: options.memoryFallbackModel,
+    memoryFallbackReasoning: options.memoryFallbackReasoning,
     memoryReasoning: isAntigravityModel(options.memoryModel)
       ? options.memoryReasoning
       : (options.memoryReasoning ?? process.env.BATTY_MEMORY_REASONING ?? DEFAULT_MEMORY_REASONING),

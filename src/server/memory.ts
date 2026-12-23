@@ -80,6 +80,7 @@ export type MemoryConfig = {
   memoryLanguage?: string;
   memoryModel?: MemoryModelRef;
   memoryFallbackModel?: string;
+  memoryFallbackReasoning?: string;
   memoryReasoning?: string;
   nodeBytes?: number;
   viewBytes?: number;

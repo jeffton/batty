@@ -25,7 +25,11 @@ import {
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANTIGRAVITY } from "./antigravity-effort";
-import { createMainModelFallback, resolveConfiguredMainFallback } from "./main-model-fallback";
+import {
+  createMainModelFallback,
+  resolveConfiguredMainFallback,
+  type MainFallbackPreference,
+} from "./main-model-fallback";
 import { getMemoryModel } from "./memory-model";
 import { withModelStreamTimeout } from "./model-stream-timeout";
 import { recoverNetwork } from "./network-recovery";
@@ -85,7 +89,7 @@ type StreamHandler = (
 ) => AssistantMessageEventStream;
 
 async function createSqliteHarness(options: {
-  fallback?: () => string | undefined;
+  fallback?: () => string | MainFallbackPreference | undefined;
   stream: StreamHandler;
   tools?: ReturnType<typeof defineTool>[];
   timeoutMs?: number;
@@ -126,11 +130,14 @@ async function createSqliteHarness(options: {
     registry.install(
       createMainModelFallback(
         () => mainId,
-        options.fallback ?? (() => "faux-backup/backup"),
-        (_models, id, effort) =>
+        () => {
+          const selected = (options.fallback ?? (() => "faux-backup/backup"))();
+          return typeof selected === "string" ? { model: selected } : selected;
+        },
+        (_models, preference, primaryEffort) =>
           resolveConfiguredMainFallback(
-            id,
-            effort,
+            preference,
+            primaryEffort,
             (candidate) => getMemoryModel(models, candidate),
             {
               enabled: () => true,
@@ -521,4 +528,128 @@ test("main supports fallback between external (Antigravity) and native models in
   expect(second.status).toBe("done");
   expect(nativeCalls).toEqual(["faux-backup/backup", "faux-primary/primary"]);
   expect(externalCalls).toEqual(["antigravity/gemini-4-neon", "antigravity/gemini-4-neon"]);
+});
+
+test("main fallback uses explicit configured effort for native and Antigravity models instead of inheriting primary effort", async () => {
+  const nativeCalls: { model: string; reasoning: string | undefined }[] = [];
+  const externalCalls: { model: string; thinkingLevel: string }[] = [];
+  let failExternal = false;
+  let configuredFallback: MainFallbackPreference | undefined = {
+    model: "faux-backup/backup",
+    thinkingLevel: "low",
+  };
+
+  const externalTurn: ExternalTurnRunner = {
+    matches: ({ provider }) => provider === ANTIGRAVITY,
+    async run(turn) {
+      externalCalls.push({
+        model: `${turn.model.provider}/${turn.model.modelId}`,
+        thinkingLevel: turn.thinkingLevel,
+      });
+      if (failExternal) throw new Error("Antigravity quota exceeded");
+      await turn.applyEvent({ seq: 1, type: "text", kind: "message", delta: "from antigravity" });
+      return { stopReason: "stop" };
+    },
+  };
+
+  const { open } = await createSqliteHarness({
+    fallback: () => configuredFallback,
+    externalTurn,
+    antigravityModels: [
+      { id: "antigravity/gemini-4-neon", thinkingLevels: ["low", "medium", "high", "xhigh"] },
+      { id: "antigravity/with-off", thinkingLevels: ["off", "low", "high"] },
+    ],
+    stream: (model, _request, streamOptions) => {
+      nativeCalls.push({
+        model: `${model.provider}/${model.id}`,
+        reasoning: streamOptions?.reasoning,
+      });
+      if (model.provider === "faux-primary") {
+        return errorStream(failed(model, "Primary native failed"));
+      }
+      return doneStream(answered(model, [fauxText("from native backup")]));
+    },
+  });
+
+  const { main } = await open();
+
+  // 1. Native primary (high) -> native fallback with explicit low effort.
+  await main.configure(
+    { model: { provider: "faux-primary", modelId: "primary" }, thinkingLevel: "high" },
+    context,
+  );
+  expect(
+    (
+      await (
+        await main.submit({ type: "input", content: "native->native low" }, context)
+      ).wait(context)
+    ).status,
+  ).toBe("done");
+  expect(nativeCalls.at(-1)).toEqual({ model: "faux-backup/backup", reasoning: "low" });
+
+  // 2. Native primary (high) -> native fallback with explicit off effort.
+  configuredFallback = { model: "faux-backup/backup", thinkingLevel: "off" };
+  expect(
+    (
+      await (
+        await main.submit({ type: "input", content: "native->native off" }, context)
+      ).wait(context)
+    ).status,
+  ).toBe("done");
+  expect(nativeCalls.at(-1)).toEqual({ model: "faux-backup/backup", reasoning: undefined });
+
+  // 3. Native primary (low) -> Antigravity fallback with explicit xhigh effort.
+  configuredFallback = { model: "antigravity/gemini-4-neon", thinkingLevel: "xhigh" };
+  await main.configure(
+    { model: { provider: "faux-primary", modelId: "primary" }, thinkingLevel: "low" },
+    context,
+  );
+  expect(
+    (
+      await (
+        await main.submit({ type: "input", content: "native->agy xhigh" }, context)
+      ).wait(context)
+    ).status,
+  ).toBe("done");
+  expect(externalCalls.at(-1)).toEqual({
+    model: "antigravity/gemini-4-neon",
+    thinkingLevel: "agy:xhigh",
+  });
+
+  // 4. Native primary (high) -> Antigravity fallback with explicit off effort (advertised by model).
+  configuredFallback = { model: "antigravity/with-off", thinkingLevel: "off" };
+  await main.configure(
+    { model: { provider: "faux-primary", modelId: "primary" }, thinkingLevel: "high" },
+    context,
+  );
+  expect(
+    (
+      await (
+        await main.submit({ type: "input", content: "native->agy off" }, context)
+      ).wait(context)
+    ).status,
+  ).toBe("done");
+  expect(externalCalls.at(-1)).toEqual({
+    model: "antigravity/with-off",
+    thinkingLevel: "agy:off",
+  });
+
+  // 5. Antigravity primary (high) -> native fallback with explicit low effort.
+  failExternal = true;
+  configuredFallback = { model: "faux-backup/backup", thinkingLevel: "low" };
+  await main.configure(
+    {
+      model: { provider: ANTIGRAVITY, modelId: "gemini-4-neon" },
+      thinkingLevel: "agy:high" as never,
+    },
+    context,
+  );
+  expect(
+    (
+      await (
+        await main.submit({ type: "input", content: "agy->native low" }, context)
+      ).wait(context)
+    ).status,
+  ).toBe("done");
+  expect(nativeCalls.at(-1)).toEqual({ model: "faux-backup/backup", reasoning: "low" });
 });

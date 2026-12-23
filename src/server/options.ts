@@ -31,14 +31,17 @@ export const DEFAULT_THINKING_LEVELS = [
 export type DefaultThinkingLevel = (typeof DEFAULT_THINKING_LEVELS)[number];
 
 export const DEFAULT_BROWSER_MAX_TABS = 16;
+export const DEFAULT_MAIN_THINKING_LEVEL = "medium";
 export const DEFAULT_MEMORY_REASONING = "low";
 
 export interface StoredAppOptions {
   workingHours?: WorkingHours;
   savedWorkingHours?: WorkingHours;
   mainFallbackModel?: string;
+  mainFallbackThinkingLevel?: string;
   memoryModel?: string;
   memoryFallbackModel?: string;
+  memoryFallbackReasoning?: string;
   memoryReasoning?: string;
   memoryLanguage?: string;
   authSecret?: string;
@@ -68,8 +71,10 @@ export interface AppOptions {
   workingHours?: WorkingHours;
   savedWorkingHours?: WorkingHours;
   mainFallbackModel?: string;
+  mainFallbackThinkingLevel?: string;
   memoryModel: string;
   memoryFallbackModel?: string;
+  memoryFallbackReasoning?: string;
   memoryReasoning?: string;
   memoryLanguage: string;
   authSecret: string;
@@ -203,9 +208,23 @@ function normalizeWorkspacesRoots(options: StoredAppOptions | undefined): string
   ];
 }
 
+function normalizeStoredModelEffort(
+  modelId: string | undefined,
+  value: unknown,
+  setting: string,
+): string | undefined {
+  if (!modelId) return undefined;
+  if (isAntigravityModel(modelId)) {
+    return packAntigravityEffort(antigravityEffort(typeof value === "string" ? value : undefined));
+  }
+  return normalizeThinkingLevel(value, setting);
+}
+
 function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptions {
   const workspacesRoots = normalizeWorkspacesRoots(options);
   const memoryModel = options?.memoryModel ?? "openai-codex/gpt-6-luna";
+  const mainFallbackModel = normalizeOptionalString(options?.mainFallbackModel);
+  const memoryFallbackModel = normalizeOptionalString(options?.memoryFallbackModel);
 
   return {
     authSecret:
@@ -235,9 +254,19 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     assistantWorkspaceId: normalizeOptionalString(options?.assistantWorkspaceId),
     defaultProvider: normalizeOptionalString(options?.defaultProvider),
     defaultModel: normalizeOptionalString(options?.defaultModel),
-    mainFallbackModel: normalizeOptionalString(options?.mainFallbackModel),
+    mainFallbackModel,
+    mainFallbackThinkingLevel: normalizeStoredModelEffort(
+      mainFallbackModel,
+      options?.mainFallbackThinkingLevel,
+      "mainFallbackThinkingLevel in options.json",
+    ),
     memoryModel,
-    memoryFallbackModel: normalizeOptionalString(options?.memoryFallbackModel),
+    memoryFallbackModel,
+    memoryFallbackReasoning: normalizeStoredModelEffort(
+      memoryFallbackModel,
+      options?.memoryFallbackReasoning,
+      "memoryFallbackReasoning in options.json",
+    ),
     memoryReasoning: isAntigravityModel(memoryModel)
       ? packAntigravityEffort(antigravityEffort(options?.memoryReasoning))
       : normalizeThinkingLevel(options?.memoryReasoning, "memoryReasoning in options.json"),
@@ -371,12 +400,42 @@ export function setWorkingHours(projectRoot: string, workingHours?: WorkingHours
   }));
 }
 
-export function setMainFallbackModel(projectRoot: string, mainFallbackModel?: string) {
-  return updateAppOptions(projectRoot, (options) => ({ ...options, mainFallbackModel }));
+export function setMainFallbackModel(
+  projectRoot: string,
+  mainFallbackModel?: string,
+  mainFallbackThinkingLevel?: string,
+) {
+  return updateAppOptions(projectRoot, (options) => ({
+    ...options,
+    mainFallbackModel,
+    mainFallbackThinkingLevel: !mainFallbackModel
+      ? undefined
+      : isAntigravityModel(mainFallbackModel)
+        ? packAntigravityEffort(mainFallbackThinkingLevel)
+        : normalizeThinkingLevel(
+            mainFallbackThinkingLevel,
+            "mainFallbackThinkingLevel in options.json",
+          ),
+  }));
 }
 
-export function setMemoryFallbackModel(projectRoot: string, memoryFallbackModel?: string) {
-  return updateAppOptions(projectRoot, (options) => ({ ...options, memoryFallbackModel }));
+export function setMemoryFallbackModel(
+  projectRoot: string,
+  memoryFallbackModel?: string,
+  memoryFallbackReasoning?: string,
+) {
+  return updateAppOptions(projectRoot, (options) => ({
+    ...options,
+    memoryFallbackModel,
+    memoryFallbackReasoning: !memoryFallbackModel
+      ? undefined
+      : isAntigravityModel(memoryFallbackModel)
+        ? packAntigravityEffort(memoryFallbackReasoning)
+        : normalizeThinkingLevel(
+            memoryFallbackReasoning,
+            "memoryFallbackReasoning in options.json",
+          ),
+  }));
 }
 
 export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {

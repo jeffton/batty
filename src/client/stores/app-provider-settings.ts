@@ -84,12 +84,20 @@ export const providerSettingsActions = {
     this.settings = await setMemoryModelRequest(modelId, thinkingLevel);
   },
 
-  async setMainFallbackModel(this: AppActionContext, modelId: string | null): Promise<void> {
-    this.settings = await setMainFallbackModelRequest(modelId);
+  async setMainFallbackModel(
+    this: AppActionContext,
+    modelId: string | null,
+    thinkingLevel?: string,
+  ): Promise<void> {
+    this.settings = await setMainFallbackModelRequest(modelId, thinkingLevel);
   },
 
-  async setMemoryFallbackModel(this: AppActionContext, modelId: string | null): Promise<void> {
-    this.settings = await setMemoryFallbackModelRequest(modelId);
+  async setMemoryFallbackModel(
+    this: AppActionContext,
+    modelId: string | null,
+    thinkingLevel?: string,
+  ): Promise<void> {
+    this.settings = await setMemoryFallbackModelRequest(modelId, thinkingLevel);
   },
 
   async setDefaultModel(

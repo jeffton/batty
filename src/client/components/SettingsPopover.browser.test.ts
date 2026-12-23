@@ -447,41 +447,103 @@ test("saved Antigravity memory model loads the catalog on open and displays its 
   }
 });
 
-test("fallback choices are independent, clearable, include Antigravity, and filter virtual models", async () => {
+test("fallback controls share the primary model+effort selector, are independent and clearable, and filter virtual models", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
-  const settings = { appearance: DEFAULT_APPEARANCE, antigravityEnabled: true };
+  const settings: Record<string, unknown> = {
+    appearance: DEFAULT_APPEARANCE,
+    antigravityEnabled: true,
+    defaultProvider: "fixture",
+    defaultModel: "model",
+    defaultThinkingLevel: "medium",
+    memoryModel: "fixture/memory",
+    memoryReasoning: "high",
+  };
+  const requests: { scope: string; modelId: string | null; thinkingLevel?: string }[] = [];
   const models = [
-    { id: "fixture/alternate", label: "Alternate", provider: "fixture", thinkingLevels: [] },
-    { id: "fixture/backup", label: "Backup", provider: "fixture", thinkingLevels: [] },
-    { id: "fixture/alias", label: "Alias", provider: "fixture", virtual: true, thinkingLevels: [] },
+    {
+      id: "fixture/alternate",
+      label: "Alternate · fixture",
+      provider: "fixture",
+      reasoning: true,
+      thinkingLevels: ["off", "low", "medium", "high"],
+    },
+    {
+      id: "fixture/backup",
+      label: "Backup · fixture",
+      provider: "fixture",
+      reasoning: false,
+      thinkingLevels: ["off"],
+    },
+    {
+      id: "fixture/alias",
+      label: "Alias · fixture",
+      provider: "fixture",
+      virtual: true,
+      thinkingLevels: [],
+    },
     {
       id: "antigravity/neon",
-      label: "Neon",
+      label: "Neon · Antigravity CLI",
+      provider: "antigravity",
+      thinkingLevels: ["low", "medium", "high", "xhigh"],
+    },
+    {
+      id: "antigravity/orchestrator",
+      label: "Orchestrator · Antigravity CLI",
       provider: "antigravity",
       thinkingLevels: [],
     },
   ];
   try {
     await fixtureOperation(server, page, "models.list", () => ({ value: { models } }));
-    for (const [scope, setting] of [
-      ["main", "mainFallbackModel"],
-      ["memory", "memoryFallbackModel"],
+    for (const [scope, modelKey, effortKey, defaultEffort] of [
+      ["main", "mainFallbackModel", "mainFallbackThinkingLevel", "medium"],
+      ["memory", "memoryFallbackModel", "memoryFallbackReasoning", "low"],
     ] as const) {
-      await fixtureOperation(server, page, `settings.${scope}-fallback-model`, ({ modelId }) => ({
-        value: Object.assign(settings, { [setting]: modelId ?? undefined }),
-      }));
+      await fixtureOperation(
+        server,
+        page,
+        `settings.${scope}-fallback-model`,
+        ({ modelId, thinkingLevel }) => {
+          requests.push({
+            scope,
+            modelId,
+            ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+          });
+          if (modelId === null) {
+            settings[modelKey] = undefined;
+            settings[effortKey] = undefined;
+          } else {
+            settings[modelKey] = modelId;
+            const model = models.find((candidate) => candidate.id === modelId);
+            settings[effortKey] = modelId.startsWith("antigravity/")
+              ? thinkingLevel
+              : (thinkingLevel ?? (model?.reasoning === false ? "off" : defaultEffort));
+          }
+          return { value: { ...settings } };
+        },
+      );
     }
     await page.goto(`${url}?agy-model`);
-    const main = page.getByRole("button", { name: "Choose main fallback model" });
-    const memory = page.getByRole("button", { name: "Choose memory fallback model" });
+    const main = page.getByRole("button", { name: "Choose main fallback model and effort" });
+    const memory = page.getByRole("button", { name: "Choose memory fallback model and effort" });
     await main.click();
     const mainMenu = page.locator("#settings-main-fallback-model-popover:popover-open");
     const alternate = mainMenu.getByRole("button", { name: "Alternate fixture" });
     await alternate.waitFor();
     expect(await mainMenu.getByRole("button", { name: "Alias fixture" }).count()).toBe(0);
     expect(await mainMenu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(1);
+    expect(await mainMenu.locator(".thinking-picker").count()).toBe(0);
     await alternate.click();
-    await expect.poll(() => main.innerText()).toBe("Alternate");
+    await expect.poll(() => main.innerText()).toBe("Alternate\nmedium");
+    expect(
+      (await mainMenu.locator(".thinking-picker button").allTextContents()).map((label) =>
+        label.trim(),
+      ),
+    ).toEqual(["Off", "Low", "Medium", "High"]);
+    expect(await mainMenu.locator(".thinking-picker .is-active").innerText()).toBe("Medium");
+    await mainMenu.getByRole("button", { name: "High", exact: true }).click();
+    await expect.poll(() => main.innerText()).toBe("Alternate\nhigh");
     expect(await memory.innerText()).toBe("None");
     await page.keyboard.press("Escape");
 
@@ -489,15 +551,70 @@ test("fallback choices are independent, clearable, include Antigravity, and filt
     const memoryMenu = page.locator("#settings-memory-fallback-model-popover:popover-open");
     await memoryMenu.getByRole("button", { name: "Backup fixture" }).waitFor();
     expect(await memoryMenu.getByRole("button", { name: "Alias fixture" }).count()).toBe(0);
-    expect(await memoryMenu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(1);
     await memoryMenu.getByRole("button", { name: "Neon antigravity" }).click();
-    await expect.poll(() => memory.innerText()).toBe("Neon");
+    await expect.poll(() => memory.innerText()).toBe("Neon\nhigh");
+    expect(
+      (await memoryMenu.locator(".thinking-picker button").allTextContents()).map((label) =>
+        label.trim(),
+      ),
+    ).toEqual(["Low", "Medium", "High", "XHigh"]);
+    await memoryMenu.getByRole("button", { name: "Low", exact: true }).click();
+    await expect.poll(() => memory.innerText()).toBe("Neon\nlow");
+    await memoryMenu.getByRole("button", { name: "Orchestrator antigravity" }).click();
+    await expect.poll(() => memory.innerText()).toBe("Orchestrator");
+    expect(await memoryMenu.locator(".thinking-picker").count()).toBe(0);
+    await memoryMenu.getByRole("button", { name: "Backup fixture" }).click();
+    await expect.poll(() => memory.innerText()).toBe("Backup");
+    expect(await memoryMenu.locator(".thinking-picker").count()).toBe(0);
     await page.keyboard.press("Escape");
 
     await main.click();
     await mainMenu.getByRole("button", { name: "None", exact: true }).click();
     await expect.poll(() => main.innerText()).toBe("None");
-    expect(await memory.innerText()).toBe("Neon");
+    expect(await mainMenu.locator(".thinking-picker").count()).toBe(0);
+    expect(await memory.innerText()).toBe("Backup");
+    expect(requests).toEqual([
+      { scope: "main", modelId: "fixture/alternate" },
+      { scope: "main", modelId: "fixture/alternate", thinkingLevel: "high" },
+      { scope: "memory", modelId: "antigravity/neon", thinkingLevel: "high" },
+      { scope: "memory", modelId: "antigravity/neon", thinkingLevel: "low" },
+      { scope: "memory", modelId: "antigravity/orchestrator" },
+      { scope: "memory", modelId: "fixture/backup" },
+      { scope: "main", modelId: null },
+    ]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("saved Antigravity fallback models load the catalog on open and display labels and efforts", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  try {
+    await fixtureOperation(server, page, "models.list", async () => ({
+      value: {
+        models: [
+          {
+            id: "antigravity/gemini-4-neon",
+            label: "Gemini 4 Neon · Antigravity CLI",
+            provider: "antigravity",
+            supportsImages: true,
+            thinkingLevels: ["low", "medium", "high", "xhigh"],
+          },
+          {
+            id: "antigravity/gemini-helium",
+            label: "Gemini Helium · Antigravity CLI",
+            provider: "antigravity",
+            supportsImages: true,
+            thinkingLevels: ["low", "medium", "high"],
+          },
+        ],
+      },
+    }));
+    await page.goto(`${url}?agy-fallback`);
+    const main = page.getByRole("button", { name: "Choose main fallback model and effort" });
+    const memory = page.getByRole("button", { name: "Choose memory fallback model and effort" });
+    await expect.poll(() => main.innerText()).toBe("Gemini 4 Neon\nhigh");
+    await expect.poll(() => memory.innerText()).toBe("Gemini Helium\nlow");
   } finally {
     await page.close();
   }

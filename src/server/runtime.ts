@@ -37,7 +37,12 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { clampMemoryThinkingLevel, getMemoryModel } from "./memory-model";
-import { createMainModelFallback, resolveConfiguredMainFallback } from "./main-model-fallback";
+import {
+  createMainModelFallback,
+  resolveConfiguredMainFallback,
+  resolveNativeMainFallbackEffort,
+} from "./main-model-fallback";
+import { resolveNativeMemoryFallbackEffort } from "./memory-compression";
 import type { AppConfig } from "./config";
 import { DEFAULT_MEMORY_REASONING, stateDirPath } from "./options";
 import { assertLegacyCodemodeSettled } from "./legacy-codemode-readiness";
@@ -212,9 +217,17 @@ export class Runtime {
     registry.install(
       createMainModelFallback(
         () => mainId,
-        () => config.mainFallbackModel,
-        (_models, id, effort) =>
-          resolveConfiguredMainFallback(id, effort, resolveFallbackModel, {
+        () =>
+          config.mainFallbackModel
+            ? {
+                model: config.mainFallbackModel,
+                thinkingLevel: isAntigravityModel(config.mainFallbackModel)
+                  ? antigravityEffort(config.mainFallbackThinkingLevel)
+                  : config.mainFallbackThinkingLevel,
+              }
+            : undefined,
+        (_models, preference, primaryEffort) =>
+          resolveConfiguredMainFallback(preference, primaryEffort, resolveFallbackModel, {
             enabled: () => config.antigravityEnabled !== false,
             find: (candidate) => antigravityModels.find(candidate),
           }),
@@ -262,6 +275,11 @@ export class Runtime {
         },
         get memoryFallbackModel() {
           return config.memoryFallbackModel;
+        },
+        get memoryFallbackReasoning() {
+          return isAntigravityModel(config.memoryFallbackModel)
+            ? antigravityEffort(config.memoryFallbackReasoning)
+            : config.memoryFallbackReasoning;
         },
         get memoryReasoning() {
           return isAntigravityModel(config.memoryModel)
@@ -430,6 +448,41 @@ export class Runtime {
     const preference = this.config.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
     const model = getMemoryModel(this.models, this.config.memoryModel);
     return model && preference ? clampMemoryThinkingLevel(model, preference) : preference || "off";
+  }
+
+  configuredMainFallbackEffort() {
+    if (!this.config.mainFallbackModel) return undefined;
+    if (isAntigravityModel(this.config.mainFallbackModel)) {
+      return antigravityEffort(this.config.mainFallbackThinkingLevel);
+    }
+    const preference = resolveNativeMainFallbackEffort(
+      this.config.mainFallbackThinkingLevel,
+      this.configuredEffort(),
+    );
+    const model = getMemoryModel(
+      { getModel: this.models.getPhysicalModel.bind(this.models) },
+      this.config.mainFallbackModel,
+    );
+    return model ? clampMemoryThinkingLevel(model, preference) : preference;
+  }
+
+  configuredMemoryFallbackEffort() {
+    if (!this.config.memoryFallbackModel) return undefined;
+    if (isAntigravityModel(this.config.memoryFallbackModel)) {
+      return antigravityEffort(this.config.memoryFallbackReasoning);
+    }
+    const primary = isAntigravityModel(this.config.memoryModel)
+      ? antigravityEffort(this.config.memoryReasoning)
+      : this.config.memoryReasoning;
+    const preference = resolveNativeMemoryFallbackEffort(
+      this.config.memoryFallbackReasoning,
+      primary,
+    );
+    const model = getMemoryModel(
+      { getModel: this.models.getPhysicalModel.bind(this.models) },
+      this.config.memoryFallbackModel,
+    );
+    return model ? clampMemoryThinkingLevel(model, preference) : preference;
   }
 
   validateAntigravityModel(id: string, level: string | undefined) {

@@ -144,7 +144,9 @@ function settingsStatus(authenticated = true) {
     ...(authenticated
       ? {
           mainFallbackModel: config.mainFallbackModel,
+          mainFallbackThinkingLevel: runtime.configuredMainFallbackEffort(),
           memoryFallbackModel: config.memoryFallbackModel,
+          memoryFallbackReasoning: runtime.configuredMemoryFallbackEffort(),
         }
       : {}),
     memoryModel: config.memoryModel,

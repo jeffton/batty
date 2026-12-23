@@ -83,8 +83,8 @@ export interface OwnerInputs {
   "settings.default-model": { modelId: string; thinkingLevel?: string };
   "settings.memory-language": { language: string };
   "settings.memory-model": { modelId: string; thinkingLevel?: string };
-  "settings.main-fallback-model": { modelId: string | null };
-  "settings.memory-fallback-model": { modelId: string | null };
+  "settings.main-fallback-model": { modelId: string | null; thinkingLevel?: string };
+  "settings.memory-fallback-model": { modelId: string | null; thinkingLevel?: string };
   "settings.copy-value": { kind: "provider" | "environment" | "brave-search"; name: string };
   "environment.list": Record<string, never>;
   "environment.set": { name: string; value: string };

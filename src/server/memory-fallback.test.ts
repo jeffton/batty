@@ -20,13 +20,15 @@ async function fallbackFixture() {
   f.models.setProvider(
     fauxProvider({
       provider: "faux-alternate",
-      models: [{ id: "faux-2" }],
+      models: [{ id: "faux-2", reasoning: true }],
     }).provider,
   );
   const complete = vi.fn<typeof f.models.completeSimple>();
   f.models.completeSimple = complete;
 
-  const open = async () => {
+  const open = async (
+    overrides: { memoryReasoning?: string; memoryFallbackReasoning?: string } = {},
+  ) => {
     const state = await f.open({
       compress: undefined,
       memoryModel: primary,
@@ -35,6 +37,7 @@ async function fallbackFixture() {
       nodeBytes: 80,
       viewBytes: 10_000,
       onError: () => {},
+      ...overrides,
     });
     const preparation = withCancel(context);
     let closing: Promise<void> | undefined;
@@ -264,4 +267,25 @@ test("parent Stop / abort takes precedence over a simultaneous provider error", 
   expect(f.calledModels(0)).toEqual([primary]);
   expect(state.memory.status().fallback).toBeUndefined();
   expect(await state.node("0+1")).toBeUndefined();
+});
+
+test("memory fallback uses explicit configured native effort instead of inheriting primary effort", async () => {
+  const f = await fallbackFixture();
+  f.complete.mockResolvedValueOnce(failed("HTTP 503"));
+  f.complete.mockResolvedValueOnce(fauxAssistantMessage("alternate summary"));
+
+  const withHigh = await f.open({ memoryReasoning: "low", memoryFallbackReasoning: "high" });
+  await withHigh.append(0);
+  await withHigh.prepare();
+  expect(f.complete.mock.calls[1]?.[2]?.reasoning).toBe("high");
+  await withHigh.close();
+
+  const fOff = await fallbackFixture();
+  fOff.complete.mockResolvedValueOnce(failed("HTTP 503"));
+  fOff.complete.mockResolvedValueOnce(fauxAssistantMessage("alternate off summary"));
+
+  const withOff = await fOff.open({ memoryReasoning: "high", memoryFallbackReasoning: "off" });
+  await withOff.append(0);
+  await withOff.prepare();
+  expect(fOff.complete.mock.calls[1]?.[2]?.reasoning).toBeUndefined();
 });

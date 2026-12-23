@@ -178,7 +178,7 @@ pnpm test                                # Complete parallel gate
 
 Server tests reuse Node threads; files with module mocks belong in `mockedServerTests` in `vite.config.ts` and use isolated module graphs. Component tests use isolated happy-dom environments. Eight workers serve the maintained eight-core host; CLI `--maxWorkers` overrides support other hosts. Independent remote integration fixtures run with concurrency two; global-spy cases stay serial. Browser fixtures keep separate dependency caches under `node_modules/.vite/batty-fixtures` and use observable state rather than fixed sleeps. Browser coverage includes mobile touch/layout, real IndexedDB, private previews, reconnect, clipboard and native video; it uses Chromium, not a cross-engine matrix.
 
-Use focused tests during implementation and complete independent review before the final gate. Run this gate once on the finished, integrated source, recording its revision, results and wall time:
+Choose checks for the change's scope under [release validation](../AGENTS.md#release-validation). For wider validation, use the relevant commands:
 
 ```sh
 pnpm check
@@ -189,9 +189,10 @@ bash scripts/deploy-macos.test.sh       # macOS
 pnpm build
 node scripts/verify-startup.mjs
 node scripts/verify-offline.mjs
+node scripts/verify-maintenance.mjs
 ```
 
-Reuse successful validation for unchanged source at commit, push and deploy. Investigate a failure with its file/case, not a full serial rerun; after a behavior fix, validate the integrated result. Documentation-only follow-ups require formatting/link checks. Installations pull validated commits and verify the built release and live service without repeating source tests. There are no automatic retries or skipped engines.
+Installations pull validated commits and verify the built release and live service without repeating source tests.
 
 The startup smoke check launches the packaged server with isolated runtime data at root and prefixed base paths. It verifies health/build ID, the rendered public base, authentication and HTTPS-origin browser controls without accessing installation data or model providers.
 

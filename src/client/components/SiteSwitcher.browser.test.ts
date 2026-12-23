@@ -5,7 +5,7 @@ import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import type { SiteDescriptor } from "@/shared/types";
 import { RpcError } from "@/shared/rpc";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 
@@ -33,7 +33,7 @@ let browser: Browser;
 let url: string;
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer();
+  server = await createTestBrowserServer();
   await server.listen();
   url = server.resolvedUrls!.local[0]! + fixture;
   browser = await chromium.launch({ headless: true });

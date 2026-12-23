@@ -11,7 +11,7 @@ import path from "node:path";
 import { chromium, type Browser, type BrowserContext } from "patchright";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import type { AppConfig } from "@/server/config";
 
@@ -71,7 +71,7 @@ beforeAll(async () => {
     { config, tools: {} } as unknown as Runtime,
     {} as OwnerRpcServices,
   );
-  server = await createBrowserFixtureServer();
+  server = await createTestBrowserServer();
   setFixtureRpcHandler(server, async (operation, input, context) => {
     if (operation === "workspace.search" && (input as { name: string }).name === "needle-stream") {
       return {

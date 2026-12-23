@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { chromium, type Browser } from "patchright";
 import type { ViteDevServer } from "vite";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 let server: ViteDevServer;
@@ -9,7 +9,7 @@ let browser: Browser;
 let url: string;
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer();
+  server = await createTestBrowserServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/ComposerQueuedPrompts.fixture.html`;
   browser = await chromium.launch({ headless: true });

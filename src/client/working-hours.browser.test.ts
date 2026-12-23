@@ -1,24 +1,18 @@
 // @vitest-environment node
 import path from "node:path";
 import { battyIcons } from "../../scripts/batty-icons";
-import vue from "@vitejs/plugin-vue";
 import { chromium, webkit, type Browser, type Page } from "playwright-core";
 import { fixtureOperation } from "./test/socket-fixture";
 import type { WellbeingCommand, WellbeingStatus } from "../shared/wellbeing";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createDevBrowserServer } from "./test/browser-fixture";
+import { createTestBrowserServer } from "./test/browser-fixture";
 
 let server: ViteDevServer;
 let browser: Browser;
 let url: string;
 beforeAll(async () => {
-  server = await createDevBrowserServer("index.html", {
-    plugins: [vue(), battyIcons()],
-    define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0 },
-  });
+  server = await createTestBrowserServer({ app: true, plugins: [battyIcons()] });
   await server.listen();
   url = server.resolvedUrls!.local[0]!;
   browser = process.env.BATTY_WEBKIT_BINARY

@@ -4,7 +4,7 @@ import { RpcChannel } from "@/shared/rpc";
 import { chromium, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 
 let chrome: Browser;
 let server: ViteDevServer;
@@ -17,7 +17,7 @@ const requests: { operation: string; input: unknown }[] = [];
 const channels = new Set<RpcChannel>();
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer({
+  server = await createTestBrowserServer({
     plugins: [
       {
         name: "wake-events",

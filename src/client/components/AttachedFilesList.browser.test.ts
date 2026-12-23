@@ -5,7 +5,7 @@ import { chromium } from "patchright";
 import type { Browser } from "playwright-core";
 import sharp from "sharp";
 import { expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 
 test("chromium: attachment popover zooms without navigation and downloads authenticated bytes", async () => {
   const original = await sharp({
@@ -32,7 +32,7 @@ test("chromium: attachment popover zooms without navigation and downloads authen
     return reply.type("image/jpeg").send(original);
   });
   const target = await backend.listen({ host: "127.0.0.1", port: 0 });
-  const server = await createBrowserFixtureServer({ proxy: { "/api": { target } } });
+  const server = await createTestBrowserServer({ proxy: { "/api": { target } } });
   await server.listen();
   const origin = server.resolvedUrls!.local[0]!;
   const browser = (await chromium.launch({ headless: true })) as unknown as Browser;
@@ -150,7 +150,7 @@ test.each([
   "chromium: text in user, assistant and worker attachments previews and downloads on $name",
   async ({ width, height, touch }) => {
     const fixture = "src/client/components/TextAttachmentMessages.fixture.html";
-    const server = await createBrowserFixtureServer();
+    const server = await createTestBrowserServer();
     await server.listen();
     const origin = server.resolvedUrls!.local[0]!;
     const browser = await chromium.launch({ headless: true });

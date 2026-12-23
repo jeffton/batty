@@ -3,7 +3,7 @@ import { battyIcons } from "../../../scripts/batty-icons";
 import { chromium, webkit, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 import type { WellbeingCommand, WellbeingStatus } from "../../shared/wellbeing";
 
@@ -12,7 +12,7 @@ let browser: Browser;
 let url: string;
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer({ plugins: [battyIcons()] });
+  server = await createTestBrowserServer({ plugins: [battyIcons()] });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/Wellbeing.fixture.html`;
   browser = process.env.BATTY_WEBKIT_BINARY

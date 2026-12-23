@@ -3,13 +3,13 @@ import { fixtureOperation } from "../test/socket-fixture";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 
 let browser: Browser;
 let server: ViteDevServer;
 let url: string;
 beforeAll(async () => {
-  server = await createBrowserFixtureServer();
+  server = await createTestBrowserServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/lib/InstallationStorage.fixture.html`;
   browser = await chromium.launch({ headless: true });

@@ -2,14 +2,14 @@
 import { chromium, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 
 let server: ViteDevServer;
 let browser: Browser;
 let url: string;
 beforeAll(async () => {
-  server = await createBrowserFixtureServer();
+  server = await createTestBrowserServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/SubagentTasks.fixture.html`;
   browser = await chromium.launch({ headless: true });

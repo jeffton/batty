@@ -7,7 +7,7 @@ import net from "node:net";
 import { once } from "node:events";
 import fastify from "fastify";
 import { chromium, type Page } from "patchright";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   fauxProvider,
   fauxAssistantMessage,
@@ -28,7 +28,11 @@ import {
   setFixtureRpcHandler,
   waitForFixtureOperation,
 } from "../test/socket-fixture";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 async function waitForBrowserFrame(page: Page): Promise<void> {
   // Native capture starts after viewport fitting. Observe the decoder's paint,
@@ -108,7 +112,7 @@ test("explicit browser attachments render through native events, reload and reop
   await new Promise<void>((resolve) => reservation.close(() => resolve()));
   const backendUrl = `http://127.0.0.1:${port}`;
   const fixture = "src/client/components/NativeBrowserAttachment.fixture.html";
-  const server = await createBrowserFixtureServer({
+  const server = await createTestBrowserServer({
     proxy: {
       "/api/cloud-browser": { target: backendUrl, ws: true },
       "/api": { target: backendUrl },
@@ -307,7 +311,6 @@ test("explicit browser attachments render through native events, reload and reop
     await server.close();
     await runtime.tools.browserService.closeSession(workspaceBrowserKey("work"));
     await runtime.close();
-    vi.unstubAllEnvs();
     await removeTestBrowserRoot(root);
   }
 }, 60_000);

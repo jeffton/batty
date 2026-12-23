@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium, type Browser, type Locator, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 
 let server: ViteDevServer;
@@ -16,7 +16,7 @@ const rewindButton = (row: Page | Locator) => row.getByRole("button", { name: ti
 
 beforeAll(async () => {
   if (screenshots) await mkdir(screenshots, { recursive: true });
-  server = await createBrowserFixtureServer();
+  server = await createTestBrowserServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/GeneralRewind.fixture.html`;
   browser = await chromium.launch({ headless: true });

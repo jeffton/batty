@@ -1,21 +1,24 @@
 import { attachFixtureSocket } from "./socket-fixture";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { createServer, type InlineConfig, type ServerOptions } from "vite";
+import { createServer, type InlineConfig, type ServerOptions, type ViteDevServer } from "vite";
 
-export async function createBrowserFixtureServer(
+export async function createTestBrowserServer(
   options: {
     plugins?: InlineConfig["plugins"];
     proxy?: ServerOptions["proxy"];
     socket?: boolean;
+    app?: boolean;
   } = {},
 ) {
   const { inject } = await import("vite-plus/test");
+  const fixtures = inject("browserFixtures");
   const server = await createServer({
     configFile: false,
-    appType: "custom",
+    root: fixtures,
+    appType: options.app ? "spa" : "custom",
     plugins: options.plugins,
-    publicDir: inject("browserFixtures"),
+    publicDir: fixtures,
     optimizeDeps: { noDiscovery: true },
     server: {
       host: "127.0.0.1",
@@ -30,7 +33,7 @@ export async function createBrowserFixtureServer(
   return server;
 }
 
-export async function createDevBrowserServer(fixture: string, config: InlineConfig) {
+export async function createBrowserFixtureServer(fixture: string, config: InlineConfig) {
   // Keep Vite's dependency cache between runs, with one namespace per fixture.
   // Vite invalidates it when dependencies or optimizer configuration change.
   const cacheDir = path.resolve(
@@ -52,4 +55,9 @@ export async function createDevBrowserServer(fixture: string, config: InlineConf
   });
   attachFixtureSocket(server);
   return server;
+}
+
+// The standalone benchmark is also run against a checkout that disposes its Vite cache here.
+export async function closeBrowserFixtureServer(server: ViteDevServer) {
+  await server.close();
 }

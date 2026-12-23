@@ -21,13 +21,16 @@ export default async function setup(project: TestProject) {
       logLevel: "warn",
       plugins: [vue()],
       resolve: { alias: { "@": path.resolve("src") } },
-      define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
+      // Keep service-worker registration out of the app fixture; sw.browser.test.ts owns it.
+      define: { __BATTY_BUILD_ID__: JSON.stringify("dev"), "import.meta.env.PROD": "false" },
       build: {
         outDir,
         emptyOutDir: false,
         minify: false,
         reportCompressedSize: false,
-        rollupOptions: { input: globSync("src/client/{components,lib}/*.fixture.html") },
+        rollupOptions: {
+          input: ["index.html", ...globSync("src/client/{components,lib}/*.fixture.html")],
+        },
       },
     });
     project.provide("browserFixtures", outDir);

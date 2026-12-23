@@ -9,7 +9,7 @@ import { APP_COLOR_OPTIONS } from "../../shared/appearance";
 import { chromium, type Browser } from "patchright";
 import { type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 let server: ViteDevServer;
@@ -24,7 +24,7 @@ beforeAll(async () => {
   await api.register(multipart);
   await registerDraftRoutes(api, draftRoot);
   const draftApi = await api.listen({ host: "127.0.0.1", port: 0 });
-  server = await createBrowserFixtureServer({ proxy: { "/api/drafts": draftApi } });
+  server = await createTestBrowserServer({ proxy: { "/api/drafts": draftApi } });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/MessageComposer.fixture.html`;
   browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ["--hide-scrollbars"] });

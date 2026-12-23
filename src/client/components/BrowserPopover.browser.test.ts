@@ -14,7 +14,7 @@ import { registerCloudBrowserLauncher } from "@/server/cloud-browser-launcher";
 import { registerCloudBrowserRoutes } from "@/server/routes/cloud-browser";
 import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
@@ -42,7 +42,7 @@ beforeAll(async () => {
     <html><head><meta name="viewport" content="width=device-width"><title>Shared target</title></head>
     <body data-server-mobile="${/Mobile/.test(request.headers["user-agent"] ?? "")}" style="margin:0;font:16px sans-serif;min-width:${/Mobile/.test(request.headers["user-agent"] ?? "") ? 0 : 1100}px">
       <button style="width:160px;height:50px" onclick="document.body.dataset.clicks=String(Number(document.body.dataset.clicks||0)+1)">Tap me</button>
-      <form onsubmit="event.preventDefault();document.body.dataset.submitted='yes'">
+      <form onsubmit="event.preventDefault();document.body.dataset.submitted=this.querySelector('input').value">
         <input style="display:block;width:200px;height:40px" id="typed" value="original">
       </form>
       <div id="inner" onscroll="document.body.dataset.firstScrollAt ||= String(Date.now())" style="height:160px;width:250px;overflow:auto;overscroll-behavior:contain;background:lightblue">
@@ -89,7 +89,7 @@ beforeAll(async () => {
   const port = (reservation.address() as net.AddressInfo).port;
   await new Promise<void>((resolve) => reservation.close(() => resolve()));
   backendUrl = `http://127.0.0.1:${port}`;
-  server = await createBrowserFixtureServer({
+  server = await createTestBrowserServer({
     proxy: {
       "/api/cloud-browser": {
         target: backendUrl,
@@ -712,9 +712,11 @@ test("mobile live session fits its viewport and edits the focused remote field",
       .toBe("Live shared browser æøå");
     await input.fill("");
     await expect.poll(() => inspect("document.querySelector('#typed').value")).toBe("");
+    const target = (await service.cloudTarget(attachedBrowserId)).page;
     await input.fill("edited");
     await input.press("Enter");
-    await expect.poll(() => inspect("document.body.dataset.submitted")).toBe("yes");
+    await target.locator("body[data-submitted]").waitFor({ timeout: 10_000 });
+    expect(await target.locator("body").getAttribute("data-submitted")).toBe("edited");
     await page.setViewportSize({ width: 390, height: 430 });
     await expect
       .poll(async () => (await input.boundingBox())!.y + (await input.boundingBox())!.height)

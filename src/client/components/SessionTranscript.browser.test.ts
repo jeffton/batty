@@ -4,7 +4,7 @@ import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
 import type { SessionState, UiMessage } from "@/shared/types";
 import { RpcError } from "@/shared/rpc";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { markerTransportFixture } from "../test/marker-transport-fixture";
 import { workerReportDiffFixture } from "../test/report-diff-fixture";
@@ -23,7 +23,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let url: string;
 beforeAll(async () => {
-  server = await createBrowserFixtureServer({
+  server = await createTestBrowserServer({
     plugins: [
       {
         name: "reconnect-fixture",

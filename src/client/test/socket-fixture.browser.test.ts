@@ -3,12 +3,12 @@ import { expect, test } from "vite-plus/test";
 import { WebSocket } from "ws";
 import { once } from "node:events";
 import { RpcChannel } from "../../shared/rpc";
-import { createBrowserFixtureServer } from "./browser-fixture";
+import { createTestBrowserServer } from "./browser-fixture";
 import { attachFixtureSocket, setFixtureRpcHandler } from "./socket-fixture";
 
 test("fixture sockets register once, retain the installation prefix and release upgrade listeners", async () => {
   let calls = 0;
-  const server = await createBrowserFixtureServer();
+  const server = await createTestBrowserServer();
   setFixtureRpcHandler(server, async (operation, input) => {
     expect(operation).toBe("fixture.echo");
     expect(input).toEqual({ text: "native" });

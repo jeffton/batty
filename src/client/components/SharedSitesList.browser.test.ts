@@ -17,7 +17,7 @@ import {
 import { createSite, getSite, setSitePublic } from "@/server/sites";
 import { registerSiteRoutes } from "@/server/routes/sites";
 import { registerSiteFunction } from "@/server/site-functions";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 
 test("sandboxed nested site previews call functions and reject stale-document results", async () => {
   const baseUrl = "/nested/app";
@@ -58,7 +58,7 @@ test("sandboxed nested site previews call functions and reject stale-document re
   });
   const backendUrl = await backend.listen({ host: "127.0.0.1", port: 0 });
   const fixture = "src/client/components/SharedSitesList.fixture.html";
-  const server = await createBrowserFixtureServer({
+  const server = await createTestBrowserServer({
     proxy: {
       [`${prefix}/site-runtime.js`]: {
         target: backendUrl,

@@ -4,7 +4,7 @@ import { chromium, type Browser, type Locator, type Page } from "patchright";
 import sharp from "sharp";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 let server: ViteDevServer;
 let browser: Browser;
 let url: string;
@@ -49,7 +49,7 @@ const top = (page: Page) =>
   });
 beforeAll(async () => {
   if (screenshots) await mkdir(screenshots, { recursive: true });
-  server = await createBrowserFixtureServer();
+  server = await createTestBrowserServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/RewoundTranscript.fixture.html`;
   browser = await chromium.launch({ headless: true });

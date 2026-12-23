@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { chromium } from "patchright";
 import { expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer } from "../test/browser-fixture";
+import { createTestBrowserServer } from "../test/browser-fixture";
 
 test("trusted interactions count, but programmatic events, scrolling and nudge controls do not", async () => {
-  const server = await createBrowserFixtureServer();
+  const server = await createTestBrowserServer();
   await server.listen();
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();

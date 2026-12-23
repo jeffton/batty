@@ -148,6 +148,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       await expect(
         call("settings.default-model", { modelId: model, thinkingLevel: "off" }),
       ).rejects.toThrow("Antigravity is disabled");
+      await expect(
+        call("settings.memory-model", { modelId: model, thinkingLevel: "eco" }),
+      ).rejects.toThrow("Antigravity is disabled");
+      await expect(call("settings.memory-fallback-model", { modelId: model })).rejects.toThrow(
+        "Antigravity is disabled",
+      );
 
       // Previously admitted inputs, workers and scheduled jobs use the same provider gate.
       expect(
@@ -209,6 +215,25 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           (await loadConfig(directory)).defaultThinkingLevel,
         ),
       ).toBe("eco");
+      await expect(
+        call("settings.memory-model", { modelId: model, thinkingLevel: "xhigh" }),
+      ).rejects.toThrow("does not offer effort xhigh");
+      await expect(
+        call("settings.memory-model", { modelId: model, thinkingLevel: "off" }),
+      ).rejects.toThrow("does not offer effort off");
+      await call("settings.memory-model", { modelId: model, thinkingLevel: "eco" });
+      expect(active.configuredMemoryEffort()).toBe("eco");
+      expect(await loadConfig(directory)).toMatchObject({
+        memoryModel: model,
+        memoryReasoning: "agy:eco",
+      });
+      await call("settings.memory-fallback-model", { modelId: model });
+      expect((await loadConfig(directory)).memoryFallbackModel).toBe(model);
+      await call("settings.memory-model", { modelId: "antigravity/fixed" });
+      expect(active.configuredMemoryEffort()).toBe("");
+      expect((await loadConfig(directory)).memoryReasoning).toBeUndefined();
+      await call("settings.memory-model", { modelId: "faux/native" });
+      await call("settings.memory-fallback-model", { modelId: null });
       expect(await readFile(log, "utf8")).toBe("acp\nacp\n");
 
       const configured = await orchestration.addJob({

@@ -181,13 +181,20 @@ test("main and memory fallbacks are independently persisted, validated, and clea
     const set = (scope: "main" | "memory", modelId: string | null) =>
       owner(`settings.${scope}-fallback-model`, { modelId }, rpc).then(({ value }) => value);
 
-    vi.spyOn(runtime, "validateAntigravityModel").mockResolvedValue(undefined);
+    const validateAgy = vi.spyOn(runtime, "validateAntigravityModel").mockResolvedValue(undefined);
     await expect(set("main", "unknown/a")).rejects.toMatchObject({ code: "BAD_INPUT" });
-    await expect(set("memory", "antigravity/neon")).rejects.toMatchObject({ code: "BAD_INPUT" });
     expect(await set("main", "antigravity/neon")).toEqual({
       mainFallbackModel: "antigravity/neon",
       memoryFallbackModel: undefined,
     });
+    expect(await set("memory", "antigravity/neon")).toEqual({
+      mainFallbackModel: "antigravity/neon",
+      memoryFallbackModel: "antigravity/neon",
+    });
+    validateAgy.mockRejectedValueOnce(
+      new Error("Antigravity does not offer model antigravity/missing"),
+    );
+    await expect(set("memory", "antigravity/missing")).rejects.toMatchObject({ code: "BAD_INPUT" });
     await set("main", "faux/a");
     expect(await set("memory", "faux/tools/b")).toEqual({
       mainFallbackModel: "faux/a",

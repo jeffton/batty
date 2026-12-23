@@ -14,13 +14,19 @@ import type { AppSettingsStatus, CronRunLog } from "../shared/types";
 import { isSubscriptionProvider } from "../shared/provider-auth";
 import { Runtime, context } from "./runtime";
 import { ANTIGRAVITY, ANTIGRAVITY_DISABLED } from "./external-models";
-import { isAntigravityModel, presentedThinkingLevel } from "./antigravity-effort";
+import {
+  antigravityEffort,
+  isAntigravityModel,
+  presentedThinkingLevel,
+} from "./antigravity-effort";
 import type { TranscriptImages } from "./transcript-images";
 import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
 import { readEnvironmentFile, updateEnvironmentFile } from "./config";
 import {
   DEFAULT_MEMORY_REASONING,
+  DEFAULT_THINKING_LEVELS,
+  type DefaultThinkingLevel,
   stateDirPath,
   setAppearance,
   setAntigravityEnabled,
@@ -281,7 +287,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     });
     return settingsStatus();
   });
-  async function fallbackModelId(modelId: string | null, allowAntigravity: boolean) {
+  async function fallbackModelId(modelId: string | null) {
     if (modelId === null) return undefined;
     if (typeof modelId !== "string") badInput("Model must be provider/modelId or null");
     const slash = modelId.indexOf("/");
@@ -289,7 +295,6 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     if (slash < 1 || !modelId.slice(slash + 1).trim())
       badInput(`Fallback model unavailable: ${modelId}`);
     if (provider === ANTIGRAVITY) {
-      if (!allowAntigravity) badInput("Memory compression requires a Pi model");
       if (config.antigravityEnabled === false) badInput(ANTIGRAVITY_DISABLED);
       try {
         await runtime.validateAntigravityModel(modelId, undefined);
@@ -303,18 +308,12 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     return modelId;
   }
   add("settings.main-fallback-model", async ({ modelId }) => {
-    const settings = await setMainFallbackModel(
-      config.battyDir,
-      await fallbackModelId(modelId, true),
-    );
+    const settings = await setMainFallbackModel(config.battyDir, await fallbackModelId(modelId));
     config.mainFallbackModel = settings.mainFallbackModel;
     return settingsStatus();
   });
   add("settings.memory-fallback-model", async ({ modelId }) => {
-    const settings = await setMemoryFallbackModel(
-      config.battyDir,
-      await fallbackModelId(modelId, false),
-    );
+    const settings = await setMemoryFallbackModel(config.battyDir, await fallbackModelId(modelId));
     config.memoryFallbackModel = settings.memoryFallbackModel;
     return settingsStatus();
   });
@@ -329,15 +328,31 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     const slash = modelId.indexOf("/");
     if (slash < 1 || !modelId.slice(slash + 1).trim()) badInput("Model must be provider/modelId");
     const provider = modelId.slice(0, slash);
-    if (provider === ANTIGRAVITY) badInput("Memory compression requires a Pi model");
+    if (provider === ANTIGRAVITY) {
+      if (config.antigravityEnabled === false) badInput(ANTIGRAVITY_DISABLED);
+      try {
+        await runtime.validateAntigravityModel(modelId, thinkingLevel);
+      } catch (error) {
+        badInput((error as Error).message);
+      }
+      const settings = await setMemoryModel(config.battyDir, modelId, thinkingLevel);
+      config.memoryModel = settings.memoryModel;
+      config.memoryReasoning = settings.memoryReasoning;
+      return settingsStatus();
+    }
     const model = getMemoryModel(runtime.models, modelId);
     if (!model) badInput(`Memory model unavailable: ${modelId}`);
     const supported = getSupportedThinkingLevels(model).find((level) => level === thinkingLevel);
     if (thinkingLevel !== undefined && supported === undefined)
       badInput(`Model ${modelId} does not offer effort ${thinkingLevel}`);
-    const effort =
-      supported ??
-      clampMemoryThinkingLevel(model, config.memoryReasoning ?? DEFAULT_MEMORY_REASONING);
+    const previous = isAntigravityModel(config.memoryModel)
+      ? antigravityEffort(config.memoryReasoning)
+      : config.memoryReasoning;
+    const inherited =
+      previous && DEFAULT_THINKING_LEVELS.includes(previous as DefaultThinkingLevel)
+        ? previous
+        : DEFAULT_MEMORY_REASONING;
+    const effort = supported ?? clampMemoryThinkingLevel(model, inherited);
     const settings = await setMemoryModel(config.battyDir, modelId, effort);
     config.memoryModel = settings.memoryModel;
     config.memoryReasoning = settings.memoryReasoning;

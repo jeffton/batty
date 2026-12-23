@@ -49,6 +49,6 @@ async function saveAssistantWorkspace(event: Event): Promise<void> {
     <div v-if="assistantWorkspaceError" class="settings-popover__error" role="alert">
       {{ assistantWorkspaceError }}
     </div>
-    <MemorySettings />
+    <MemorySettings :open="props.open" />
   </section>
 </template>

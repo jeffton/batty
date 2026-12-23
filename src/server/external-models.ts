@@ -17,7 +17,10 @@ export class AntigravityModels {
   private current: ModelCatalog = { models: [] };
   private pending?: Promise<ModelCatalog>;
 
-  constructor(private readonly executable = "agy") {}
+  constructor(
+    private readonly executable = "agy",
+    private readonly enabled: () => boolean = () => true,
+  ) {}
 
   option(id: string) {
     return this.current.models.find((model) => model.id === id);
@@ -50,8 +53,9 @@ export class AntigravityModels {
   }
 
   private async discover(): Promise<ModelCatalog> {
+    if (!this.enabled()) return { models: [] };
     try {
-      return await discoverModels(this.executable);
+      return await discoverModels(this.executable, this.enabled);
     } catch (error) {
       if (
         (error as NodeJS.ErrnoException).code === "ENOENT" ||
@@ -68,8 +72,13 @@ export class AntigravityModels {
   }
 }
 
-async function discoverModels(executable: string): Promise<ModelCatalog> {
+async function discoverModels(executable: string, enabled: () => boolean): Promise<ModelCatalog> {
+  if (!enabled()) return { models: [] };
   const workspace = await createAntigravityWorkspace();
+  if (!enabled()) {
+    await workspace.close();
+    return { models: [] };
+  }
   const transport = new AntigravityTransport(workspace.cwd, executable, (message) => {
     if (message.id !== undefined) transport.unsupported(message.id);
   });
@@ -94,7 +103,6 @@ async function discoverModels(executable: string): Promise<ModelCatalog> {
         provider: ANTIGRAVITY,
         thinkingLevels: effort?.options.map(({ value }) => value) ?? [],
         supportsImages: capabilities.promptCapabilities?.image === true,
-        agentOnly: true,
       });
       if (!session.models || !effort) continue;
       for (const { value: thinkingLevel } of effort.options) {

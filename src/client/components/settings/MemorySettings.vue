@@ -10,32 +10,68 @@ import { useAppStore } from "@/client/stores/app";
 import FullPopover from "../FullPopover.vue";
 import MemoryTreeView from "@/client/views/MemoryTreeView.vue";
 
+const props = defineProps<{ open?: boolean }>();
 const treeOpen = ref(false);
 const store = useAppStore();
 const memoryLanguage = ref("");
 const memoryLanguageSaving = ref(false);
 const memoryLanguageError = ref("");
 const memoryModelSaving = ref(false);
+const loadingModels = ref(false);
 const memoryModelError = ref("");
-const memoryModels = computed(() => store.models.filter((model) => !model.agentOnly));
-const memoryModel = computed(() =>
-  memoryModels.value.find((model) => model.id === store.settings.memoryModel),
+const savedVariant = computed(() => store.antigravityAliases?.[store.settings.memoryModel]);
+const memoryModelId = computed(() => savedVariant.value?.id ?? store.settings.memoryModel);
+const memoryModel = computed(() => store.models.find((model) => model.id === memoryModelId.value));
+const isAntigravityMemory = computed(() => store.settings.memoryModel.startsWith("antigravity/"));
+const unavailableMemory = computed(
+  () => isAntigravityMemory.value && !store.settings.antigravityEnabled,
 );
 const memoryModelLabel = computed(
   () => memoryModel.value?.label.split(" · ", 1)[0] ?? store.settings.memoryModel,
 );
 const memoryThinkingOptions = computed(() =>
-  memoryModel.value?.reasoning ? resolveModelThinkingOptions(memoryModel.value) : [],
+  memoryModel.value?.provider === "antigravity" || memoryModel.value?.reasoning
+    ? resolveModelThinkingOptions(memoryModel.value)
+    : [],
+);
+const storedMemoryThinkingLevel = computed(
+  () => savedVariant.value?.thinkingLevel ?? store.settings.memoryReasoning,
 );
 const memoryThinkingLabel = computed(() =>
-  memoryThinkingOptions.value.includes(store.settings.memoryReasoning)
-    ? store.settings.memoryReasoning
-    : undefined,
+  memoryThinkingOptions.value.includes(storedMemoryThinkingLevel.value)
+    ? storedMemoryThinkingLevel.value
+    : loadingModels.value && !memoryModel.value
+      ? "Loading models…"
+      : undefined,
 );
 watch(
   () => store.settings.memoryLanguage,
   (language) => {
     memoryLanguage.value = language;
+  },
+  { immediate: true },
+);
+
+async function loadModels(): Promise<void> {
+  if (loadingModels.value) return;
+  loadingModels.value = true;
+  memoryModelError.value = "";
+  try {
+    await store.refreshModels();
+  } catch (error) {
+    memoryModelError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    loadingModels.value = false;
+  }
+}
+
+watch(
+  [() => props.open, () => store.settings.antigravityEnabled],
+  ([open]) => {
+    if (!open) return;
+    memoryModelError.value = "";
+    if (isAntigravityMemory.value && !unavailableMemory.value && !memoryModel.value)
+      void loadModels();
   },
   { immediate: true },
 );
@@ -51,6 +87,15 @@ async function saveMemoryLanguage(): Promise<void> {
   } finally {
     memoryLanguageSaving.value = false;
   }
+}
+
+async function selectMemoryModel(modelId: string): Promise<void> {
+  const model = store.models.find((candidate) => candidate.id === modelId);
+  const thinkingLevel =
+    model?.provider === "antigravity"
+      ? model.thinkingLevels.find((level) => level === storedMemoryThinkingLevel.value)
+      : undefined;
+  await saveMemoryModel(modelId, thinkingLevel);
 }
 
 async function saveMemoryModel(modelId: string, thinkingLevel?: string): Promise<void> {
@@ -73,22 +118,34 @@ async function saveMemoryModel(modelId: string, thinkingLevel?: string): Promise
       :model-label="memoryModelLabel"
       :effort-label="memoryThinkingLabel"
       aria-label="Choose memory model and effort"
-      @refresh-models="store.refreshModels"
+      @refresh-models="loadModels"
       popover-id="settings-memory-model-popover"
       anchor-name="--settings-memory-model-anchor"
-      :models="memoryModels"
-      :current-model-id="store.settings.memoryModel"
-      :current-thinking-level="store.settings.memoryReasoning"
+      :models="store.models"
+      :current-model-id="memoryModelId"
+      :current-thinking-level="storedMemoryThinkingLevel"
       :thinking-options="memoryThinkingOptions"
       :disabled="memoryModelSaving"
-      @set-model="saveMemoryModel"
-      @set-thinking-level="saveMemoryModel(store.settings.memoryModel, $event)"
+      @set-model="selectMemoryModel"
+      @set-thinking-level="saveMemoryModel(memoryModelId, $event)"
     />
-    <div v-if="memoryModelError" class="settings-popover__error" role="alert">
-      {{ memoryModelError }}
+    <div
+      v-if="
+        memoryModelError ||
+        (isAntigravityMemory && store.antigravityDiscoveryError) ||
+        unavailableMemory
+      "
+      class="settings-popover__error"
+      role="alert"
+    >
+      {{
+        memoryModelError ||
+        (isAntigravityMemory ? store.antigravityDiscoveryError : "") ||
+        "Antigravity is disabled. Choose a different memory model or enable it in Auth."
+      }}
     </div>
   </div>
-  <FallbackModelSettings scope="memory" />
+  <FallbackModelSettings scope="memory" :open="props.open" />
   <form class="settings-popover__editor" @submit.prevent="saveMemoryLanguage">
     <SettingsField label="Memory language">
       <input

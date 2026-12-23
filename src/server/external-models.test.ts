@@ -84,7 +84,6 @@ test.skipIf(process.platform === "win32")(
             provider: "antigravity",
             thinkingLevels: ["eco", "xhigh"],
             supportsImages: true,
-            agentOnly: true,
           },
           expect.objectContaining({ id: "antigravity/fixed-reasoner", thinkingLevels: [] }),
         ],

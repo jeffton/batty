@@ -1,21 +1,36 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import ModelConfigSelector from "@/client/components/ModelConfigSelector.vue";
 import { useAppStore } from "@/client/stores/app";
 
-const props = defineProps<{ scope: "main" | "memory" }>();
+const props = defineProps<{ scope: "main" | "memory"; open?: boolean }>();
 const store = useAppStore();
-const models = computed(() =>
-  store.models.filter((model) => !model.virtual && (props.scope === "main" || !model.agentOnly)),
-);
+const models = computed(() => store.models.filter((model) => !model.virtual));
 const modelId = computed(() =>
   props.scope === "main" ? store.settings.mainFallbackModel : store.settings.memoryFallbackModel,
 );
-const modelLabel = computed(
-  () => models.value.find((model) => model.id === modelId.value)?.label ?? modelId.value ?? "None",
+const isAntigravityFallback = computed(() => modelId.value?.startsWith("antigravity/") === true);
+const unavailableFallback = computed(
+  () => isAntigravityFallback.value && !store.settings.antigravityEnabled,
 );
+const selectedModel = computed(() => models.value.find((model) => model.id === modelId.value));
+const modelLabel = computed(() => selectedModel.value?.label ?? modelId.value ?? "None");
 const saving = ref(false);
+const loadingModels = ref(false);
 const error = ref("");
+
+async function loadModels(): Promise<void> {
+  if (loadingModels.value) return;
+  loadingModels.value = true;
+  error.value = "";
+  try {
+    await store.refreshModels();
+  } catch (failure) {
+    error.value = failure instanceof Error ? failure.message : String(failure);
+  } finally {
+    loadingModels.value = false;
+  }
+}
 
 async function save(id: string | null) {
   saving.value = true;
@@ -29,6 +44,17 @@ async function save(id: string | null) {
     saving.value = false;
   }
 }
+
+watch(
+  [() => props.open, () => store.settings.antigravityEnabled, modelId],
+  ([open]) => {
+    if (!open) return;
+    error.value = "";
+    if (isAntigravityFallback.value && !unavailableFallback.value && !selectedModel.value)
+      void loadModels();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -45,10 +71,15 @@ async function save(id: string | null) {
       :thinking-options="[]"
       :disabled="saving"
       clearable
-      @refresh-models="store.refreshModels"
+      @refresh-models="loadModels"
       @set-model="save"
       @clear-model="save(null)"
     />
-    <div v-if="error" class="settings-popover__error" role="alert">{{ error }}</div>
+    <div v-if="error || unavailableFallback" class="settings-popover__error" role="alert">
+      {{
+        error ||
+        `Antigravity is disabled. Choose a different ${scope} fallback model or enable it in Auth.`
+      }}
+    </div>
   </div>
 </template>

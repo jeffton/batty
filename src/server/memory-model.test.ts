@@ -108,7 +108,10 @@ test("memory model and effort are validated together and drive summaries before 
     await expect(select("faux/memory-b", "max")).rejects.toMatchObject({ code: "BAD_INPUT" });
     await expect(select("faux/memory-a", "xhigh")).rejects.toMatchObject({ code: "BAD_INPUT" });
     await expect(select("faux/missing")).rejects.toMatchObject({ code: "BAD_INPUT" });
-    await expect(select("antigravity/gemini")).rejects.toMatchObject({ code: "BAD_INPUT" });
+    vi.spyOn(active, "validateAntigravityModel").mockRejectedValueOnce(
+      new Error("Antigravity does not offer model antigravity/missing"),
+    );
+    await expect(select("antigravity/missing")).rejects.toMatchObject({ code: "BAD_INPUT" });
     expect(await select("faux/memory-a", "high")).toEqual({
       memoryModel: "faux/memory-a",
       memoryReasoning: "high",

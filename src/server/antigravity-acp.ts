@@ -53,6 +53,8 @@ export type AntigravityTurnOptions = {
   workspaceRoot?: string;
   modelId?: string;
   effort?: string;
+  optionalEffort?: boolean;
+  beforeSpawn?: () => void;
   sessionId?: string;
   mcpServers?: readonly AntigravityMcpServer[];
   signal?: AbortSignal;
@@ -119,10 +121,12 @@ export async function runAntigravityTurn(
   options: AntigravityTurnOptions,
 ): Promise<AntigravityTurnResult> {
   options.signal?.throwIfAborted();
+  options.beforeSpawn?.();
   const input = antigravityInput(options.prompt, options.sessionId);
   const workspace = await createAntigravityWorkspace(options.workspaceRoot, input.pages);
   try {
     options.signal?.throwIfAborted();
+    options.beforeSpawn?.();
     return await runInWorkspace(options, workspace.cwd, input);
   } finally {
     await workspace.close();
@@ -221,8 +225,13 @@ async function runInWorkspace(
     signal?.throwIfAborted();
 
     if (options.modelId !== undefined)
-      await configureAntigravityTurn(transport, session, options.modelId, options.effort, () =>
-        resume(sessionId),
+      await configureAntigravityTurn(
+        transport,
+        session,
+        options.modelId,
+        options.effort,
+        () => resume(sessionId),
+        options.optionalEffort,
       );
     signal?.throwIfAborted();
     activeSession = sessionId;

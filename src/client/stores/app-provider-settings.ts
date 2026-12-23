@@ -22,18 +22,28 @@ import { getAppServiceWorkerController } from "@/client/lib/service-worker";
 import type { AppAppearance } from "@/shared/appearance";
 import type { AppActionContext } from "./app-state";
 
+const pendingModelRefresh = new WeakMap<AppActionContext, Promise<void>>();
+
 export const providerSettingsActions = {
-  async refreshModels(this: AppActionContext): Promise<void> {
-    const catalog = await getModels();
-    this.models = this.settings.antigravityEnabled
-      ? catalog.models
-      : catalog.models.filter((model) => model.provider !== "antigravity");
-    this.antigravityDiscoveryError = this.settings.antigravityEnabled
-      ? catalog.antigravityDiscoveryError
-      : undefined;
-    this.antigravityAliases = this.settings.antigravityEnabled
-      ? catalog.antigravityAliases
-      : undefined;
+  refreshModels(this: AppActionContext): Promise<void> {
+    const existing = pendingModelRefresh.get(this);
+    if (existing) return existing;
+    const request = (async () => {
+      const catalog = await getModels();
+      this.models = this.settings.antigravityEnabled
+        ? catalog.models
+        : catalog.models.filter((model) => model.provider !== "antigravity");
+      this.antigravityDiscoveryError = this.settings.antigravityEnabled
+        ? catalog.antigravityDiscoveryError
+        : undefined;
+      this.antigravityAliases = this.settings.antigravityEnabled
+        ? catalog.antigravityAliases
+        : undefined;
+    })().finally(() => {
+      if (pendingModelRefresh.get(this) === request) pendingModelRefresh.delete(this);
+    });
+    pendingModelRefresh.set(this, request);
+    return request;
   },
 
   async refreshProviderAuthStatus(this: AppActionContext): Promise<void> {

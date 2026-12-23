@@ -35,7 +35,7 @@ const storedThinkingLevel = computed(
   () => savedVariant.value?.thinkingLevel ?? store.settings.defaultThinkingLevel,
 );
 const defaultThinkingLevel = computed(() =>
-  defaultModel.value?.agentOnly
+  defaultModel.value?.provider === "antigravity"
     ? (storedThinkingLevel.value ?? "")
     : normalizeModelThinkingLevel(defaultModel.value, storedThinkingLevel.value),
 );
@@ -48,7 +48,7 @@ async function saveDefaultModel(modelId: string): Promise<void> {
   const model = store.models.find((candidate) => candidate.id === modelId);
   await saveDefaultModelConfig(
     modelId,
-    model?.agentOnly
+    model?.provider === "antigravity"
       ? model.thinkingLevels.find((level) => level === storedThinkingLevel.value)
       : normalizeModelThinkingLevel(model, storedThinkingLevel.value),
   );
@@ -112,7 +112,7 @@ watch(
           ? defaultThinkingLevel
           : loadingModels && !defaultModel
             ? 'Loading models…'
-            : defaultModel?.agentOnly
+            : defaultModel?.provider === 'antigravity'
               ? undefined
               : 'Effort unavailable'
       "
@@ -140,5 +140,5 @@ watch(
       }}
     </div>
   </div>
-  <FallbackModelSettings scope="main" />
+  <FallbackModelSettings scope="main" :open="props.open" />
 </template>

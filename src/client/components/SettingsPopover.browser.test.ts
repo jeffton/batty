@@ -258,7 +258,6 @@ test("mobile Main model presents the saved AGY choice as a base model and separa
             id: neon,
             label: "Gemini 4 Neon · Antigravity CLI",
             provider,
-            agentOnly: true,
             supportsImages: true,
             thinkingLevels: ["low", "medium", "high", "xhigh"],
           },
@@ -266,7 +265,6 @@ test("mobile Main model presents the saved AGY choice as a base model and separa
             id: orchestrator,
             label: "Orchestrator (Carbon) · Antigravity CLI",
             provider,
-            agentOnly: true,
             supportsImages: true,
             thinkingLevels: [],
           },
@@ -343,10 +341,15 @@ test("memory settings expose supported efforts and save without changing the mai
             },
             {
               id: "antigravity/neon",
-              label: "Neon",
+              label: "Neon · Antigravity CLI",
               provider: "antigravity",
-              agentOnly: true,
-              thinkingLevels: ["high"],
+              thinkingLevels: ["low", "high", "xhigh"],
+            },
+            {
+              id: "antigravity/orchestrator",
+              label: "Orchestrator · Antigravity CLI",
+              provider: "antigravity",
+              thinkingLevels: [],
             },
           ],
         },
@@ -357,15 +360,18 @@ test("memory settings expose supported efforts and save without changing the mai
           value: {
             memoryLanguage: "English",
             appearance: DEFAULT_APPEARANCE,
+            antigravityEnabled: true,
             defaultProvider: "fixture",
             defaultModel: "model",
             defaultThinkingLevel: "medium",
             memoryModel: input.modelId,
-            memoryReasoning: input.thinkingLevel ?? "off",
+            memoryReasoning: input.modelId.startsWith("antigravity/")
+              ? (input.thinkingLevel ?? "")
+              : (input.thinkingLevel ?? "off"),
           },
         };
       });
-      await page.goto(url);
+      await page.goto(`${url}?agy-model`);
       const memory = page.getByRole("button", { name: "Choose memory model and effort" });
       await memory.click();
       const menu = page.locator("#settings-memory-model-popover:popover-open");
@@ -376,7 +382,7 @@ test("memory settings expose supported efforts and save without changing the mai
         ),
       ).toEqual(["Low", "High", "XHigh"]);
       expect(await menu.locator(".thinking-picker .is-active").innerText()).toBe("High");
-      expect(await menu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(0);
+      expect(await menu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(1);
       const box = (await menu.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -389,11 +395,26 @@ test("memory settings expose supported efforts and save without changing the mai
         .poll(() => menu.locator(".thinking-picker .is-active").innerText())
         .toBe("XHigh");
       expect(await memory.innerText()).toContain("xhigh");
-      await menu.getByRole("button", { name: "Local Plain local" }).click();
+      await menu.getByRole("button", { name: "Neon antigravity" }).click();
+      await expect.poll(() => memory.innerText()).toBe("Neon\nxhigh");
+      expect(
+        (await menu.locator(".thinking-picker button").allTextContents()).map((label) =>
+          label.trim(),
+        ),
+      ).toEqual(["Low", "High", "XHigh"]);
+      await menu.getByRole("button", { name: "Low", exact: true }).click();
+      await expect.poll(() => memory.innerText()).toBe("Neon\nlow");
+      await menu.getByRole("button", { name: "Orchestrator antigravity" }).click();
       await expect.poll(() => menu.locator(".thinking-picker").count()).toBe(0);
-      expect(await memory.innerText()).toBe("Local Plain");
+      expect(await memory.innerText()).toBe("Orchestrator");
+      await menu.getByRole("button", { name: "Local Plain local" }).click();
+      await expect.poll(() => memory.innerText()).toBe("Local Plain");
+      expect(await menu.locator(".thinking-picker").count()).toBe(0);
       expect(requests).toEqual([
         { modelId: memoryModel, thinkingLevel: "xhigh" },
+        { modelId: "antigravity/neon", thinkingLevel: "xhigh" },
+        { modelId: "antigravity/neon", thinkingLevel: "low" },
+        { modelId: "antigravity/orchestrator" },
         { modelId: localModel },
       ]);
     } finally {
@@ -402,7 +423,31 @@ test("memory settings expose supported efforts and save without changing the mai
   }
 });
 
-test("fallback choices are independent and clearable and filter virtual and memory agent-only models", async () => {
+test("saved Antigravity memory model loads the catalog on open and displays its label and effort", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  try {
+    await fixtureOperation(server, page, "models.list", async () => ({
+      value: {
+        models: [
+          {
+            id: "antigravity/gemini-4-neon",
+            label: "Gemini 4 Neon · Antigravity CLI",
+            provider: "antigravity",
+            supportsImages: true,
+            thinkingLevels: ["low", "medium", "high", "xhigh"],
+          },
+        ],
+      },
+    }));
+    await page.goto(`${url}?agy-memory`);
+    const memory = page.getByRole("button", { name: "Choose memory model and effort" });
+    await expect.poll(() => memory.innerText()).toBe("Gemini 4 Neon\nhigh");
+  } finally {
+    await page.close();
+  }
+});
+
+test("fallback choices are independent, clearable, include Antigravity, and filter virtual models", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
   const settings = { appearance: DEFAULT_APPEARANCE, antigravityEnabled: true };
   const models = [
@@ -413,7 +458,6 @@ test("fallback choices are independent and clearable and filter virtual and memo
       id: "antigravity/neon",
       label: "Neon",
       provider: "antigravity",
-      agentOnly: true,
       thinkingLevels: [],
     },
   ];
@@ -445,15 +489,15 @@ test("fallback choices are independent and clearable and filter virtual and memo
     const memoryMenu = page.locator("#settings-memory-fallback-model-popover:popover-open");
     await memoryMenu.getByRole("button", { name: "Backup fixture" }).waitFor();
     expect(await memoryMenu.getByRole("button", { name: "Alias fixture" }).count()).toBe(0);
-    expect(await memoryMenu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(0);
-    await memoryMenu.getByRole("button", { name: "Backup fixture" }).click();
-    await expect.poll(() => memory.innerText()).toBe("Backup");
+    expect(await memoryMenu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(1);
+    await memoryMenu.getByRole("button", { name: "Neon antigravity" }).click();
+    await expect.poll(() => memory.innerText()).toBe("Neon");
     await page.keyboard.press("Escape");
 
     await main.click();
     await mainMenu.getByRole("button", { name: "None", exact: true }).click();
     await expect.poll(() => main.innerText()).toBe("None");
-    expect(await memory.innerText()).toBe("Backup");
+    expect(await memory.innerText()).toBe("Neon");
   } finally {
     await page.close();
   }

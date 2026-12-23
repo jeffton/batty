@@ -63,6 +63,7 @@ export async function configureAntigravityTurn(
   modelId: string,
   effort: string | undefined,
   resume: () => Promise<AntigravitySession>,
+  optionalEffort = false,
 ) {
   const model = modelOption(session);
   if (!model.options.some(({ value }) => value === modelId)) {
@@ -70,7 +71,11 @@ export async function configureAntigravityTurn(
       throw new Error(`Antigravity does not offer model ${modelId}`);
     // Persisted jobs and conversations can still select AGY's exact variant ID.
     await transport.request("session/set_model", { sessionId: session.sessionId, modelId });
-    if (effort !== undefined && effortOption(await resume())?.currentValue !== effort)
+    if (
+      !optionalEffort &&
+      effort !== undefined &&
+      effortOption(await resume())?.currentValue !== effort
+    )
       throw new Error(`Select an Antigravity base model to set effort separately from ${modelId}`);
     return;
   }
@@ -79,8 +84,10 @@ export async function configureAntigravityTurn(
     throw new Error(`Antigravity did not select model ${modelId}`);
   if (effort === undefined) return;
   const level = effortOption(selection);
-  if (!level?.options.some(({ value }) => value === effort))
+  if (!level?.options.some(({ value }) => value === effort)) {
+    if (optionalEffort) return;
     throw new Error(`Antigravity model ${modelId} does not offer effort ${effort}`);
+  }
   const updated = await setAntigravityOption(transport, session.sessionId, level, effort);
   if (effortOption(updated)?.currentValue !== effort)
     throw new Error(`Antigravity did not select effort ${effort} for ${modelId}`);

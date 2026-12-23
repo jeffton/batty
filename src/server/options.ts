@@ -2,7 +2,12 @@ import { normalizeWorkingHours, type WorkingHours } from "@/shared/working-hours
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { ANTIGRAVITY, antigravityEffort, packAntigravityEffort } from "./antigravity-effort";
+import {
+  ANTIGRAVITY,
+  antigravityEffort,
+  isAntigravityModel,
+  packAntigravityEffort,
+} from "./antigravity-effort";
 import {
   APP_COLOR_OPTIONS,
   DEFAULT_APP_COLOR,
@@ -34,7 +39,7 @@ export interface StoredAppOptions {
   mainFallbackModel?: string;
   memoryModel?: string;
   memoryFallbackModel?: string;
-  memoryReasoning?: DefaultThinkingLevel;
+  memoryReasoning?: string;
   memoryLanguage?: string;
   authSecret?: string;
   workspacesRoots?: string[];
@@ -65,7 +70,7 @@ export interface AppOptions {
   mainFallbackModel?: string;
   memoryModel: string;
   memoryFallbackModel?: string;
-  memoryReasoning?: DefaultThinkingLevel;
+  memoryReasoning?: string;
   memoryLanguage: string;
   authSecret: string;
   workspacesRoots: string[];
@@ -200,6 +205,7 @@ function normalizeWorkspacesRoots(options: StoredAppOptions | undefined): string
 
 function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptions {
   const workspacesRoots = normalizeWorkspacesRoots(options);
+  const memoryModel = options?.memoryModel ?? "openai-codex/gpt-6-luna";
 
   return {
     authSecret:
@@ -230,12 +236,11 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     defaultProvider: normalizeOptionalString(options?.defaultProvider),
     defaultModel: normalizeOptionalString(options?.defaultModel),
     mainFallbackModel: normalizeOptionalString(options?.mainFallbackModel),
-    memoryModel: options?.memoryModel ?? "openai-codex/gpt-6-luna",
+    memoryModel,
     memoryFallbackModel: normalizeOptionalString(options?.memoryFallbackModel),
-    memoryReasoning: normalizeThinkingLevel(
-      options?.memoryReasoning,
-      "memoryReasoning in options.json",
-    ),
+    memoryReasoning: isAntigravityModel(memoryModel)
+      ? packAntigravityEffort(antigravityEffort(options?.memoryReasoning))
+      : normalizeThinkingLevel(options?.memoryReasoning, "memoryReasoning in options.json"),
     memoryLanguage: options?.memoryLanguage ?? "English",
     defaultThinkingLevel:
       options?.defaultProvider === ANTIGRAVITY
@@ -378,12 +383,14 @@ export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {
   return updateAppOptions(projectRoot, (options) => ({ ...options, memoryLanguage }));
 }
 
-export function setMemoryModel(
-  projectRoot: string,
-  memoryModel: string,
-  memoryReasoning: DefaultThinkingLevel,
-) {
-  return updateAppOptions(projectRoot, (options) => ({ ...options, memoryModel, memoryReasoning }));
+export function setMemoryModel(projectRoot: string, memoryModel: string, memoryReasoning?: string) {
+  return updateAppOptions(projectRoot, (options) => ({
+    ...options,
+    memoryModel,
+    memoryReasoning: isAntigravityModel(memoryModel)
+      ? packAntigravityEffort(memoryReasoning)
+      : normalizeThinkingLevel(memoryReasoning, "memoryReasoning in options.json"),
+  }));
 }
 
 export function appearanceOf(options: AppOptions): AppAppearance {

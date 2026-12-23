@@ -3,6 +3,7 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
+import type { AntigravityMemoryOptions } from "./antigravity-memory";
 import { getMemoryModel, type MemoryModelRef } from "./memory-model";
 import {
   LiveDoc,
@@ -87,6 +88,7 @@ export type MemoryConfig = {
   onError?: (error: unknown) => void;
   onProgress?: (progress: { completed: number; total: number; nodes: number }) => void;
   compress?: (source: string, signal?: AbortSignal) => Promise<string>;
+  antigravity?: AntigravityMemoryOptions;
   noiseBackupDir?: string;
   rebuildRequested?: boolean;
 };

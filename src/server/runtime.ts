@@ -26,7 +26,11 @@ import {
 import { releaseFinishedKeepers } from "./antigravity-job";
 import { createExternalEngine } from "./external-engine";
 import { ANTIGRAVITY, AntigravityModels } from "./external-models";
-import { presentedThinkingLevel } from "./antigravity-effort";
+import {
+  antigravityEffort,
+  isAntigravityModel,
+  presentedThinkingLevel,
+} from "./antigravity-effort";
 import { openDiffContentSqliteDatabase } from "./diff-content-sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -225,7 +229,10 @@ export class Runtime {
         const workspace = await workspaceForCwd(config, cwd);
         return tools.browserService.messageBrowser(workspace.id, id);
       });
-    const antigravityModels = new AntigravityModels();
+    const antigravityModels = new AntigravityModels(
+      undefined,
+      () => config.antigravityEnabled !== false,
+    );
     const orchestration = createOrchestration(config, networkAvailable, {
       workerMetadata: (id) => historyIndex.workerMetadata(id),
       resolvePresentation: resolveAttachments,
@@ -257,7 +264,12 @@ export class Runtime {
           return config.memoryFallbackModel;
         },
         get memoryReasoning() {
-          return config.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
+          return isAntigravityModel(config.memoryModel)
+            ? antigravityEffort(config.memoryReasoning)
+            : (config.memoryReasoning ?? DEFAULT_MEMORY_REASONING);
+        },
+        antigravity: {
+          enabled: () => config.antigravityEnabled !== false,
         },
       },
       models,
@@ -412,6 +424,9 @@ export class Runtime {
   }
 
   configuredMemoryEffort() {
+    if (isAntigravityModel(this.config.memoryModel)) {
+      return antigravityEffort(this.config.memoryReasoning) ?? "";
+    }
     const preference = this.config.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
     const model = getMemoryModel(this.models, this.config.memoryModel);
     return model && preference ? clampMemoryThinkingLevel(model, preference) : preference || "off";

@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { AppAppearance } from "@/shared/appearance";
+import { isAntigravityModel } from "./antigravity-effort";
 import {
   appearanceOf,
   DEFAULT_BROWSER_MAX_TABS,
@@ -149,8 +150,9 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     mainFallbackModel: options.mainFallbackModel,
     memoryModel: options.memoryModel,
     memoryFallbackModel: options.memoryFallbackModel,
-    memoryReasoning:
-      options.memoryReasoning ?? process.env.BATTY_MEMORY_REASONING ?? DEFAULT_MEMORY_REASONING,
+    memoryReasoning: isAntigravityModel(options.memoryModel)
+      ? options.memoryReasoning
+      : (options.memoryReasoning ?? process.env.BATTY_MEMORY_REASONING ?? DEFAULT_MEMORY_REASONING),
     memoryLanguage: options.memoryLanguage,
     defaultThinkingLevel: options.defaultThinkingLevel,
     baseUrl: options.baseUrl,

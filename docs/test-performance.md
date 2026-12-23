@@ -10,11 +10,14 @@ The 60-second target applies to the complete, unchanged `pnpm test` command.
 | `529d9f1` |     199.49 s |       1,277 |   286 |  1,705 |
 | `c61fb8e` |     116.71 s |      717.97 |   286 |  1,706 |
 | `82ddf85` |     116.27 s |      723.02 |   286 |  1,706 |
-| `88347b9` | **114.93 s** |      720.77 |   286 |  1,706 |
+| `88347b9` |     114.93 s |      720.77 |   286 |  1,706 |
+| `f26e7c8` | **111.78 s** |      701.97 |   286 |  1,706 |
 
-Each run had the two existing platform skips. The last three runs used six workers in a transient systemd unit with `Nice=10` and `TMPDIR=/var/tmp`. Wall time includes runner startup; systemd CPU accounting includes detached Chromium, Xvfb and encoder descendants. At the measured workload, eight vCPUs can supply 480 CPU-seconds in a minute; perfect scheduling alone would still require 90.10 s. The target needs less work, not just better scheduling.
+Each run had the two existing platform skips. The last four runs used six workers in a transient systemd unit with `Nice=10` and `TMPDIR=/var/tmp`. Wall time includes runner startup; systemd CPU accounting includes detached Chromium, Xvfb and encoder descendants. At the measured workload, eight vCPUs can supply 480 CPU-seconds in a minute; perfect scheduling alone would still require 87.75 s. The target needs less work, not just better scheduling.
 
-The main reductions were one build of the real Code Mode crash child, a lighter Chromium driver for UI fixtures, test-only in-memory or tmpfs SQLite where disk persistence is not the subject, and less setup/polling while retaining the browser checks. The two SIGKILLs, restarts and file-backed durability assertions remain. Five workers and interleaving browser/server blocks both ran slower.
+The main reductions were one build of the real Code Mode crash child, a lighter Chromium driver for UI fixtures, test-only in-memory or tmpfs SQLite where disk persistence is not the subject, and less setup/polling while retaining the browser checks. The two SIGKILLs, restarts and file-backed durability assertions remain. Native H.264 frames stay binary and keep the same wire format. Five workers and interleaving browser/server blocks both ran slower.
+
+Separate diagnostic runs at `88347b9`: `pnpm test:unit` took 74.07 s and 459.96 CPU-seconds (1,576 passed, two skips, including server-side native browser tests). `pnpm test:browser` took 45.37 s and 290.86 CPU-seconds (130 passed). Neither substitutes for the full gate.
 
 ### Focused measurements
 

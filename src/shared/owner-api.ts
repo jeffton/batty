@@ -6,6 +6,17 @@ import type { WorkspaceFilesResponse, WorkspaceFileSearchEvent } from "./workspa
 
 export type SiteCatalog = { sites: Ui.SiteDescriptor[] };
 
+export type ExcludeRangeInput =
+  | { after: number; through: number; throughLatest?: false }
+  | { after: number; through?: undefined; throughLatest: true };
+
+export type ExcludedRangeResult = {
+  after: number;
+  through: number;
+  start: number;
+  count: number;
+};
+
 /** Native owner operations. Inputs are domain values, never HTTP envelopes. */
 export type OwnerSessionEvent =
   | import("./types").ServerEvent
@@ -35,6 +46,7 @@ export interface OwnerInputs {
   };
   "main.stop": Record<string, never>;
   "main.rewind": { after: number; through: number };
+  "main.exclude-ranges": { ranges: readonly ExcludeRangeInput[] };
   "main.queue.remove": { kind?: string; index: number };
   "workspace.list": Record<string, never>;
   "workspace.git": { workspaceId: string };
@@ -130,6 +142,11 @@ export interface OwnerOutputs {
   "main.submit": { disposition: "started" | "queued"; submissionId: string; sessionId: string };
   "main.stop": { ok: true };
   "main.rewind": { ok: true };
+  "main.exclude-ranges": {
+    ok: true;
+    excluded: ExcludedRangeResult[];
+    latestEntryId: number;
+  };
   "main.queue.remove": Ui.SessionState;
   "workspace.list": { workspaces: Ui.WorkspaceInfo[] };
   "workspace.git": { branch: string | null };

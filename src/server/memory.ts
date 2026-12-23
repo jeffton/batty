@@ -49,7 +49,7 @@ import {
   captureMemorySnapshot,
   workerMemoryView,
 } from "./memory-snapshot";
-import { rewind, type RewindSelection } from "./rewind";
+import { excludeRanges, rewind, type ExcludeRangeSelection, type RewindSelection } from "./rewind";
 import {
   Leaves,
   Generations,
@@ -774,10 +774,29 @@ export function createMemory(
       historyChanged.abort(new MemoryFatalError("Memory source changed during rewind"));
       historyChanged = new AbortController();
     });
+  const applyExcludeRanges = (ranges: readonly ExcludeRangeSelection[], context: Context) =>
+    exclusive(async () => {
+      await load(context);
+      const result = await excludeRanges(
+        main,
+        ranges,
+        index.closedTasks,
+        async (entry) => {
+          await syncTo(entry, context);
+          return countThrough({ count: index.count, leaf: leafAt }, entry, context);
+        },
+        context,
+      );
+      (index.closedTasks ??= []).push(...result.excluded);
+      historyChanged.abort(new MemoryFatalError("Memory source changed during range exclusion"));
+      historyChanged = new AbortController();
+      return result;
+    });
   return {
     extension: requests.extension,
     validateRequest: requests.validateRequest,
     rewind: applyRewind,
+    excludeRanges: applyExcludeRanges,
     rewoundRanges: () => index.closedTasks?.map(({ after, through }) => ({ after, through })),
     async bind(
       open: Harness,

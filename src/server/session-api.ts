@@ -238,6 +238,10 @@ export function createSessionOperations(
     await runtime.memory.rewind({ after, through }, context);
     return { ok: true as const };
   });
+  add("main.exclude-ranges", async ({ ranges }) => {
+    const result = await runtime.memory.excludeRanges(ranges, context);
+    return { ok: true as const, ...result };
+  });
   add("main.stop", async () => {
     await runtime.tools.stopMain(runtime.main, context);
     return { ok: true as const };

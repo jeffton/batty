@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, ConversationView } from "@earendil-works/pi-durable";
 import { Runtime } from "./runtime";
+import { MemoryIndexDoc, type MemoryIndex } from "./memory-documents";
 import { OrchestrationDoc } from "./orchestration-state";
 import type { TranscriptImages } from "./transcript-images";
 import type { ServerEvent } from "../shared/types";
@@ -104,6 +105,7 @@ export function observeSession(
       void flush();
     }, 0);
   }
+  let closedTasksCount = isMain ? (runtime.memory.rewoundRanges?.()?.length ?? 0) : 0;
   let detachConversation = () => {};
   const commits = runtime.harness.observeCommits({
     advance(publication) {
@@ -118,6 +120,19 @@ export function observeSession(
             (change.value.input as { workerId: string }).workerId === String(conversationId))
         )
           changed = true;
+        if (
+          isMain &&
+          change.type === "document" &&
+          change.conversationId === runtime.main.id &&
+          change.record.kind === MemoryIndexDoc.definition.kind &&
+          change.kind === "change"
+        ) {
+          const next = (change.value as MemoryIndex).closedTasks?.length ?? 0;
+          if (next !== closedTasksCount) {
+            closedTasksCount = next;
+            changed = true;
+          }
+        }
         if (change.type === "document" && change.record.kind === OrchestrationDoc.definition.kind) {
           orchestrationDirty = true;
           cronDirty = isMain;

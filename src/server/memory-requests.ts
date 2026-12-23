@@ -207,7 +207,7 @@ export function createMemoryRequests({
       if (range.after >= maximum) break;
       if (range.through < start) continue;
       await readThrough(range.after);
-      start = range.through + 1;
+      start = Math.max(start, range.through + 1);
     }
     await readThrough(maximum);
     return entries;

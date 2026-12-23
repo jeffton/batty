@@ -8,6 +8,8 @@ import { normalizeMessage } from "./pi-state";
 import { encodeRuntimeNotice } from "./runtime-notices";
 
 export type RewindSelection = OwnerInputs["main.rewind"];
+export type ExcludeRangeSelection = OwnerInputs["main.exclude-ranges"]["ranges"][number];
+export type ExcludeRangesResult = { excluded: ClosedTask[]; latestEntryId: number };
 
 function invalidSelection(): never {
   throw new RpcError("BAD_INPUT", "Choose a completed reply with later conversation to rewind.");
@@ -117,4 +119,112 @@ export async function rewind(
     delete live.runFailure;
   }, context);
   return closed;
+}
+
+function invalidExcludeRange(message: string): never {
+  throw new RpcError("BAD_INPUT", message);
+}
+
+function rangesOverlap(
+  candidates: readonly { after: number; through: number }[],
+  existing: readonly { after: number; through: number }[],
+): boolean {
+  return candidates.some((candidate) =>
+    existing.some((range) => candidate.after < range.through && range.after < candidate.through),
+  );
+}
+
+export async function excludeRanges(
+  main: Conversation,
+  selection: readonly ExcludeRangeSelection[],
+  previous: readonly ClosedTask[] | undefined,
+  countThrough: (entry: number) => Promise<number>,
+  context: Context,
+): Promise<ExcludeRangesResult> {
+  if (!Array.isArray(selection) || selection.length === 0)
+    invalidExcludeRange("Specify at least one range to exclude.");
+
+  let hasThroughLatest = false;
+  for (let i = 0; i < selection.length; i++) {
+    const item = selection[i];
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      invalidExcludeRange("Each excluded range must be an object.");
+    if (!Number.isSafeInteger(item.after) || item.after < 0)
+      invalidExcludeRange("Excluded range 'after' must be a non-negative integer.");
+    if (item.throughLatest !== undefined && typeof item.throughLatest !== "boolean")
+      invalidExcludeRange("Excluded range 'throughLatest' must be a boolean.");
+    if (item.throughLatest) {
+      if (i !== selection.length - 1)
+        invalidExcludeRange("throughLatest is only allowed on the last excluded range.");
+      if (item.through !== undefined)
+        invalidExcludeRange("Specify either 'through' or 'throughLatest', not both.");
+      hasThroughLatest = true;
+    } else if (!Number.isSafeInteger(item.through) || item.through <= item.after) {
+      invalidExcludeRange("Excluded range must satisfy after < through.");
+    }
+  }
+
+  const initialLatest = await main.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, main.id);
+    const inbox = await tx.doc(InboxDoc, main.id);
+    if (live.run || inbox.items.length)
+      throw new RpcError(
+        "BAD_INPUT",
+        "Wait for the main conversation to finish before excluding ranges.",
+      );
+    return tx.latestEntryId(main.id);
+  }, context);
+
+  if (initialLatest === undefined || initialLatest < 1)
+    invalidExcludeRange("Main conversation has no entries to exclude.");
+
+  const resolved = selection.map((item) => ({
+    after: item.after,
+    through: item.throughLatest ? initialLatest : item.through!,
+  }));
+  for (const range of resolved) {
+    if (range.through <= range.after || range.through > initialLatest)
+      invalidExcludeRange("Excluded range must satisfy after < through <= latestEntryId.");
+  }
+
+  const sorted = [...resolved].sort((a, b) => a.after - b.after);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i - 1]!.through > sorted[i]!.after)
+      invalidExcludeRange("Excluded ranges must not overlap.");
+  }
+  if (previous?.length && rangesOverlap(sorted, previous))
+    invalidExcludeRange("Excluded ranges must not overlap existing rewound ranges.");
+
+  const closed: ClosedTask[] = [];
+  for (const { after, through } of sorted) {
+    const end = await countThrough(through);
+    const start = await countThrough(after);
+    closed.push({ after, through, start, count: end - start });
+  }
+
+  let latestEntryId = initialLatest;
+  await main.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, main.id);
+    const inbox = await tx.doc(InboxDoc, main.id);
+    if (live.run || inbox.items.length)
+      throw new RpcError(
+        "BAD_INPUT",
+        "Wait for the main conversation to finish before excluding ranges.",
+      );
+    const currentLatest = await tx.latestEntryId(main.id);
+    if (currentLatest === undefined || currentLatest < 1)
+      invalidExcludeRange("Main conversation has no entries to exclude.");
+    if (hasThroughLatest && currentLatest !== initialLatest)
+      throw new RpcError("BAD_INPUT", "The conversation changed. Retry excluding ranges.");
+    if (sorted.some((range) => range.through > currentLatest))
+      invalidExcludeRange("Excluded range exceeds latest conversation entry.");
+    const index = await tx.doc(MemoryIndexDoc, main.id);
+    const existing = index.closedTasks ?? [];
+    if (rangesOverlap(sorted, existing))
+      invalidExcludeRange("Excluded ranges must not overlap existing rewound ranges.");
+    index.closedTasks = [...existing, ...closed];
+    latestEntryId = currentLatest;
+  }, context);
+
+  return { excluded: closed, latestEntryId };
 }

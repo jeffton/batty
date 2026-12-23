@@ -5,15 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { childBundle } from "./test-child-bundle";
 import { expect, test } from "vite-plus/test";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC";
 
+const replay = childBundle("src/server/codemode-replay-child.ts");
+
 function launch(directory: string, phase: "start" | "commit" | "resume") {
-  const script = fileURLToPath(new URL("./codemode-replay-child.ts", import.meta.url));
-  const child = spawn(process.execPath, ["--import", "tsx", script, directory, phase], {
+  const child = spawn(process.execPath, [replay(), directory, phase], {
     env: { ...process.env, BATTY_EPHEMERAL_BROWSER: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });

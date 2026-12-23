@@ -5,8 +5,8 @@ import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { build } from "vite";
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
+import { childBundle } from "./test-child-bundle";
 import { keeperAlive, processIdentity, releaseKeeper, writeReceipt } from "./antigravity-job";
 import {
   KEEPER_CANCEL_TOOLS,
@@ -183,27 +183,8 @@ process.on("message", (ms) => {
   if (expired) process.disconnect();
 });`;
 
-let bundle: string;
-beforeAll(async () => {
-  bundle = await mkdtemp(join(tmpdir(), "batty-keeper-bundle-"));
-  await build({
-    configFile: false,
-    logLevel: "warn",
-    ssr: { noExternal: ["typebox"] },
-    build: {
-      ssr: "src/server/antigravity-keeper.ts",
-      target: "node24",
-      outDir: bundle,
-      emptyOutDir: false,
-      rollupOptions: { output: { entryFileNames: "keeper.mjs" } },
-    },
-  });
-});
-afterAll(async () => {
-  if (bundle) await rm(bundle, { recursive: true, force: true });
-});
-
-const keeperArgs = (directory: string) => [join(bundle, "keeper.mjs"), directory];
+const keeper = childBundle("src/server/antigravity-keeper.ts");
+const keeperArgs = (directory: string) => [keeper(), directory];
 
 async function withKeeper(
   mode: string,

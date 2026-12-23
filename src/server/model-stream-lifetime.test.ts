@@ -145,7 +145,9 @@ test.each(["provider", "finalization"] as const)(
       ]);
       const phaseDeadline = AbortSignal.timeout(shortDeadlineMs + 5000);
       const phaseContext = withAbortSignal(phaseDeadline, context);
-      const waitForAbort = once(phaseDeadline, "abort").then(() => phaseDeadline.throwIfAborted());
+      const waitForAbort = once(phaseDeadline, "abort").then(() => {
+        throw phaseDeadline.reason;
+      });
       const waitForPhase = <T>(promise: Promise<T>) => Promise.race([promise, waitForAbort]);
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {

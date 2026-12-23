@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Plugin } from "vite";
-import sharp from "sharp";
+import sharp, { type OutputInfo } from "sharp";
 import {
   APP_COLOR_OPTIONS,
   COSTUMES,
@@ -72,7 +72,7 @@ function raster(svg: string, size: number) {
 
 function createIconRenderer(logo: Logo) {
   const svg = composeLogo(logo);
-  let transparent: Promise<{ data: Buffer; info: sharp.OutputInfo }> | undefined;
+  let transparent: Promise<{ data: Buffer; info: OutputInfo }> | undefined;
   const pending = new Map<IconVariant, Promise<Buffer>>();
 
   async function render(variant: IconVariant): Promise<Buffer> {

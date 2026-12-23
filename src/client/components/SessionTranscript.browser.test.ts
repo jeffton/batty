@@ -919,9 +919,9 @@ for (const width of [390]) {
       await page.goto(url);
       await state(page, "long");
       await page.getByText("Long message 1999", { exact: true }).waitFor();
-      await page.waitForTimeout(300);
-      expect(await page.locator(".message").count()).toBeLessThan(30);
-      expect(await page.locator(".transcript__tail .message").count()).toBe(8);
+      await expect.poll(() => page.locator(".message").count()).toBeLessThan(30);
+      await expect.poll(() => page.locator(".transcript__tail .message").count()).toBe(8);
+      await page.clock.install();
       await page.evaluate(() => {
         const original = Element.prototype.getBoundingClientRect;
         window.__layoutReads = 0;
@@ -934,12 +934,15 @@ for (const width of [390]) {
           return original.call(this);
         };
       });
-      await page.waitForTimeout(300);
+      await page.clock.runFor(300);
       expect(await page.evaluate(() => window.__layoutReads)).toBe(0);
       const transcript = page.locator(".transcript");
       await transcript.hover();
+      const beforeScroll = await transcript.evaluate((element) => element.scrollTop);
       await page.mouse.wheel(0, -1200);
-      await page.waitForTimeout(150);
+      await expect
+        .poll(() => transcript.evaluate((element) => element.scrollTop))
+        .toBeLessThan(beforeScroll);
       const anchor = await page.locator(".message__text").evaluateAll((elements) => {
         const visible = elements.find((element) => {
           const rect = element.getBoundingClientRect();
@@ -948,17 +951,18 @@ for (const width of [390]) {
         return { text: visible.textContent!, top: visible.getBoundingClientRect().top };
       });
       await state(page, "append");
-      await page.waitForTimeout(150);
+      await page.clock.runFor(150);
       const after = await page.getByText(anchor.text, { exact: true }).boundingBox();
       expect(Math.abs(after!.y - anchor.top)).toBeLessThan(20);
       await page.getByRole("button", { name: "Jump to latest" }).click();
       await page.getByText("Fix spacing", { exact: true }).waitFor();
-      await page.waitForTimeout(300);
-      expect(
-        await transcript.evaluate(
-          (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
-        ),
-      ).toBeLessThan(14);
+      await expect
+        .poll(() =>
+          transcript.evaluate(
+            (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+          ),
+        )
+        .toBeLessThan(14);
     } finally {
       await page.close();
     }

@@ -38,6 +38,17 @@ In a focused two-file comparison with real Chromium, the same source and two wor
 
 The 60-second target is not met. The tmpfs run reached 127 test processes and 1,320 threads, with 54.9% CPU pressure. The 710 measured CPU-seconds put its ideal eight-vCPU floor near 89 seconds, before scheduling and wall-time waits. BrowserPopover and SessionTranscript used about 38 and 30 reaped CPU-seconds in separate focused runs. A shared Chromium-server prototype still took 71 CPU-seconds for those two files together and did not justify the added harness complexity. The remaining work is reducing actual browser/runtime execution, not adding workers or moving tests out of the default suite.
 
+### Focused follow-up
+
+Sequential measurements on the same host with `TMPDIR=/dev/shm`:
+
+| Change                                                   | Baseline wall / CPU | Candidate wall / CPU | Coverage                                                                                                                                                                                                                      |
+| -------------------------------------------------------- | ------------------: | -------------------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native equality in remote-worker integration (`d161fdf`) |     22.88 / 30.74 s |      18.50 / 25.32 s | All 37 remote cases; bytes, length and transport retained. RPC window tests also retain chunk type and timing.                                                                                                                |
+| Shared Chromium relaunch fixture (`a23d634`)             |     13.34 / 19.25 s |      10.12 / 14.63 s | Three cases became two. Both recovery modes keep exact routing, tab, login, PID and live reuse assertions. The crash still kills a viewer-only replacement before any tab interaction; explicit close/reopen is checked once. |
+
+The wide/narrow native popup and peer direction matrices are unchanged. Reusing the popup fixture without dropping width-specific tab and foreground assertions was slower. Reusing one peer pair per direction for both full stories was also slower; running a shorter reverse transfer saved about one CPU-second but no wall time and dropped reverse queue/steer/resume combinations. The complete suite was not rerun for these focused changes.
+
 ## Validation workflow
 
 Follow [release validation](../AGENTS.md#release-validation) for checks proportional to the change. The one-minute target measures the complete `pnpm test` command, independent of the release checks used.

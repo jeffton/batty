@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { BrowserService } from "./browser-service";
 import { browserSessionDirectory } from "./browser-persistence";
 import { removeBrowserIsolation } from "./browser-isolation";
@@ -29,14 +29,26 @@ async function fixture() {
     service,
     directory,
     url,
-    holdResponse() {
-      const arrived = Promise.withResolvers<http.ServerResponse>();
-      const disconnected = Promise.withResolvers<void>();
+    holdResponse(signal: AbortSignal) {
+      const events = new EventEmitter();
+      const arrived = once(events, "request", { signal }).then(
+        ([response]) => response as http.ServerResponse,
+      );
+      let connection: http.ServerResponse | undefined;
       pendingRead = (response) => {
-        response.once("close", disconnected.resolve);
-        arrived.resolve(response);
+        connection = response;
+        events.emit("request", response);
       };
-      return { arrived: arrived.promise, disconnected: disconnected.promise };
+      return {
+        arrived,
+        async disconnected() {
+          if (!connection!.destroyed) await once(connection!, "close", { signal });
+        },
+        release() {
+          pendingRead = undefined;
+          if (connection && !connection.destroyed && !connection.writableEnded) connection.end();
+        },
+      };
     },
     async close() {
       await service.closeSession("worker");
@@ -97,21 +109,34 @@ describe("browser action cancellation", () => {
     await state.close();
   });
 
-  test.each([false, true])(
+  test.for([false, true])(
     "queued cancellation leaves a running evaluate and following actions intact (%s)",
-    async (interrupted) => {
+    async (interrupted, { signal }) => {
       const { service } = state;
-      const held = state.holdResponse();
-      const predecessor = service.execute("worker", {
-        action: "evaluate",
-        script:
-          "async () => { const response = await fetch('/held-response'); localStorage.setItem('finished', 'yes'); return response.text(); }",
-      });
-      const response = await held.arrived;
+      const held = state.holdResponse(signal);
       try {
+        const predecessor = service.execute(
+          "worker",
+          {
+            action: "evaluate",
+            script:
+              "async () => { const response = await fetch('/held-response'); localStorage.setItem('finished', 'yes'); return response.text(); }",
+          },
+          signal,
+        );
+        const response = await Promise.race([
+          held.arrived,
+          predecessor.then(() => {
+            throw new Error("Evaluate completed before the held request arrived");
+          }),
+        ]);
         const controller = new AbortController();
         const waiting = captureActionDeadline(() =>
-          service.execute("worker", { action: "pages", timeoutMs: 1000 }, controller.signal),
+          service.execute(
+            "worker",
+            { action: "pages", timeoutMs: 1000 },
+            AbortSignal.any([signal, controller.signal]),
+          ),
         );
         const rejected = expect(waiting.result).rejects.toThrow(
           interrupted ? "Stopped" : "Browser pages exceeded timeoutMs",
@@ -130,7 +155,7 @@ describe("browser action cancellation", () => {
           1,
         );
       } finally {
-        if (!response.writableEnded) response.end();
+        held.release();
       }
     },
   );
@@ -171,32 +196,37 @@ describe("browser action cancellation", () => {
     },
   );
 
-  test.each([false, true])(
+  test.for([false, true])(
     "cancelled evaluate destroys only its target, stopping delayed JavaScript (%s)",
-    async (interrupted) => {
+    async (interrupted, { signal }) => {
       const { service, url } = state;
       await service.execute("worker", { action: "open", url, newPage: true });
       const controller = new AbortController();
-      const held = state.holdResponse();
-      const pending = captureActionDeadline(() =>
-        service.execute(
-          "worker",
-          {
-            action: "evaluate",
-            script:
-              "async () => { await fetch('/held-response'); localStorage.setItem('late', 'bad'); }",
-            timeoutMs: 1000,
-          },
-          controller.signal,
-        ),
-      );
-      const rejected = expect(pending.result).rejects.toThrow();
-      const response = await held.arrived;
+      const held = state.holdResponse(signal);
       try {
+        const pending = captureActionDeadline(() =>
+          service.execute(
+            "worker",
+            {
+              action: "evaluate",
+              script:
+                "async () => { await fetch('/held-response'); localStorage.setItem('late', 'bad'); }",
+              timeoutMs: 1000,
+            },
+            AbortSignal.any([signal, controller.signal]),
+          ),
+        );
+        await Promise.race([
+          held.arrived,
+          pending.result.then(() => {
+            throw new Error("Evaluate completed before the held request arrived");
+          }),
+        ]);
+        const rejected = expect(pending.result).rejects.toThrow();
         if (interrupted) controller.abort(new Error("Stopped"));
         else pending.expire();
         await rejected;
-        await held.disconnected;
+        await held.disconnected();
         const pages = await service.execute("worker", { action: "pages" });
         expect(pages.details.pages).toHaveLength(1);
         expect(pages.text).toContain("page-1");
@@ -213,7 +243,7 @@ describe("browser action cancellation", () => {
           ).text,
         ).toContain("Evaluation result:\nnull");
       } finally {
-        if (!response.destroyed) response.end();
+        held.release();
       }
     },
   );

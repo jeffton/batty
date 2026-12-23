@@ -44,6 +44,6 @@ overrides:
   "undici@8": 8.14.1
   vite@*: "catalog:"
 patchedDependencies:
-  "@earendil-works/pi-ai@1.10.0": patches/@earendil-works__pi-ai@1.10.0.patch
-  "@earendil-works/pi-coding-agent@1.10.0": patches/@earendil-works__pi-coding-agent@1.10.0.patch
-  "@earendil-works/pi-durable@1.10.0": patches/@earendil-works__pi-durable@1.10.0.patch
+  "@earendil-works/pi-ai@1.11.0": patches/@earendil-works__pi-ai@1.11.0.patch
+  "@earendil-works/pi-coding-agent@1.11.0": patches/@earendil-works__pi-coding-agent@1.11.0.patch
+  "@earendil-works/pi-durable@1.11.0": patches/@earendil-works__pi-durable@1.11.0.patch

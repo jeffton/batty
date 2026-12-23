@@ -778,6 +778,7 @@ export class Runtime {
     this.tools.browserService.beginShutdown();
     await this.harness.close(context);
     await this.memory.close();
+    await this.models.dispose();
     await this.tools.close();
   }
 }

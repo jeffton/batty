@@ -11,16 +11,16 @@ test("snapshot operations preserve native @ paths and serialize parallel same-fi
   try {
     const first = await run("write", { path: "@a.txt", content: "first\n" });
     expect((first.details as any).battyFileChanges[0]).toMatchObject({
-      path: path.join(cwd, "a.txt"),
+      path: path.join(cwd, "@a.txt"),
       before: null,
       after: "first\n",
     });
     await expect(
-      run("edit", { path: "a.txt", edits: [{ oldText: "missing", newText: "ignored" }] }),
+      run("edit", { path: "@a.txt", edits: [{ oldText: "missing", newText: "ignored" }] }),
     ).rejects.toThrow("Could not find the exact text");
     const results = await Promise.all([
-      run("edit", { path: "a.txt", edits: [{ oldText: "first", newText: "second" }] }),
-      run("edit", { path: "a.txt", edits: [{ oldText: "second", newText: "third" }] }),
+      run("edit", { path: "@a.txt", edits: [{ oldText: "first", newText: "second" }] }),
+      run("edit", { path: "@a.txt", edits: [{ oldText: "second", newText: "third" }] }),
     ]);
     expect((results[0]!.details as any).battyFileChanges[0]).toMatchObject({
       before: "first\n",

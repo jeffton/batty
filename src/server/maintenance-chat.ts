@@ -125,9 +125,9 @@ Operator-reported maintenance state: ${JSON.stringify(checkpoint)}`,
         signal.removeEventListener("abort", abort);
       }
     },
-    async settleCredentials() {
+    async close() {
       const models = await run?.models;
-      await models?.settleCredentialWrites();
+      await models?.dispose();
     },
   };
 }

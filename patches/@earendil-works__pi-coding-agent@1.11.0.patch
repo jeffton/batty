@@ -1,5 +1,5 @@
 diff --git a/dist/core/tools/edit-diff.d.ts b/dist/core/tools/edit-diff.d.ts
-index 7aca23e1fc9f327a5809b5101edc2fe0577c216b..71d957a1543a08fa1d7adc80a22e0f5cf33830f5 100644
+index 20b5610528199baaee3e8fa40cfa79c0e137d089..f00298b097ebdfcc7644f78c26298b51bf051da6 100644
 --- a/dist/core/tools/edit-diff.d.ts
 +++ b/dist/core/tools/edit-diff.d.ts
 @@ -67,6 +67,7 @@ export declare function fuzzyFindText(content: string, oldText: string): FuzzyMa
@@ -11,7 +11,7 @@ index 7aca23e1fc9f327a5809b5101edc2fe0577c216b..71d957a1543a08fa1d7adc80a22e0f5c
  export declare function generateUnifiedPatch(path: string, oldContent: string, newContent: string, contextLines?: number): string;
  /**
 diff --git a/dist/core/tools/edit-diff.js b/dist/core/tools/edit-diff.js
-index 485f6adb1ac1df504cd9b8a752792f326002912b..b8a03206db6c50558047e00f223e57988ead6a01 100644
+index e0cfe0a54de1d42b3127f538889070c6f634d48f..f3e29720cc59b703d0d3f8856e0f4c3b7eb6040e 100644
 --- a/dist/core/tools/edit-diff.js
 +++ b/dist/core/tools/edit-diff.js
 @@ -304,6 +304,14 @@ export function applyEditsToNormalizedContent(normalizedContent, edits, path) {
@@ -30,7 +30,7 @@ index 485f6adb1ac1df504cd9b8a752792f326002912b..b8a03206db6c50558047e00f223e5798
  export function generateUnifiedPatch(path, oldContent, newContent, contextLines = 4) {
      return Diff.createTwoFilesPatch(path, path, oldContent, newContent, undefined, undefined, {
 diff --git a/dist/core/tools/edit.d.ts b/dist/core/tools/edit.d.ts
-index fd996f1788b02bd5b0b10bca3a6cc53d27364e85..342491e66451231a1924997ff7d42bb7011d92c1 100644
+index c9361d6cd012a131bba54f882a8466ae96d2be29..8bf5cd967ed3f3e66a1db171a0a67b9a0e48dfd1 100644
 --- a/dist/core/tools/edit.d.ts
 +++ b/dist/core/tools/edit.d.ts
 @@ -27,6 +27,7 @@ export interface EditToolDetails {
@@ -42,7 +42,7 @@ index fd996f1788b02bd5b0b10bca3a6cc53d27364e85..342491e66451231a1924997ff7d42bb7
      readFile: (absolutePath: string) => Promise<Buffer>;
      /** Write content to a file */
 diff --git a/dist/core/tools/edit.js b/dist/core/tools/edit.js
-index 45337c159cd7503e60065eb994ed4098f5e8faa9..e2e164bde9867cbe86c1d1624961e1083ec87e2a 100644
+index 63428d852d93b47541c4413ee93729a71587bb46..7be43853288d1bdbf8d42c4ab81d3e087a900349 100644
 --- a/dist/core/tools/edit.js
 +++ b/dist/core/tools/edit.js
 @@ -1,8 +1,7 @@
@@ -50,26 +50,27 @@ index 45337c159cd7503e60065eb994ed4098f5e8faa9..e2e164bde9867cbe86c1d1624961e108
  import { access as fsAccess, readFile as fsReadFile, writeFile as fsWriteFile } from "fs/promises";
  import { Type } from "typebox";
 -import { splitBom } from "../../utils/text.js";
--import { applyEditsToNormalizedContent, applyReplacementsToOriginal, generateEditDiff, normalizeToLF, } from "./edit-diff.js";
-+import { prepareEdit } from "./edit-diff.js";
- import { withFileMutationQueue } from "./file-mutation-queue.js";
- import { resolveToCwd } from "./path-utils.js";
+-import { accessErrorText, applyEditsToNormalizedContent, applyReplacementsToOriginal, generateEditDiff, normalizeToLF, } from "./edit-diff.js";
++import { accessErrorText, prepareEdit } from "./edit-diff.js";
+ import { withFileMutationQueues } from "./file-mutation-queue.js";
+ import { findFile, readCandidates } from "./path-utils.js";
  import { editRenderers } from "./renderers/edit.js";
-@@ -114,16 +113,8 @@ export function createEditToolDefinition(cwd, options) {
+@@ -112,17 +111,8 @@ export function createEditToolDefinition(cwd, options) {
                  const buffer = await ops.readFile(absolutePath);
                  const rawContent = buffer.toString("utf-8");
                  throwIfAborted();
 -                // Strip BOM before matching. The model will not include an invisible BOM in oldText.
 -                const { bom, text: content } = splitBom(rawContent);
 -                const normalizedContent = normalizeToLF(content);
--                const { baseContent, newContent, replacements } = applyEditsToNormalizedContent(normalizedContent, edits, path);
+-                const { baseContent, newContent, replacements } = applyEditsToNormalizedContent(normalizedContent, edits, shown);
 -                // Diff before writing, so diff computation cannot fail after the write.
--                const editDiff = generateEditDiff(path, baseContent, newContent, replacements);
-+                const { editDiff, finalContent } = await (ops.prepareEdit ?? prepareEdit)(rawContent, edits, path, signal);
+-                const editDiff = generateEditDiff(shown, baseContent, newContent, replacements);
++                const { editDiff, finalContent } = await (ops.prepareEdit ?? prepareEdit)(rawContent, edits, shown, signal);
                  throwIfAborted();
 -                // Splice into the original text, so untouched lines keep their line endings. Without any CR
 -                // the original is the normalized text, and the normalized result is already final.
--                const finalContent = bom + (content === normalizedContent ? newContent : applyReplacementsToOriginal(content, replacements));
+-                const finalContent = bom +
+-                    (content === normalizedContent ? newContent : applyReplacementsToOriginal(content, replacements));
                  await ops.writeFile(absolutePath, finalContent);
                  throwIfAborted();
                  return {
@@ -87,7 +88,7 @@ index 988c216c21d9106924d65a89bef932ceb3101377..a60ead3db6f3a680d7422ee5bbc1ef75
      operations?: FindOperations;
  }
 diff --git a/dist/core/tools/find.js b/dist/core/tools/find.js
-index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc546f47ba7a 100644
+index 4113071794aaaa903e27d020a6776d75fbd5c4ae..ad3b21351e76ec74ce61c1dc4dd6ca9eac4c47d7 100644
 --- a/dist/core/tools/find.js
 +++ b/dist/core/tools/find.js
 @@ -47,6 +47,7 @@ export function createFindToolDefinition(cwd, options) {
@@ -110,7 +111,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc54
                  };
                  signal?.addEventListener("abort", onAbort, { once: true });
                  (async () => {
-@@ -121,7 +123,7 @@ export function createFindToolDefinition(cwd, options) {
+@@ -131,7 +133,7 @@ export function createFindToolDefinition(cwd, options) {
                              return;
                          }
                          // Default implementation uses fd.
@@ -119,7 +120,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc54
                          if (signal?.aborted) {
                              settle(() => reject(new Error("Operation aborted")));
                              return;
-@@ -136,7 +138,7 @@ export function createFindToolDefinition(cwd, options) {
+@@ -146,7 +148,7 @@ export function createFindToolDefinition(cwd, options) {
                          // .gitignore rules stop at nested repo boundaries:
                          // https://github.com/earendil-works/pi/issues/5960
                          let insideGitRepo = false;
@@ -128,7 +129,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc54
                              if (await pathExists(path.join(current, ".git"))) {
                                  insideGitRepo = true;
                                  break;
-@@ -209,9 +211,9 @@ export function createFindToolDefinition(cwd, options) {
+@@ -219,9 +221,9 @@ export function createFindToolDefinition(cwd, options) {
                          // Byte size of all results within the limit, each counted with a trailing newline.
                          let outputBytes = 0;
                          let resultLimitReached = false;
@@ -141,7 +142,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc54
                              }
                          };
                          const cleanup = () => {
-@@ -221,6 +223,8 @@ export function createFindToolDefinition(cwd, options) {
+@@ -231,6 +233,8 @@ export function createFindToolDefinition(cwd, options) {
                              stderr += chunk.toString();
                          });
                          rl.on("line", (rawLine) => {
@@ -150,7 +151,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc54
                              const line = rawLine.replace(/\r$/, "").trim();
                              if (!line)
                                  return;
-@@ -239,28 +243,7 @@ export function createFindToolDefinition(cwd, options) {
+@@ -249,28 +253,7 @@ export function createFindToolDefinition(cwd, options) {
                                  storedResults.push(result);
                              outputBytes += Buffer.byteLength(result, "utf-8") + 1;
                          });
@@ -180,7 +181,7 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc54
                              // Stored results extend past the byte cap when more exist, so truncateHead decides
                              // truncation as for the full output; only the totals need the unstored rest.
                              const truncation = {
-@@ -282,10 +265,35 @@ export function createFindToolDefinition(cwd, options) {
+@@ -292,10 +275,35 @@ export function createFindToolDefinition(cwd, options) {
                              if (notices.length > 0) {
                                  resultOutput += `\n\n[${notices.join(". ")}]`;
                              }
@@ -219,10 +220,10 @@ index d398498027db4bbffc6f990148b2e21cd01b82fc..a4c9619ce1f1a8683fa9829c2917fc54
                      }
                      catch (e) {
 diff --git a/dist/core/tools/grep.d.ts b/dist/core/tools/grep.d.ts
-index 51556331fce8eb132f0c36d1bd0a87aef548a7a9..9d59aa720f4862b29c9f194acde3aab0986fe3f1 100644
+index adc4d9d43ef94cfc314b86655083581b6998659e..7afeb3da26f766d4c128fe9aad8e6b6db8892842 100644
 --- a/dist/core/tools/grep.d.ts
 +++ b/dist/core/tools/grep.d.ts
-@@ -34,6 +34,8 @@ export interface GrepOperations {
+@@ -37,6 +37,8 @@ export interface GrepOperations {
      readFile?: (absolutePath: string) => Promise<string> | string;
  }
  export interface GrepToolOptions {
@@ -232,10 +233,10 @@ index 51556331fce8eb132f0c36d1bd0a87aef548a7a9..9d59aa720f4862b29c9f194acde3aab0
      operations?: GrepOperations;
  }
 diff --git a/dist/core/tools/grep.js b/dist/core/tools/grep.js
-index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902cdf7c8000 100644
+index df793da97776a20dfacb656836efc3dff5b0f7d9..3145f193238e00d9ead1254144c4266d1eba61bc 100644
 --- a/dist/core/tools/grep.js
 +++ b/dist/core/tools/grep.js
-@@ -50,15 +50,26 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -50,9 +50,18 @@ export function createGrepToolDefinition(cwd, options) {
                      return;
                  }
                  let settled = false;
@@ -254,6 +255,8 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                          fn();
                      }
                  };
+@@ -65,7 +74,9 @@ export function createGrepToolDefinition(cwd, options) {
+                 };
                  (async () => {
                      try {
 -                        const rgPath = await ensureTool("rg");
@@ -263,7 +266,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                          if (!rgPath) {
                              settle(() => reject(new Error("ripgrep (rg) is not available and could not be downloaded")));
                              return;
-@@ -88,6 +99,8 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -119,6 +130,8 @@ export function createGrepToolDefinition(cwd, options) {
                          // --no-config: the tool contract (literal, glob, limit, ...) must not depend on
                          // ambient user config like RIPGREP_CONFIG_PATH. Users can customize via bash or extensions.
                          const args = ["--no-config", "--json", "--line-number", "--color=never", "--hidden"];
@@ -272,7 +275,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                          if (ignoreCase)
                              args.push("--ignore-case");
                          if (literal)
-@@ -102,7 +115,9 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -133,7 +146,9 @@ export function createGrepToolDefinition(cwd, options) {
                          // It searches "." because rg canonicalizes its cwd: with an absolute path, a symlinked
                          // searchPath (macOS /tmp) would no longer lie under the glob root.
                          args.push("--", pattern, isDirectory ? "." : searchPath);
@@ -283,7 +286,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                              cwd: isDirectory ? searchPath : undefined,
                              stdio: ["ignore", "pipe", "pipe"],
                          });
-@@ -111,12 +126,10 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -142,12 +157,10 @@ export function createGrepToolDefinition(cwd, options) {
                          let matchCount = 0;
                          let matchLimitReached = false;
                          let linesTruncated = false;
@@ -296,7 +299,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                          };
                          const stopChild = (dueToLimit = false) => {
                              if (!child.killed) {
-@@ -124,11 +137,6 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -155,11 +168,6 @@ export function createGrepToolDefinition(cwd, options) {
                                  child.kill();
                              }
                          };
@@ -308,7 +311,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                          child.stderr?.on("data", (chunk) => {
                              stderr += chunk.toString();
                          });
-@@ -165,7 +173,7 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -196,7 +204,7 @@ export function createGrepToolDefinition(cwd, options) {
                              outputLineCount++;
                          };
                          rl.on("line", (line) => {
@@ -317,7 +320,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                                  return;
                              let event;
                              try {
-@@ -203,25 +211,7 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -234,25 +242,7 @@ export function createGrepToolDefinition(cwd, options) {
                              if (matchLimitReached && !(inWindow && lineNumber < trailingContextEnd))
                                  finish();
                          });
@@ -344,7 +347,7 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                              const rawOutput = outputLines.join("\n");
                              // Apply byte truncation. There is no line limit here because the match limit already capped rows.
                              const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
-@@ -245,10 +235,32 @@ export function createGrepToolDefinition(cwd, options) {
+@@ -276,10 +266,32 @@ export function createGrepToolDefinition(cwd, options) {
                              }
                              if (notices.length > 0)
                                  output += `\n\n[${notices.join(". ")}]`;
@@ -380,10 +383,10 @@ index 7ef0a0d2c06a1ade567c4f2c081ebfca72de979a..23b594bc4549c059ce54452183ba902c
                      }
                      catch (err) {
 diff --git a/dist/core/tools/read.d.ts b/dist/core/tools/read.d.ts
-index 0eb3e2a4512a7a7bc3650a70562ac7cacd5edc47..d3f7f1382a8894813da187368ea34497840beb4e 100644
+index 2e33c78e1047243437a5109de41e0b4dedbc1e9b..60aa78af3e1a60922566a181340e8f54c5f59910 100644
 --- a/dist/core/tools/read.d.ts
 +++ b/dist/core/tools/read.d.ts
-@@ -55,6 +55,8 @@ export interface ReadOperations {
+@@ -58,6 +58,8 @@ export interface ReadOperations {
      }) => AsyncIterable<Uint8Array>;
  }
  export interface ReadToolOptions {
@@ -393,7 +396,7 @@ index 0eb3e2a4512a7a7bc3650a70562ac7cacd5edc47..d3f7f1382a8894813da187368ea34497
      autoResizeImages?: boolean;
      /** Fallback resize profile when the execution context has no model metadata. */
 diff --git a/dist/core/tools/read.js b/dist/core/tools/read.js
-index 7f5b489ab8a7d11fbb3d2691f78abba0029991ba..d237dfc01662b133417413cf9609bec871079f19 100644
+index a4b2da814d0c77ccecca88ccfd753b7ce44ebd90..cfdcfb2c3af0a885e3d49588e74271bd89163f6b 100644
 --- a/dist/core/tools/read.js
 +++ b/dist/core/tools/read.js
 @@ -67,10 +67,10 @@ function isStreamableRange(offset, limit) {
@@ -446,7 +449,7 @@ index 7f5b489ab8a7d11fbb3d2691f78abba0029991ba..d237dfc01662b133417413cf9609bec8
          // truncateHead's counts for the joined selected lines, which drop a trailing empty line.
          totalLines: selectedBytes === 0 ? 0 : selectedLines - (lastLineEmpty ? 1 : 0),
          totalBytes: selectedBytes,
-@@ -232,9 +233,12 @@ export function createReadToolDefinition(cwd, options) {
+@@ -234,9 +235,12 @@ export function createReadToolDefinition(cwd, options) {
                              // Read text content. Convert offset from 1-indexed input to 0-indexed line access.
                              const startLine = offset ? Math.max(0, offset - 1) : 0;
                              const startLineDisplay = startLine + 1;
@@ -482,10 +485,11 @@ index 7d8993d1c25db8e367ac701cb932fde793bff4c7..ace779fdd9042323fa6c5ded08d55453
  //# sourceMappingURL=tools-manager.d.ts.map
 \ No newline at end of file
 diff --git a/dist/utils/tools-manager.js b/dist/utils/tools-manager.js
-index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375468954ba 100644
+index e7f111af88e61f30a70d7e4b201c9df4c6e963a6..54cdf4badbc2af890ccd1228b2e29a269cad083c 100644
 --- a/dist/utils/tools-manager.js
 +++ b/dist/utils/tools-manager.js
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
+ import { formatUserAgent } from "@earendil-works/pi-ai";
 -import { spawnSync } from "child_process";
 +import { spawn } from "child_process";
 +import { once } from "node:events";
@@ -530,20 +534,21 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
              return systemBinaryName;
          }
      }
-@@ -84,10 +84,11 @@ export function getToolPath(tool) {
+@@ -84,11 +84,12 @@ export function getToolPath(tool) {
  // shared egress IPs such as corporate proxies and CI runners. The web
  // endpoint answers with a redirect to the tagged release at no quota cost
  // and lives on the same origin as the binary download itself.
 -export async function getLatestVersion(repo) {
 +export async function getLatestVersion(repo, signal) {
      const response = await fetchWithRetry(`https://github.com/${repo}/releases/latest`, {
-         headers: { "User-Agent": getPiUserAgent(VERSION) },
+         // GitHub gets pi's version and platform, not the client token only pi.dev requests carry.
+         headers: { "User-Agent": formatUserAgent({ userAgent: "detailed", version: VERSION, client: "" }) },
          redirect: "manual",
 +        signal,
      }, { timeoutMs: NETWORK_TIMEOUT_MS });
      // Only the status and headers matter here. Discard the body so the
      // connection can be reused.
-@@ -108,16 +109,17 @@ export async function getLatestVersion(repo) {
+@@ -109,16 +110,17 @@ export async function getLatestVersion(repo) {
      return decodeURIComponent(tag).replace(/^v/, "");
  }
  // Download a file from URL
@@ -564,7 +569,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
  }
  function findBinaryRecursively(rootDir, binaryFileName) {
      const stack = [rootDir];
-@@ -138,29 +140,32 @@ function findBinaryRecursively(rootDir, binaryFileName) {
+@@ -139,29 +141,32 @@ function findBinaryRecursively(rootDir, binaryFileName) {
      }
      return null;
  }
@@ -616,7 +621,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
      if (failure) {
          throw new Error(`Failed to extract ${assetName}: ${failure}`);
      }
-@@ -175,17 +180,17 @@ function getWindowsTarCommand() {
+@@ -176,17 +181,17 @@ function getWindowsTarCommand() {
      }
      return "tar.exe";
  }
@@ -637,7 +642,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
              "-NoLogo",
              "-NoProfile",
              "-NonInteractive",
-@@ -195,17 +200,17 @@ function extractZipArchive(archivePath, extractDir, assetName) {
+@@ -196,17 +201,17 @@ function extractZipArchive(archivePath, extractDir, assetName) {
              script,
              archivePath,
              extractDir,
@@ -658,7 +663,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
          if (!tarFailure)
              return;
          failures.push(tarFailure);
-@@ -213,7 +218,7 @@ function extractZipArchive(archivePath, extractDir, assetName) {
+@@ -214,7 +219,7 @@ function extractZipArchive(archivePath, extractDir, assetName) {
      throw new Error(`Failed to extract ${assetName}: ${failures.join("; ")}`);
  }
  // Download and install a tool
@@ -667,7 +672,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
      const config = TOOLS[tool];
      if (!config)
          throw new Error(`Unknown tool: ${tool}`);
-@@ -224,30 +229,31 @@ async function downloadTool(tool) {
+@@ -225,30 +230,31 @@ async function downloadTool(tool) {
          throw new Error(`Unsupported platform: ${plat}/${architecture}`);
      }
      // fd is pinned on darwin/x64, so skip the version lookup there.
@@ -705,7 +710,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
          // Find the binary in extracted files. Some archives contain files directly
          // at root, others nest under a versioned subdirectory.
          const binaryFileName = config.binaryName + binaryExt;
-@@ -270,7 +276,6 @@ async function downloadTool(tool) {
+@@ -271,7 +277,6 @@ async function downloadTool(tool) {
      }
      finally {
          // Cleanup
@@ -713,7 +718,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
          rmSync(extractDir, { recursive: true, force: true });
      }
      return binaryPath;
-@@ -286,8 +291,9 @@ const TERMUX_PACKAGES = {
+@@ -287,8 +292,9 @@ const TERMUX_PACKAGES = {
   * Returns the tool path, or undefined if unavailable.
   * Reads the agent dir: do not call it while modules load, before main() has applied --agent-dir.
   */
@@ -725,7 +730,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
      if (existingPath) {
          return existingPath;
      }
-@@ -316,7 +322,7 @@ export async function ensureTool(tool, onStatus) {
+@@ -317,7 +323,7 @@ export async function ensureTool(tool, onStatus) {
      // Tool not found - download it
      onStatus?.({ type: "info", message: `${config.name} not found. Downloading...` });
      try {
@@ -735,7 +740,7 @@ index cb4deb5ccf9f321c65c130c405f2145585f32fcd..79a43b61f5afe3eaa016720e25108375
          return path;
      }
 diff --git a/package.json b/package.json
-index cf954377b23e55ea6c0084832814ab6b4a48555e..07d57c90bf4b99c2966a068c738594c401a00c75 100644
+index 50c58b9debc17198cfd4b492a00c9f3e3620975d..5d8060ece8882c45626f87d42c69befe90db28ba 100644
 --- a/package.json
 +++ b/package.json
 @@ -16,6 +16,10 @@

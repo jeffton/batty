@@ -422,7 +422,8 @@ describe("durable tool bridge", () => {
       .map((block: any) => block.text)
       .join("\n");
     expect(text).not.toContain(images[0].data);
-    if (mode === "text" || mode === "return") expect(text).toBe("Read image file [image/png]");
+    if (mode === "text" || mode === "return")
+      expect(text).toBe("Read image file drawing.png [image/png]");
     if (mode === "ignored") expect(result.content).toEqual(images);
     if (mode === "later failure") expect(text).toContain("after read");
     if (mode === "obsolete image wrapper") expect(text).toContain("image");
@@ -529,7 +530,7 @@ describe("durable tool bridge", () => {
   it("streams explicit ranges through native path resolution, preserving bytes and line counts", async () => {
     const { directory, tools, api } = await fixture();
     const selected = ["ø".repeat(34_000), ...Array(2_000).fill("é")].join("\r\n");
-    await fs.writeFile(path.join(directory, "range.txt"), `skip\n${selected}\nremaining\n`);
+    await fs.writeFile(path.join(directory, "@range.txt"), `skip\n${selected}\nremaining\n`);
     const read = tools.extension.tools!.find((tool) => tool.name === "read")!;
     const range = { path: "@range.txt", offset: 2 };
     const limited = await read.execute(range, api, BACKGROUND_CONTEXT);

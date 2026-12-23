@@ -115,7 +115,7 @@ test.skipIf(process.platform === "win32")(
         before,
         order: ["image", "slow"],
         count: 41,
-        imageNote: "Read image file [image/png]",
+        imageNote: "Read image file input.png [image/png]",
       });
       expect(result.content.filter((block: { type: string }) => block.type === "image")).toEqual([
         { type: "image", mimeType: "image/png", data: png },

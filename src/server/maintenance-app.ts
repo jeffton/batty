@@ -184,6 +184,6 @@ export async function createMaintenanceApp(
     request.log.warn({ name: failure.name }, "Maintenance request failed");
     reply.code(failure.statusCode ?? 500).send({ error: "Maintenance request failed" });
   });
-  app.addHook("onClose", async () => chat.settleCredentials());
+  app.addHook("onClose", async () => chat.close());
   return app;
 }

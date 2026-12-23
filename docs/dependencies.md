@@ -1,3 +1,11 @@
+# Pi SDK — 2026-12-23
+
+All eight direct Pi and Chord packages, Pi TUI and Telemetry use [1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0).
+
+- [Durable](https://github.com/earendil-works/pi/blob/v1.11.0/packages/durable/CHANGELOG.md): `Conversation.abort()` returns `{ withdrawn }` instead of `void`. Main Stop ignores the return value; queued reports keep their `onAbort: "keep"` policy. SQLite schema 3, `pi.live` v4, generation v3, tool v5 and Code Mode journal format v3 match 1.10. A disposable SQLite upgrade resumed a script across two crashes with one shell effect, its original image receipt and one committed store update. Timed scripts need the full Code Mode extension to park; Batty registers the tool with its own deadline, store and filtered discovery.
+- [Coding agent](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/CHANGELOG.md): leading `@` and Unicode spaces are literal file names. Image notes include the path. On shutdown, `ModelRuntime.dispose()` stops catalog refreshes and drains pending credential writes. [Pi AI](https://github.com/earendil-works/pi/blob/v1.11.0/packages/ai/CHANGELOG.md) adds Claude 5.6 and Gemini Helium; its Codex Responses adapter still needs sequence deduplication. See [SDK patches](../patches/README.md).
+- [Chord](https://github.com/earendil-works/pi/blob/v1.11.0/packages/chord/CHANGELOG.md) store format 4 is incompatible with older versions. Batty uses Chord contexts, JSON and deltas, not its store.
+
 # Dependency review — 2026-12-21
 
 Reviewed direct and development dependencies, the pnpm catalogs, maintained-major overrides and the package manager. The 24-hour cutoff is December 20 at 09:00 UTC. DOMPurify 3.5.2, vue-tsc 3.4.4 and Minimatch 11.0.20 are on release-age hold.

@@ -87,7 +87,7 @@ export function createCodemode(agent: (api: ToolExecutionApi, ctx: Context) => P
   });
   const tool: typeof native = {
     ...native,
-    description: `${native.description}\nQuickJS has no Node, network, filesystem, or timers. ALL_TOOLS lists callable tool names.`,
+    description: `${native.description}\nALL_TOOLS lists callable tool names.`,
     executionMode: "sequential",
     execute: async (args, api, ctx) => {
       const catalog = await agent(api, ctx);

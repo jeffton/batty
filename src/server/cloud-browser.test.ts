@@ -43,13 +43,11 @@ test("native capture restores the viewer tab after an agent opens a different fo
           "-f",
           "x11grab",
           "-video_size",
-          `${geometry.width}x${geometry.height}`,
+          "1x1",
           "-i",
-          `${geometry.display}+0,0`,
+          `${geometry.display}+${geometry.x + 900},${geometry.y + 900}`,
           "-frames:v",
           "1",
-          "-vf",
-          "crop=1:1:900:900",
           "-f",
           "rawvideo",
           "-pix_fmt",
@@ -83,7 +81,6 @@ test("native capture restores the viewer tab after an agent opens a different fo
     expect(next.url).toBe(viewer.url);
     expect(next.pages.find((page) => page.id === worker.details.pageId)?.active).toBe(false);
     // The native X11 encoder records the foreground window, not the Page in metadata.
-    await f.service.cloudVideoGeometry(id, next);
     expect(await pixel()).toEqual([255, 0, 0]);
 
     // A popup can open after the action's capture has already been configured.

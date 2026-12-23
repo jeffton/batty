@@ -3,6 +3,8 @@ import { stopBrowserChild } from "./browser-process";
 import { randomUUID } from "node:crypto";
 import type { CloudBrowserFrame, CloudBrowserState } from "@/shared/cloud-browser";
 
+export type NativeBrowserFrame = CloudBrowserFrame & { bytes: Buffer };
+
 export interface NativeCaptureGeometry {
   display: string;
   authority: string;
@@ -70,7 +72,7 @@ export function startNativeBrowserVideo(
   geometry: NativeCaptureGeometry,
   state: CloudBrowserState,
   density: number,
-  output: (frame: CloudBrowserFrame) => void,
+  output: (frame: NativeBrowserFrame) => void,
   onError: (error: Error) => void,
 ): { stop: () => Promise<void> } {
   const streamId = randomUUID();
@@ -149,7 +151,7 @@ export function startNativeBrowserVideo(
   const units = new H264AccessUnits((data, key, codec) => {
     if (!stopped)
       output({
-        image: data.toString("base64"),
+        bytes: data,
         key,
         codec,
         streamId,

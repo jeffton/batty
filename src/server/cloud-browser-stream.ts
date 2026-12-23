@@ -1,7 +1,7 @@
 import type { BrowserService } from "./browser-service";
-import type { CloudBrowserFrame, CloudBrowserState } from "@/shared/cloud-browser";
+import type { CloudBrowserState } from "@/shared/cloud-browser";
 import { encodeBrowserFrame } from "./cloud-browser-events";
-import { startNativeBrowserVideo } from "./native-browser-video";
+import { startNativeBrowserVideo, type NativeBrowserFrame } from "./native-browser-video";
 
 type Subscriber = (event: "frame" | "state" | "browser-error", data: unknown) => void;
 type Target = Awaited<ReturnType<BrowserService["cloudTarget"]>>;
@@ -9,7 +9,7 @@ type Capture = { stop: () => Promise<void> };
 export type NativeCaptureFactory = (
   target: Target,
   density: number,
-  frame: (value: CloudBrowserFrame) => void,
+  frame: (value: NativeBrowserFrame) => void,
   error: (value: Error) => void,
 ) => Promise<Capture>;
 
@@ -81,7 +81,7 @@ export class CloudBrowserStreams {
           await previous?.stop();
           if (stopped || generation !== epoch) return;
           const density = desiredDensity(next.state);
-          const frame = (value: CloudBrowserFrame) => {
+          const frame = (value: NativeBrowserFrame) => {
             if (!stopped && generation === epoch)
               broadcast("frame", encodeBrowserFrame(value, this.nextFrameId++));
           };

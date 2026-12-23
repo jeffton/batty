@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import type { CloudBrowserFrame } from "@/shared/cloud-browser";
+import type { NativeBrowserFrame } from "./native-browser-video";
 
 export interface BrowserFramePacket {
   frameId: number;
@@ -9,8 +9,8 @@ export interface BrowserFramePacket {
 }
 
 /** One encoding per captured paint, shared by all viewers. */
-export function encodeBrowserFrame(frame: CloudBrowserFrame, frameId: number): BrowserFramePacket {
-  const { image, ...dimensions } = frame;
+export function encodeBrowserFrame(frame: NativeBrowserFrame, frameId: number): BrowserFramePacket {
+  const { bytes, ...dimensions } = frame;
   const metadata = Buffer.from(JSON.stringify({ frameId, ...dimensions }));
   const length = Buffer.allocUnsafe(4);
   length.writeUInt32BE(metadata.length);
@@ -18,7 +18,7 @@ export function encodeBrowserFrame(frame: CloudBrowserFrame, frameId: number): B
     frameId,
     key: frame.key,
     streamId: frame.streamId,
-    packet: Buffer.concat([length, metadata, Buffer.from(image, "base64")]),
+    packet: Buffer.concat([length, metadata, bytes]),
   };
 }
 

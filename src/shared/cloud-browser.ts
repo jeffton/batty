@@ -26,7 +26,6 @@ export interface CloudBrowserState {
 }
 
 export interface CloudBrowserFrame {
-  image: string;
   codec: string;
   key: boolean;
   streamId: string;

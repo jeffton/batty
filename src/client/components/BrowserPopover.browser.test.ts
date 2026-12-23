@@ -134,6 +134,15 @@ afterAll(async () => {
   if (root) await removeTestBrowserRoot(root);
 });
 
+async function openTarget(owner: string, pathname: string): Promise<void> {
+  const { details } = await service.execute(owner, {
+    action: "open",
+    url: `${backendUrl}${pathname}`,
+    cloud: true,
+  });
+  attachedBrowserId = details.sites![0]!.browserId!;
+}
+
 test("the remote viewport stays clear of the home indicator without a second inset above the keyboard", async () => {
   const layout = iphoneSafeAreaLayouts[0];
   const page = await newIPhonePage(browser, layout);
@@ -167,9 +176,7 @@ test.each([390, 1100])(
       deviceScaleFactor: 1,
     });
     try {
-      await service.execute(owner, { action: "open", url: `${backendUrl}/color/red`, cloud: true });
-      attachedBrowserId = (await service.execute(owner, { action: "attach" })).details.sites![0]!
-        .browserId!;
+      await openTarget(owner, "/color/red");
       await context.addCookies([
         { name: "cloud-auth", value: "test", url: server.resolvedUrls!.local[0]! },
       ]);
@@ -253,13 +260,7 @@ test("autofill detects login steps without submitting or exposing values to cont
     deviceScaleFactor: 1,
   });
   try {
-    await service.execute("integration", {
-      action: "open",
-      url: `${backendUrl}/login`,
-      cloud: true,
-    });
-    attachedBrowserId = (await service.execute("integration", { action: "attach" })).details
-      .sites![0]!.browserId!;
+    await openTarget("integration", "/login");
     await context.addCookies([
       { name: "cloud-auth", value: "test", url: server.resolvedUrls!.local[0]! },
     ]);
@@ -493,13 +494,7 @@ test("initial login frame fills mobile viewport before focusing local fields", a
     hasTouch: true,
   });
   try {
-    await service.execute("integration", {
-      action: "open",
-      url: `${backendUrl}/login`,
-      cloud: true,
-    });
-    attachedBrowserId = (await service.execute("integration", { action: "attach" })).details
-      .sites![0]!.browserId!;
+    await openTarget("integration", "/login");
     await context.addCookies([
       { name: "cloud-auth", value: "test", url: server.resolvedUrls!.local[0]! },
     ]);
@@ -632,13 +627,7 @@ async function swipe(page: Page, x: number, y: number, distance: number, steps =
 }
 
 test("mobile live session fits its viewport and edits the focused remote field", async () => {
-  await service.execute("integration", {
-    action: "open",
-    url: `${backendUrl}/target`,
-    cloud: true,
-  });
-  attachedBrowserId = (await service.execute("integration", { action: "attach" })).details
-    .sites![0]!.browserId!;
+  await openTarget("integration", "/target");
   const context = await browser.newContext({
     permissions: ["local-network-access"],
     viewport: { width: 390, height: 844 },
@@ -734,9 +723,7 @@ test("mobile live session fits its viewport and edits the focused remote field",
 }, 60_000);
 
 test("native touch drag and cancellation survive rotation and disconnect", async () => {
-  await service.execute("integration", { action: "open", url: `${backendUrl}/touch`, cloud: true });
-  attachedBrowserId = (await service.execute("integration", { action: "attach" })).details
-    .sites![0]!.browserId!;
+  await openTarget("integration", "/touch");
   const context = await browser.newContext({
     permissions: ["local-network-access"],
     viewport: { width: 390, height: 844 },
@@ -812,13 +799,7 @@ test("native touch drag and cancellation survive rotation and disconnect", async
 }, 60_000);
 
 test("DPR3 frames cover all viewport corners and align edge taps", async () => {
-  await service.execute("integration", {
-    action: "open",
-    url: `${backendUrl}/coverage`,
-    cloud: true,
-  });
-  attachedBrowserId = (await service.execute("integration", { action: "attach" })).details
-    .sites![0]!.browserId!;
+  await openTarget("integration", "/coverage");
   const context = await browser.newContext({
     permissions: ["local-network-access"],
     viewport: { width: 390, height: 844 },

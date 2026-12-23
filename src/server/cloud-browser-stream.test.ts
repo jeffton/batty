@@ -2,7 +2,8 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { BrowserService } from "./browser-service";
 import { CloudBrowserStreams, type NativeCaptureFactory } from "./cloud-browser-stream";
-import type { CloudBrowserFrame, CloudBrowserState } from "@/shared/cloud-browser";
+import type { CloudBrowserState } from "@/shared/cloud-browser";
+import type { NativeBrowserFrame } from "./native-browser-video";
 import type { BrowserFramePacket } from "./cloud-browser-events";
 
 function fixture(deviceScaleFactor = 3) {
@@ -21,7 +22,7 @@ function fixture(deviceScaleFactor = 3) {
   const page = {};
   const target = vi.fn(async () => ({ page, state }));
   const captures: Array<{
-    frame: (value: CloudBrowserFrame) => void;
+    frame: (value: NativeBrowserFrame) => void;
     error: (value: Error) => void;
     density: number;
     state: CloudBrowserState;
@@ -57,7 +58,7 @@ function fixture(deviceScaleFactor = 3) {
     paint(index: number, key = true) {
       const capture = captures[index]!;
       capture.frame({
-        image: Buffer.from([0, 0, 1, key ? 0x65 : 0x41]).toString("base64"),
+        bytes: Buffer.from([0, 0, 1, key ? 0x65 : 0x41]),
         codec: "avc1.42c01f",
         key,
         streamId: `encoder-${index}`,

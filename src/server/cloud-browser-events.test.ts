@@ -5,20 +5,20 @@ import {
   encodeBrowserFrame,
   type BrowserFramePacket,
 } from "./cloud-browser-events";
-import type { CloudBrowserFrame } from "@/shared/cloud-browser";
+import type { NativeBrowserFrame } from "./native-browser-video";
 
-function decodePacket(value: unknown): CloudBrowserFrame & { frameId: number } {
+function decodePacket(value: unknown): NativeBrowserFrame & { frameId: number } {
   const { packet } = value as BrowserFramePacket;
   const end = 4 + packet.readUInt32BE(0);
   return {
     ...JSON.parse(packet.subarray(4, end).toString()),
-    image: packet.subarray(end).toString("base64"),
+    bytes: packet.subarray(end),
   };
 }
 
 test("binary packet retains exact H.264 bytes and decoder metadata", () => {
   const frame = {
-    image: Buffer.from([0, 0, 0, 1, 0x65, 255]).toString("base64"),
+    bytes: Buffer.from([0, 0, 0, 1, 0x65, 255]),
     pageId: "p",
     revision: "r",
     width: 390,
@@ -48,7 +48,7 @@ test("slow viewers bound socket writes and recover an overflowing GOP only at a 
   const paint = (frameId: number) =>
     encodeBrowserFrame(
       {
-        image: "//g=",
+        bytes: Buffer.from([255, 248]),
         pageId: "p",
         revision: "r",
         width: 390,
@@ -104,7 +104,7 @@ test("scroll drain fences have priority over paints and cannot replace a queued 
     "frame",
     encodeBrowserFrame(
       {
-        image: "//g=",
+        bytes: Buffer.from([255, 248]),
         pageId: "p",
         revision: "r",
         width: 390,
@@ -154,7 +154,7 @@ function videoWriterFixture() {
       "frame",
       encodeBrowserFrame(
         {
-          image: Buffer.alloc(bytes).toString("base64"),
+          bytes: Buffer.alloc(bytes),
           pageId: "p",
           revision: "r",
           width: 390,

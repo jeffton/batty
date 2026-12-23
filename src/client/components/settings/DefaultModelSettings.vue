@@ -13,6 +13,7 @@ const store = useAppStore();
 const DEFAULT_MODEL_POPOVER_ID = "settings-default-model-popover";
 const DEFAULT_MODEL_ANCHOR = "--settings-default-model-anchor";
 const defaultModelSaving = ref(false);
+const loadingModels = ref(false);
 const defaultModelError = ref("");
 const storedModelId = computed(() =>
   store.settings.defaultProvider && store.settings.defaultModel
@@ -72,13 +73,32 @@ async function saveDefaultModelConfig(modelId: string, thinkingLevel?: string): 
   }
 }
 
+async function loadModels(): Promise<void> {
+  if (loadingModels.value) return;
+  loadingModels.value = true;
+  defaultModelError.value = "";
+  try {
+    await store.refreshModels();
+  } catch (error) {
+    defaultModelError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    loadingModels.value = false;
+  }
+}
+
 watch(
-  () => props.open,
-  (open) => {
-    if (open) {
-      defaultModelError.value = "";
-    }
+  [() => props.open, () => store.settings.antigravityEnabled],
+  ([open]) => {
+    if (!open) return;
+    defaultModelError.value = "";
+    if (
+      store.settings.defaultProvider === "antigravity" &&
+      !unavailableDefault.value &&
+      !defaultModel.value
+    )
+      void loadModels();
   },
+  { immediate: true },
 );
 </script>
 
@@ -90,12 +110,14 @@ watch(
       :effort-label="
         defaultThinkingOptions.length > 0
           ? defaultThinkingLevel
-          : defaultModel?.agentOnly
-            ? undefined
-            : 'Effort unavailable'
+          : loadingModels && !defaultModel
+            ? 'Loading models…'
+            : defaultModel?.agentOnly
+              ? undefined
+              : 'Effort unavailable'
       "
       aria-label="Choose main model and effort"
-      @refresh-models="store.refreshModels"
+      @refresh-models="loadModels"
       :popover-id="DEFAULT_MODEL_POPOVER_ID"
       :anchor-name="DEFAULT_MODEL_ANCHOR"
       :models="store.models"

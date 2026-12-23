@@ -290,6 +290,7 @@ test("mobile Main model presents the saved AGY choice as a base model and separa
     });
     await page.goto(`${url}?agy-model`);
     const main = page.getByRole("button", { name: "Choose main model and effort" });
+    await expect.poll(() => main.innerText()).toBe("Gemini 4 Neon\nhigh");
     await main.click();
     const menu = page.locator("#settings-default-model-popover:popover-open");
     await menu.getByRole("button", { name: "Gemini 4 Neon antigravity" }).waitFor();

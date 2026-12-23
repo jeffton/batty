@@ -1,8 +1,38 @@
 # Test performance
 
-Measured on the maintained eight-vCPU VPS, 10 November 2026. Commands run sequentially; no concurrent test jobs.
+## 23 December 2026 · eight-vCPU VPS
 
-## Results
+The complete `pnpm test` gate missed the 60-second target. The last successful baseline (`a9d110b`) took **176.37 s**, 1,714 passed. Revision `529d9f1` took **199.49 s**, 1,705 passed in 286 files. Both had two existing skips. The full runs do not establish an overall speedup.
+
+Times use the test runner's wall clock at reduced priority. The final process group consumed 1,277 CPU-seconds including browser descendants (114 s CPU pressure, 0.30 s I/O pressure, 5.39 GB peak memory). Eight CPUs supply at most 480 CPU-seconds in a minute. Unchanged browser identity and remote integration tests also took longer in the final run. The data do not isolate the cause.
+
+### Focused measurements
+
+Four workers, sequential comparisons. CPU totals include descendants. These are subsets of the ordinary suite, not replacement gates.
+
+| Selection                                   | Passed    | Wall            | CPU-seconds   |
+| ------------------------------------------- | --------- | --------------- | ------------- |
+| All happy-dom client tests                  | 371 → 371 | 17.11 → 9.74 s  | 75.5 → 39.5   |
+| Eight Chromium files and three server files | 106 → 97  | 59.13 → 42.83 s | 296.6 → 217.0 |
+
+The second comparison ran `a9d110b` and `529d9f1` back to back with:
+
+```sh
+pnpm test --maxWorkers=4 MessageComposer.browser.test SiteSwitcher.browser.test \
+  SettingsPopover.browser.test SessionTranscript.browser.test WorkspaceCodePopover.browser.test \
+  Wellbeing.browser.test GeneralRewind.browser.test RewoundTranscript.browser.test \
+  memory-scaling.test orchestration-scaling.test model-stream-retry-restart.test
+```
+
+### Coverage and tradeoffs
+
+- Browser tests share a fixture build and reuse Node modules, not browser contexts. Global stubs must be restored even on failure. Client tests use isolated VM contexts except for three files that need native globals or error identity. Use `pnpm test --project "client*"` to include both pools; `pnpm test:unit` includes both.
+- Rewind, transcript, wellbeing and code views sample widths and themes rather than every combination. Composer checks five widths, three with full interactions. The real clipboard test checks all three values at 320 px. This reduces detection of faults unique to omitted width/theme pairs. Working-hours screenshots require `BATTY_UI_SCREENSHOTS=1`.
+- SQLite restart tests sample the first retry and the final attempt instead of repeating the same success path at attempts 3–5. Separate failure and interruption cases remain.
+- The memory fixture uses 4,096 rather than 16,384 entries and verifies that an evicted branch is read again. Archive migration uses 205 rather than 5,000 deliveries and asserts exact one- and two-page read counts. These are regression tests, not throughput benchmarks.
+- A preliminary full run failed to observe a remote Enter submission. The real mobile input test waits on the target form's submission marker and asserts the exact value submitted. No retry or skip was added.
+
+## 10 November 2026 · earlier suite
 
 - Previous complete suite: 133–150 seconds with four workers; 436–505 seconds serially.
 - Streamlined complete suite: **84.53 seconds**, 219 files, **1,096 passing tests**, two existing platform skips. Time includes the Node runner and CLI startup.
@@ -10,13 +40,13 @@ Measured on the maintained eight-vCPU VPS, 10 November 2026. Commands run sequen
 - Final source at twelve workers: **85.03 seconds**, with a durable shell/reopen test failure. Eight workers passed in **84.53 seconds** on the same test source, so twelve offers no speed advantage and is less reliable. Eight is the default; remote fixtures have concurrency two within their worker.
 - The one-minute target is not met. The suite retains durable recovery, auth/peer boundaries, binary streams, cancellation, browser persistence, PWA privacy/offline recovery and native video/input coverage.
 
-## Removed redundancy
+### Removed redundancy
 
 The suite has 33 fewer test executions. Chromium replaces the WebKit matrix and its container runner. Mobile viewport/touch coverage remains. Browser-only emoji, artifact-display and warning-layout suites are removed. Shared-site sandbox/function-call and stale-document protection remain in one nested-prefix browser case. Long native-browser walkthroughs, repeated desktop/mobile credential geometry, a real-time suspended-renderer wait and repeated clipboard viewports are reduced; credential privacy, native touch/DPR and real clipboard assertions remain.
 
 The cron discovery case checks representative caller depths against target scopes instead of 100 worker-pair inspections through model/durable history. Independent remote fixtures overlap without running global-fetch-spy cases concurrently.
 
-## Fixture reliability
+### Fixture reliability
 
 - Service-worker fetch completion does not imply its background cache writes completed; assertions await the cache state.
 - SSH child startup publishes an atomic receipt; the fixture observes that rename rather than polling with a one-second deadline.

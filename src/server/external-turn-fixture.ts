@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -28,7 +28,7 @@ export async function fixture(
     restartLimit?: number;
   },
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "batty-external-turn-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-external-turn-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const registry = createRegistry();
   for (const extension of extensions) registry.install(extension);

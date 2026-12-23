@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), "batty-queue-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-queue-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   vi.stubEnv("PI_OFFLINE", "1");
   await mkdir(join(directory, ".batty"));

@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { cleanup } from "./test-cleanup";
 export { cleanup } from "./test-cleanup";
@@ -11,7 +11,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createMemory, type MemoryConfig } from "./memory";
 
 export async function fixture(model?: { contextWindow: number; maxTokens: number }) {
-  const directory = await mkdtemp(join(tmpdir(), "batty-memory-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-memory-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const models = createModels();
   const faux = fauxProvider(model ? { models: [{ id: "faux-1", ...model }] } : undefined);

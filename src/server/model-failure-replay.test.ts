@@ -1,6 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { expect, test, vi } from "vite-plus/test";
 import {
   fauxProvider,
@@ -24,7 +23,7 @@ import {
 } from "./remote-workers.integration-fixtures";
 
 test("a failed delegation stays in history; only explicit Rewind closes the unanswered exchange", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-failed-session-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-failed-session-"));
   vi.stubEnv("PI_OFFLINE", "1");
   await mkdir(join(directory, ".batty"));
   await mkdir(join(directory, "work"));

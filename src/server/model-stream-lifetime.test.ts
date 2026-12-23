@@ -1,6 +1,6 @@
 import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -37,7 +37,7 @@ async function withRuntime(
   check: (runtime: Runtime, provider: ReturnType<typeof fauxProvider>) => Promise<void>,
   timeoutMs?: number,
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "batty-model-lifetime-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-model-lifetime-"));
   vi.stubEnv("PI_OFFLINE", "1");
   vi.stubEnv("BATTY_PROVIDER_AUTH_PATH", join(directory, "auth.json"));
   let runtime: Runtime | undefined;

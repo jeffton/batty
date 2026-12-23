@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "../../server/test-storage";
 import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
 import {
@@ -20,7 +20,7 @@ export async function workerReportDiffFixture(
   nested: boolean,
   verify: (messages: Awaited<ReturnType<Runtime["messages"]>>["messages"]) => Promise<void>,
 ) {
-  const root = await mkdtemp(join(tmpdir(), "batty-report-diff-"));
+  const root = await mkdtemp(join(storageRoot, "batty-report-diff-"));
   const workspaces = join(root, "workspaces");
   const work = join(workspaces, "worker");
   const repo = join(root, "separate-project");

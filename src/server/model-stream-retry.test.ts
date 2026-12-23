@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -658,7 +658,7 @@ test("real Codex WebSocket closes stalled connection and succeeds on a fresh ret
     });
   });
 
-  const directory = await mkdtemp(join(tmpdir(), "batty-codex-ws-retry-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-codex-ws-retry-"));
   vi.stubEnv("PI_OFFLINE", "1");
   vi.stubEnv("BATTY_PROVIDER_AUTH_PATH", join(directory, "auth.json"));
   let runtime: Runtime | undefined;

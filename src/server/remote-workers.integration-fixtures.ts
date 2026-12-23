@@ -3,7 +3,7 @@ import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import WebSocket from "ws";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { expect, test as serialTest, vi } from "vite-plus/test";
@@ -23,9 +23,6 @@ import type { SentFileDescriptor } from "../shared/types";
 // Per-test runtimes use separate directories, ports and faux providers. Vitest bounds
 // these concurrent cases with maxConcurrency in vite.config.ts.
 const test = serialTest.concurrent;
-// This suite verifies protocol state and reopen behavior, not power-loss durability.
-// Keep real SQLite/WAL/files on Linux tmpfs to avoid thousands of disk fsyncs.
-const storageRoot = process.platform === "linux" ? "/dev/shm" : tmpdir();
 
 async function nodeRequest<T>(
   connection: RemoteConnectionCredentials,

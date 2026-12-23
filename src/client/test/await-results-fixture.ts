@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "../../server/test-storage";
 import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
 import {
@@ -20,7 +20,7 @@ export async function awaitResultsFixture(
     ids: string[],
   ) => Promise<void>,
 ) {
-  const root = await mkdtemp(join(tmpdir(), "batty-await-browser-"));
+  const root = await mkdtemp(join(storageRoot, "batty-await-browser-"));
   const workspaces = join(root, "workspaces");
   const work = join(workspaces, "worker");
   const repo = join(root, "project");

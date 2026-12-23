@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -63,7 +63,7 @@ test("legacy projection retains complete prepared lines containing literal chat 
 async function fixture(
   options: { native?: boolean; largeOverview?: boolean; externalTurn?: ExternalTurnRunner } = {},
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "batty-worker-admission-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-worker-admission-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const models = createModels();
   const faux = fauxProvider({

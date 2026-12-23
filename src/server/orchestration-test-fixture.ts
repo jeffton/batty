@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { cleanup } from "./test-cleanup";
 export { cleanup } from "./test-cleanup";
@@ -32,7 +32,7 @@ export async function fixture(
   resolvePresentation?: OrchestrationConfig["resolvePresentation"],
   fileSourceFactory?: (directory: string) => NonNullable<OrchestrationConfig["resolveFileSource"]>,
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "batty-orchestration-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-orchestration-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const faux = fauxProvider({
     tokensPerSecond,

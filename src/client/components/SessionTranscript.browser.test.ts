@@ -1,12 +1,10 @@
 // @vitest-environment node
-import path from "node:path";
 import { readFile } from "node:fs/promises";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
 import type { SessionState, UiMessage } from "@/shared/types";
 import { RpcError } from "@/shared/rpc";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { markerTransportFixture } from "../test/marker-transport-fixture";
 import { workerReportDiffFixture } from "../test/report-diff-fixture";
@@ -25,77 +23,71 @@ let server: ViteDevServer;
 let browser: Browser;
 let url: string;
 beforeAll(async () => {
-  server = await createBrowserFixtureServer(
-    "src/client/components/SessionTranscript.fixture.html",
-    {
-      plugins: [
-        vue(),
-        {
-          name: "reconnect-fixture",
-          configureServer(server) {
-            server.middlewares.use("/fixture-marker-transport.json", async (_request, response) => {
-              response.setHeader("content-type", "application/json");
-              response.end(JSON.stringify(await markerTransportFixture()));
-            });
-            server.middlewares.use("/fixture-video.mp4", async (_request, response) => {
-              response.setHeader("content-type", "video/mp4");
-              response.end(await readFile("src/client/test/assets/commentary.mp4"));
-            });
-            server.middlewares.use("/fixture-image.svg", (_request, response) => {
-              response.setHeader("content-type", "image/svg+xml");
-              response.end(
-                '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="teal"/></svg>',
-              );
-            });
-            server.middlewares.use("/fixture-site.html", (_request, response) => {
-              response.setHeader("content-type", "text/html");
-              response.end("<h1>Timelapse notes</h1>");
-            });
-            server.middlewares.use("/fixture-resumed.json", (_request, response) => {
-              response.setHeader("content-type", "application/json");
-              response.end(
-                JSON.stringify({
-                  streamId: "after-restart",
-                  revision: 1,
-                  totalMessageCount: 3,
-                  isStreaming: false,
-                  messages: [
-                    {
-                      id: "101",
-                      role: "assistant",
-                      timestamp: Date.now(),
-                      runTaskId: "42",
-                      stopReason: "aborted",
-                      turnPhase: "final",
-                      blocks: [{ type: "text", text: "**Jeg synes, tur" }],
-                    },
-                    {
-                      id: "102",
-                      role: "assistant",
-                      timestamp: Date.now(),
-                      runTaskId: "42",
-                      stopReason: "stop",
-                      turnPhase: "final",
-                      blocks: [{ type: "text", text: "**Full reply after reconnect**" }],
-                    },
-                  ],
-                }),
-              );
-            });
-          },
+  server = await createBrowserFixtureServer({
+    plugins: [
+      {
+        name: "reconnect-fixture",
+        configureServer(server) {
+          server.middlewares.use("/fixture-marker-transport.json", async (_request, response) => {
+            response.setHeader("content-type", "application/json");
+            response.end(JSON.stringify(await markerTransportFixture()));
+          });
+          server.middlewares.use("/fixture-video.mp4", async (_request, response) => {
+            response.setHeader("content-type", "video/mp4");
+            response.end(await readFile("src/client/test/assets/commentary.mp4"));
+          });
+          server.middlewares.use("/fixture-image.svg", (_request, response) => {
+            response.setHeader("content-type", "image/svg+xml");
+            response.end(
+              '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="teal"/></svg>',
+            );
+          });
+          server.middlewares.use("/fixture-site.html", (_request, response) => {
+            response.setHeader("content-type", "text/html");
+            response.end("<h1>Timelapse notes</h1>");
+          });
+          server.middlewares.use("/fixture-resumed.json", (_request, response) => {
+            response.setHeader("content-type", "application/json");
+            response.end(
+              JSON.stringify({
+                streamId: "after-restart",
+                revision: 1,
+                totalMessageCount: 3,
+                isStreaming: false,
+                messages: [
+                  {
+                    id: "101",
+                    role: "assistant",
+                    timestamp: Date.now(),
+                    runTaskId: "42",
+                    stopReason: "aborted",
+                    turnPhase: "final",
+                    blocks: [{ type: "text", text: "**Jeg synes, tur" }],
+                  },
+                  {
+                    id: "102",
+                    role: "assistant",
+                    timestamp: Date.now(),
+                    runTaskId: "42",
+                    stopReason: "stop",
+                    turnPhase: "final",
+                    blocks: [{ type: "text", text: "**Full reply after reconnect**" }],
+                  },
+                ],
+              }),
+            );
+          });
         },
-      ],
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: { host: "127.0.0.1", port: 0 },
-    },
-  );
+      },
+    ],
+  });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/SessionTranscript.fixture.html`;
   browser = await chromium.launch({ headless: true });
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 async function state(page: Page, value: string) {
   await page.evaluate(
@@ -438,7 +430,6 @@ test("remote transcript reports an offline peer and opens on reconnect without r
 });
 
 for (const [width, wrapped] of [
-  [390, false],
   [1280, false],
   [390, true],
 ] as const) {

@@ -27,7 +27,7 @@ export default async function setup(project: TestProject) {
         emptyOutDir: false,
         minify: false,
         reportCompressedSize: false,
-        rollupOptions: { input: globSync("src/client/components/*.fixture.html") },
+        rollupOptions: { input: globSync("src/client/{components,lib}/*.fixture.html") },
       },
     });
     project.provide("browserFixtures", outDir);

@@ -1,11 +1,10 @@
 // @vitest-environment node
-import path from "node:path";
 import { WebSocketServer } from "ws";
 import { RpcChannel } from "@/shared/rpc";
 import { chromium, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 
 let chrome: Browser;
 let server: ViteDevServer;
@@ -18,67 +17,62 @@ const requests: { operation: string; input: unknown }[] = [];
 const channels = new Set<RpcChannel>();
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer(
-    "src/client/lib/SessionConnection.fixture.html",
-    {
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: { host: "127.0.0.1", port: 0 },
-      plugins: [
-        {
-          name: "wake-events",
-          configureServer(server) {
-            sockets = new WebSocketServer({ noServer: true });
-            server.httpServer!.on("upgrade", (request, socket, head) => {
-              if (request.url !== "/api/socket") return;
-              upgrades++;
-              const delay = delayUpgrade;
-              delayUpgrade = 0;
-              setTimeout(() => {
-                if (socket.destroyed) return;
-                sockets.handleUpgrade(request, socket, head, (websocket) => {
-                  const channel = new RpcChannel(websocket, {
-                    handle: async (operation, input, context) => {
-                      requests.push({ operation, input });
-                      // Leave the first logical stream waiting for headers during recovery.
-                      if (stall) {
-                        stall = false;
-                        return new Promise<never>((_, reject) => {
-                          context.signal.addEventListener(
-                            "abort",
-                            () => reject(context.signal.reason),
-                            { once: true },
+  server = await createBrowserFixtureServer({
+    plugins: [
+      {
+        name: "wake-events",
+        configureServer(server) {
+          sockets = new WebSocketServer({ noServer: true });
+          server.httpServer!.on("upgrade", (request, socket, head) => {
+            if (request.url !== "/api/socket") return;
+            upgrades++;
+            const delay = delayUpgrade;
+            delayUpgrade = 0;
+            setTimeout(() => {
+              if (socket.destroyed) return;
+              sockets.handleUpgrade(request, socket, head, (websocket) => {
+                const channel = new RpcChannel(websocket, {
+                  handle: async (operation, input, context) => {
+                    requests.push({ operation, input });
+                    // Leave the first logical stream waiting for headers during recovery.
+                    if (stall) {
+                      stall = false;
+                      return new Promise<never>((_, reject) => {
+                        context.signal.addEventListener(
+                          "abort",
+                          () => reject(context.signal.reason),
+                          { once: true },
+                        );
+                      });
+                    }
+                    let timer: ReturnType<typeof setInterval>;
+                    return {
+                      value: null,
+                      events: new ReadableStream<unknown>({
+                        start(controller) {
+                          controller.enqueue({ cursor: "2" });
+                          timer = setInterval(
+                            () => controller.enqueue({ type: "heartbeat" }),
+                            1000,
                           );
-                        });
-                      }
-                      let timer: ReturnType<typeof setInterval>;
-                      return {
-                        value: null,
-                        events: new ReadableStream<unknown>({
-                          start(controller) {
-                            controller.enqueue({ cursor: "2" });
-                            timer = setInterval(
-                              () => controller.enqueue({ type: "heartbeat" }),
-                              1000,
-                            );
-                          },
-                          cancel() {
-                            clearInterval(timer);
-                          },
-                        }),
-                      };
-                    },
-                  });
-                  channels.add(channel);
-                  void channel.closed.then(() => channels.delete(channel));
+                        },
+                        cancel() {
+                          clearInterval(timer);
+                        },
+                      }),
+                    };
+                  },
                 });
-              }, delay);
-            });
-          },
+                channels.add(channel);
+                void channel.closed.then(() => channels.delete(channel));
+              });
+            }, delay);
+          });
         },
-      ],
-    },
-    { socket: false },
-  );
+      },
+    ],
+    socket: false,
+  });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/lib/SessionConnection.fixture.html`;
   chrome = await chromium.launch({ headless: true });
@@ -88,7 +82,7 @@ afterAll(async () => {
   await chrome?.close();
   for (const channel of channels) channel.close();
   sockets?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 test("Chromium allows a WebSocket upgrade to finish after the session watchdog ticks", async () => {

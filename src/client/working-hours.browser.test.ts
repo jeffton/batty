@@ -7,13 +7,13 @@ import { fixtureOperation } from "./test/socket-fixture";
 import type { WellbeingCommand, WellbeingStatus } from "../shared/wellbeing";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "./test/browser-fixture";
+import { createDevBrowserServer } from "./test/browser-fixture";
 
 let server: ViteDevServer;
 let browser: Browser;
 let url: string;
 beforeAll(async () => {
-  server = await createBrowserFixtureServer("index.html", {
+  server = await createDevBrowserServer("index.html", {
     plugins: [vue(), battyIcons()],
     define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
     resolve: { alias: { "@": path.resolve("src") } },
@@ -27,7 +27,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 async function expectLandscapeRestFits(page: Page, screen: string) {
@@ -142,12 +142,15 @@ for (const [name, viewport] of [
         name === "mobile" ? "amber-top-hat" : "neutral-none",
       );
       expect(await wakeFrame(page, 0)).toEqual({ eyes: [0, 0], z: [1, 1, 1], opacity: 1 });
-      await page.screenshot({ path: `/var/tmp/batty-working-hours-${name}.png` });
+      if (process.env.BATTY_UI_SCREENSHOTS === "1")
+        await page.screenshot({ path: `/var/tmp/batty-working-hours-${name}.png` });
       await page.emulateMedia({ colorScheme: "dark" });
-      await page.screenshot({ path: `/var/tmp/batty-working-hours-${name}-dark.png` });
+      if (process.env.BATTY_UI_SCREENSHOTS === "1")
+        await page.screenshot({ path: `/var/tmp/batty-working-hours-${name}-dark.png` });
       if (name === "desktop") {
         await wake.hover();
-        await page.screenshot({ path: "/var/tmp/batty-working-hours-desktop-dark-hover.png" });
+        if (process.env.BATTY_UI_SCREENSHOTS === "1")
+          await page.screenshot({ path: "/var/tmp/batty-working-hours-desktop-dark-hover.png" });
         await wake.dblclick();
       } else {
         await wake.tap();

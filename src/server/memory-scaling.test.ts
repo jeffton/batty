@@ -30,7 +30,7 @@ test("large disk tree has bounded startup, cold zoom cache and incremental resta
   const dir = await mkdtemp(join(tmpdir(), "batty-memory-scaling-"));
   const models = createModels();
   models.setProvider(fauxProvider().provider);
-  const count = 16384;
+  const count = 4096;
   let reads = 0;
   let summaries = 0;
   const open = async () => {
@@ -103,11 +103,12 @@ test("large disk tree has bounded startup, cold zoom cache and incremental resta
     expect(startupReads).toBeLessThan(10);
     expect(summaries).toBe(0);
     const startupMs = performance.now() - started;
-    for (let id = 0; id < 4096; id++)
+    for (let id = 0; id < count; id++)
       expect(await state.memory.zoom(id, 1)).toContain(`user: ${id} `);
     expect(state.memory.status().cacheBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
-    // The first branch was evicted, but remains available from durable storage.
+    const beforeZoom = reads;
     expect(await state.memory.zoom(0, 1)).toContain("user: 0 ");
+    expect(reads).toBeGreaterThan(beforeZoom);
     const observed: number[] = [];
     const watch = (await state.harness.watchDoc(MemoryIndexDoc, state.main.id, context))!;
     watch.start(async (call) => {

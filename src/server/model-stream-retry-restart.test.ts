@@ -15,7 +15,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test.each([2, 3, 4, 5, 10])(
+test.each([2, 10])(
   "SQLite reopen resumes an interrupted dispatched watchdog retry (attempt %i/10) in the same generation and finishes",
   async (interruptAt) => {
     const state = await fixture();

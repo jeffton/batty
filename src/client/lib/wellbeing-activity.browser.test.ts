@@ -1,14 +1,10 @@
 // @vitest-environment node
-import path from "node:path";
 import { chromium } from "patchright";
 import { expect, test } from "vite-plus/test";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 
 test("trusted interactions count, but programmatic events, scrolling and nudge controls do not", async () => {
-  const server = await createBrowserFixtureServer("src/client/lib/WellbeingActivity.fixture.html", {
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0 },
-  });
+  const server = await createBrowserFixtureServer();
   await server.listen();
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -55,6 +51,6 @@ test("trusted interactions count, but programmatic events, scrolling and nudge c
     expect(await count()).toBe(2);
   } finally {
     await browser.close();
-    await closeBrowserFixtureServer(server);
+    await server.close();
   }
 });

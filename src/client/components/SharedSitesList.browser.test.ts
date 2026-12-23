@@ -4,7 +4,6 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import fastify from "fastify";
-import vue from "@vitejs/plugin-vue";
 import { chromium } from "patchright";
 import { expect, test } from "vite-plus/test";
 import type { AppConfig } from "@/server/config";
@@ -18,7 +17,7 @@ import {
 import { createSite, getSite, setSitePublic } from "@/server/sites";
 import { registerSiteRoutes } from "@/server/routes/sites";
 import { registerSiteFunction } from "@/server/site-functions";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 
 test("sandboxed nested site previews call functions and reject stale-document results", async () => {
   const baseUrl = "/nested/app";
@@ -59,30 +58,24 @@ test("sandboxed nested site previews call functions and reject stale-document re
   });
   const backendUrl = await backend.listen({ host: "127.0.0.1", port: 0 });
   const fixture = "src/client/components/SharedSitesList.fixture.html";
-  const server = await createBrowserFixtureServer(fixture, {
-    plugins: [vue()],
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: {
-      host: "127.0.0.1",
-      port: 0,
-      proxy: {
-        [`${prefix}/site-runtime.js`]: {
-          target: backendUrl,
-          rewrite: (url) => url.slice(prefix.length),
-        },
-        [`${prefix}/api/sites`]: {
-          target: backendUrl,
-          rewrite: (url) => url.slice(prefix.length),
-        },
-        [`${prefix}/sites`]: { target: backendUrl, rewrite: (url) => url.slice(prefix.length) },
-        [`${prefix}/site-preview`]: {
-          target: backendUrl,
-          rewrite: (url) => url.slice(prefix.length),
-        },
-        [`${prefix}/site-popover`]: {
-          target: backendUrl,
-          rewrite: (url) => url.slice(prefix.length),
-        },
+  const server = await createBrowserFixtureServer({
+    proxy: {
+      [`${prefix}/site-runtime.js`]: {
+        target: backendUrl,
+        rewrite: (url) => url.slice(prefix.length),
+      },
+      [`${prefix}/api/sites`]: {
+        target: backendUrl,
+        rewrite: (url) => url.slice(prefix.length),
+      },
+      [`${prefix}/sites`]: { target: backendUrl, rewrite: (url) => url.slice(prefix.length) },
+      [`${prefix}/site-preview`]: {
+        target: backendUrl,
+        rewrite: (url) => url.slice(prefix.length),
+      },
+      [`${prefix}/site-popover`]: {
+        target: backendUrl,
+        rewrite: (url) => url.slice(prefix.length),
       },
     },
   });
@@ -268,7 +261,7 @@ test("sandboxed nested site previews call functions and reject stale-document re
     }
   } finally {
     await browser.close();
-    await closeBrowserFixtureServer(server);
+    await server.close();
     await backend.close();
     await fs.rm(sitesDir, { recursive: true, force: true });
   }

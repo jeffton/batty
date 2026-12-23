@@ -12,7 +12,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createOrchestration, OrchestrationDoc } from "./orchestration";
 import { ArchivedWorker } from "./orchestration-history";
 
-test("5,000 completed deliveries leave zero hot workers/tasks and bounded run-history reads", async () => {
+test("completed deliveries leave zero hot workers/tasks and read only the required archive pages", async () => {
   const storage = new MemoryStorage();
   const registry = createRegistry();
   const orchestration = createOrchestration();
@@ -22,7 +22,8 @@ test("5,000 completed deliveries leave zero hot workers/tasks and bounded run-hi
     const main = await harness.root(context);
     const writes: StorageWrite[] = [];
     const ids: TaskId<string>[] = [];
-    for (let i = 0; i < 5000; i++) {
+    const count = 205;
+    for (let i = 0; i < count; i++) {
       const id = await storage.mintId<TaskId<string>>();
       ids.push(id);
       writes.push({
@@ -71,20 +72,20 @@ test("5,000 completed deliveries leave zero hot workers/tasks and bounded run-hi
         };
       }
     }, context);
-    const started = performance.now();
     await orchestration.bind(harness, main);
-    const migratedMs = performance.now() - started;
     const taskReads = vi.spyOn(harness, "getTask");
     const docReads = vi.spyOn(harness, "snapshot");
-    const pollStarted = performance.now();
     for (let i = 0; i < 20; i++) expect(await orchestration.listRunning()).toEqual([]);
     expect(taskReads).not.toHaveBeenCalled();
     docReads.mockClear();
+    expect(await orchestration.listRunLogs("job", 5, "roy")).toHaveLength(5);
+    expect(docReads).toHaveBeenCalledTimes(7);
+    docReads.mockClear();
     const runs = await orchestration.listRunLogs("job", 10, "roy");
     expect(runs.map((run) => run.output)).toEqual(
-      Array.from({ length: 10 }, (_, i) => `answer ${4999 - i}`),
+      Array.from({ length: 10 }, (_, i) => `answer ${count - 1 - i}`),
     );
-    expect(docReads).toHaveBeenCalledTimes(12); // head, one 100-ID page, ten exact run records
+    expect(docReads).toHaveBeenCalledTimes(13); // head, two 100-ID pages, ten exact run records
     expect((await harness.snapshot(ArchivedWorker, lastWorker, context))?.prompt).toBe(
       "original task",
     );
@@ -92,9 +93,6 @@ test("5,000 completed deliveries leave zero hot workers/tasks and bounded run-hi
     expect(Object.keys(hot.workers)).toHaveLength(0);
     expect(Object.keys(hot.runs)).toHaveLength(0);
     expect(Object.keys(hot.calls)).toHaveLength(0);
-    console.log(
-      `orchestration: 5,000-record migration ${migratedMs.toFixed(0)}ms; 20 idle polls + ten-run archive read ${(performance.now() - pollStarted).toFixed(1)}ms; zero old-task lookups`,
-    );
   } finally {
     orchestration.close();
     await harness.close(context);

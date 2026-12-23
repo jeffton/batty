@@ -1,9 +1,7 @@
 // @vitest-environment node
-import path from "node:path";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser } from "patchright";
 import type { ViteDevServer } from "vite";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 let server: ViteDevServer;
@@ -11,14 +9,7 @@ let browser: Browser;
 let url: string;
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer(
-    "src/client/components/ComposerQueuedPrompts.fixture.html",
-    {
-      plugins: [vue()],
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: { host: "127.0.0.1", port: 0 },
-    },
-  );
+  server = await createBrowserFixtureServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/ComposerQueuedPrompts.fixture.html`;
   browser = await chromium.launch({ headless: true });
@@ -26,7 +17,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 for (const { width, colorScheme } of [{ width: 390, colorScheme: "light" as const }]) {

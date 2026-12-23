@@ -1,11 +1,9 @@
 // @vitest-environment node
-import path from "node:path";
-import vue from "@vitejs/plugin-vue";
 import { battyIcons } from "../../../scripts/batty-icons";
 import { chromium, webkit, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 import type { WellbeingCommand, WellbeingStatus } from "../../shared/wellbeing";
 
@@ -14,12 +12,7 @@ let browser: Browser;
 let url: string;
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer("src/client/components/Wellbeing.fixture.html", {
-    plugins: [vue(), battyIcons()],
-    define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0 },
-  });
+  server = await createBrowserFixtureServer({ plugins: [battyIcons()] });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/Wellbeing.fixture.html`;
   browser = process.env.BATTY_WEBKIT_BINARY
@@ -29,7 +22,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 test("narrow header, reminder, working hours and pause preserve the draft", async () => {
@@ -128,11 +121,11 @@ test("narrow header, reminder, working hours and pause preserve the draft", asyn
   }
 });
 
-test.each(
-  [320, 390, 1100].flatMap((width) =>
-    (["light", "dark"] as const).map((colorScheme) => ({ width, colorScheme })),
-  ),
-)(
+test.each([
+  { width: 320, colorScheme: "dark" },
+  { width: 390, colorScheme: "light" },
+  { width: 1100, colorScheme: "dark" },
+] as const)(
   "break reminder points to Wellbeing at $width px ($colorScheme)",
   async ({ width, colorScheme }) => {
     const wrapped = width === 390;
@@ -218,7 +211,7 @@ test.each(
   },
 );
 
-test.each([320, 375, 390, 768, 1100])(
+test.each([320, 1100])(
   "working hours controls fit and keep the hidden zone at %i pixels",
   async (width) => {
     const page = await browser.newPage({

@@ -10,7 +10,7 @@
     "build": "vp build && vp pack",
     "start": "node dist/server/main.mjs /var/lib/batty2",
     "test": "node scripts/test.mjs",
-    "test:unit": "node scripts/test.mjs --project server --project server-mocked --project client",
+    "test:unit": "node scripts/test.mjs --project server --project server-mocked --project client --project client-native",
     "test:browser": "node scripts/test.mjs --project browser",
     "test:all": "node scripts/test.mjs",
     "typecheck": "vue-tsc --noEmit",

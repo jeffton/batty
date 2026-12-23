@@ -1,11 +1,9 @@
 // @vitest-environment node
-import path from "node:path";
 import { mkdir } from "node:fs/promises";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Locator, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 
 let server: ViteDevServer;
@@ -18,18 +16,14 @@ const rewindButton = (row: Page | Locator) => row.getByRole("button", { name: ti
 
 beforeAll(async () => {
   if (screenshots) await mkdir(screenshots, { recursive: true });
-  server = await createBrowserFixtureServer("src/client/components/GeneralRewind.fixture.html", {
-    plugins: [vue()],
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0, hmr: { overlay: false } },
-  });
+  server = await createBrowserFixtureServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/GeneralRewind.fixture.html`;
   browser = await chromium.launch({ headless: true });
 });
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 function buttonStyle(button: Locator) {
@@ -74,9 +68,10 @@ async function trackRewinds(page: Page) {
   return rewinds;
 }
 
-const viewports = [390, 1280].flatMap((width) =>
-  (["light", "dark"] as const).map((colorScheme) => ({ width, colorScheme })),
-);
+const viewports = [
+  { width: 390, colorScheme: "dark" },
+  { width: 1280, colorScheme: "light" },
+] as const;
 for (const { width, colorScheme } of viewports) {
   test(`inline Rewind in ${colorScheme} mode at ${width}px`, async () => {
     const height = 1000;

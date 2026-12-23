@@ -1,13 +1,11 @@
 // @vitest-environment node
-import path from "node:path";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Page } from "patchright";
 import sharp from "sharp";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import type { SiteDescriptor } from "@/shared/types";
 import { RpcError } from "@/shared/rpc";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { fixtureOperation } from "../test/socket-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 
@@ -35,12 +33,7 @@ let browser: Browser;
 let url: string;
 
 beforeAll(async () => {
-  server = await createBrowserFixtureServer(fixture, {
-    plugins: [vue()],
-    define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0 },
-  });
+  server = await createBrowserFixtureServer();
   await server.listen();
   url = server.resolvedUrls!.local[0]! + fixture;
   browser = await chromium.launch({ headless: true });
@@ -48,7 +41,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 async function siteFixture(page: Page, initialSites: SiteDescriptor[], initialRecent: string[]) {

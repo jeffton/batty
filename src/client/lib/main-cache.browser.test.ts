@@ -1,8 +1,7 @@
 // @vitest-environment node
-import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 let browser: Browser;
@@ -16,17 +15,14 @@ async function fixture() {
   return page;
 }
 beforeAll(async () => {
-  server = await createBrowserFixtureServer("src/client/lib/MainCache.fixture.html", {
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0 },
-  });
+  server = await createBrowserFixtureServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/lib/MainCache.fixture.html`;
   browser = await chromium.launch({ headless: true });
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 test("native cache upserts IDs, rejects stale state, isolates users/workers and expires", async () => {
@@ -475,7 +471,8 @@ test("Chromium failed save joins the read abort and releases the poisoned connec
   expect(result.opens).toBe(1);
   expect(result.revision).toBe(3);
   expect(result.error.name).toBe("UnknownError");
-  expect(result.error.stack).toContain("main-cache.ts");
+  expect(result.error.message).toContain("without an in-progress transaction");
+  expect(result.error.stack).toMatch(/at readMetadata \(.+\.js:\d+:\d+\)/);
   await page.close();
 });
 

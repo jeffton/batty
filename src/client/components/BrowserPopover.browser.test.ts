@@ -12,10 +12,9 @@ import fastify from "fastify";
 import { BrowserService, workspaceBrowserKey } from "@/server/browser-service";
 import { registerCloudBrowserLauncher } from "@/server/cloud-browser-launcher";
 import { registerCloudBrowserRoutes } from "@/server/routes/cloud-browser";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Page } from "patchright";
 import type { ViteDevServer } from "vite";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
@@ -90,19 +89,12 @@ beforeAll(async () => {
   const port = (reservation.address() as net.AddressInfo).port;
   await new Promise<void>((resolve) => reservation.close(() => resolve()));
   backendUrl = `http://127.0.0.1:${port}`;
-  server = await createBrowserFixtureServer("src/client/components/BrowserPopover.fixture.html", {
-    plugins: [vue()],
-    define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: {
-      host: "127.0.0.1",
-      port: 0,
-      proxy: {
-        "/api/cloud-browser": {
-          target: backendUrl,
-          ws: true,
-          rewrite: (requestPath) => requestPath.replace("/opaque/", `/${attachedBrowserId}/`),
-        },
+  server = await createBrowserFixtureServer({
+    proxy: {
+      "/api/cloud-browser": {
+        target: backendUrl,
+        ws: true,
+        rewrite: (requestPath) => requestPath.replace("/opaque/", `/${attachedBrowserId}/`),
       },
     },
   });
@@ -138,7 +130,7 @@ afterAll(async () => {
   await service?.closeSession(workspaceBrowserKey("integration"));
   await service?.dispose();
   await backend.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
   if (root) await removeTestBrowserRoot(root);
 });
 

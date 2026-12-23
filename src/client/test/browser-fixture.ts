@@ -1,25 +1,36 @@
 import { attachFixtureSocket } from "./socket-fixture";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { createServer, type InlineConfig, type ViteDevServer } from "vite";
+import { createServer, type InlineConfig, type ServerOptions } from "vite";
 
 export async function createBrowserFixtureServer(
-  fixture: string,
-  config: InlineConfig,
-  options: { socket?: boolean } = {},
+  options: {
+    plugins?: InlineConfig["plugins"];
+    proxy?: ServerOptions["proxy"];
+    socket?: boolean;
+  } = {},
 ) {
-  if (process.env.VITEST && fixture.startsWith("src/client/components/")) {
-    const { inject } = await import("vite-plus/test");
-    const server = await createServer({
-      ...config,
-      configFile: false,
-      publicDir: inject("browserFixtures"),
-      optimizeDeps: { noDiscovery: true },
-      server: { ...config.server, watch: null, hmr: false },
-    });
-    if (options.socket !== false) attachFixtureSocket(server);
-    return server;
-  }
+  const { inject } = await import("vite-plus/test");
+  const server = await createServer({
+    configFile: false,
+    appType: "custom",
+    plugins: options.plugins,
+    publicDir: inject("browserFixtures"),
+    optimizeDeps: { noDiscovery: true },
+    server: {
+      host: "127.0.0.1",
+      port: 0,
+      proxy: options.proxy,
+      watch: null,
+      hmr: false,
+      preTransformRequests: false,
+    },
+  });
+  if (options.socket !== false) attachFixtureSocket(server);
+  return server;
+}
+
+export async function createDevBrowserServer(fixture: string, config: InlineConfig) {
   // Keep Vite's dependency cache between runs, with one namespace per fixture.
   // Vite invalidates it when dependencies or optimizer configuration change.
   const cacheDir = path.resolve(
@@ -39,10 +50,6 @@ export async function createBrowserFixtureServer(
       include: ["@pierre/diffs", "@pierre/trees"],
     },
   });
-  if (options.socket !== false) attachFixtureSocket(server);
+  attachFixtureSocket(server);
   return server;
-}
-
-export async function closeBrowserFixtureServer(server: ViteDevServer) {
-  await server.close();
 }

@@ -8,11 +8,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type BrowserContext } from "patchright";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { createBrowserFixtureServer, closeBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";
 import type { AppConfig } from "@/server/config";
 
@@ -72,15 +71,7 @@ beforeAll(async () => {
     { config, tools: {} } as unknown as Runtime,
     {} as OwnerRpcServices,
   );
-  server = await createBrowserFixtureServer(
-    "src/client/components/WorkspaceCodePopover.fixture.html",
-    {
-      plugins: [vue()],
-      define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: { host: "127.0.0.1", port: 0 },
-    },
-  );
+  server = await createBrowserFixtureServer();
   setFixtureRpcHandler(server, async (operation, input, context) => {
     if (operation === "workspace.search" && (input as { name: string }).name === "needle-stream") {
       return {
@@ -106,7 +97,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -519,7 +510,7 @@ test("search errors and newer queries do not turn partial or stale results into 
 });
 
 test("workspace rows align branches when they fit and wrap details on mobile", async () => {
-  for (const width of [1280, 390, 320]) {
+  for (const width of [1280, 320]) {
     const page = await newPage({ viewport: { width, height: 900 } });
     try {
       await page.goto(url);

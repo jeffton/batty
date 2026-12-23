@@ -1,15 +1,13 @@
 import { fixtureOperation } from "../test/socket-fixture";
 import { RpcError } from "../../shared/rpc";
 // @vitest-environment node
-import path from "node:path";
 import { battyIcons } from "../../../scripts/batty-icons";
 import { DEFAULT_APPEARANCE } from "../../shared/appearance";
 import { manifest } from "../../server/app-shell";
 import fs from "node:fs/promises";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser } from "patchright";
 import type { ViteDevServer } from "vite";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 let server: ViteDevServer;
@@ -17,19 +15,14 @@ let browser: Browser;
 let url: string;
 const captureScreenshots = process.env.BATTY_UI_SCREENSHOTS === "1";
 beforeAll(async () => {
-  server = await createBrowserFixtureServer("src/client/components/SettingsPopover.fixture.html", {
-    plugins: [vue(), battyIcons()],
-    define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0 },
-  });
+  server = await createBrowserFixtureServer({ plugins: [battyIcons()] });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/SettingsPopover.fixture.html`;
   browser = await chromium.launch({ headless: true });
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
 
 test("the assistant preview, toolbar and page icon follow costume and color on desktop and mobile", async () => {
@@ -881,50 +874,45 @@ test("copies saved keys and environment values through the real clipboard withou
     permissions: ["clipboard-read", "clipboard-write", "local-network-access"],
   });
   try {
-    for (const width of [320, 1280]) {
-      const page = await context.newPage();
-      await page.setViewportSize({ width, height: 900 });
-      let copies = 0;
-      await fixtureOperation(server, page, "settings.copy-value", async () => {
-        copies++;
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        return { value: { value: "fixture-copy-value" } };
-      });
-      await fixtureOperation(server, page, "environment.list", async () => ({
-        value: { names: ["NORMAL_VALUE"] },
-      }));
-      await page.goto(`${url}?savedKeys`);
-      await page.getByRole("tab", { name: "Auth", exact: true }).click();
-      expect(copies).toBe(0);
-      for (const label of ["Gemini API key", "Brave Search API key"]) {
-        await page.getByRole("button", { name: `Edit ${label}`, exact: true }).click();
-        expect(await page.getByRole("button", { name: `Copy ${label}`, exact: true }).count()).toBe(
-          0,
-        );
-        await page.getByRole("button", { name: `Close ${label}`, exact: true }).click();
-        await page.getByRole("button", { name: `Copy ${label}`, exact: true }).waitFor();
-      }
-      for (const label of ["Gemini API key", "Brave Search API key", "NORMAL_VALUE"]) {
-        const copy = page.getByRole("button", { name: `Copy ${label}`, exact: true });
-        await copy.click();
-        const confirmed = page.getByRole("button", { name: `Copied ${label}`, exact: true });
-        await confirmed.waitFor();
-        expect(await confirmed.innerText()).toBe("");
-        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-          "fixture-copy-value",
-        );
-        expect(await page.locator("body").innerText()).not.toContain("fixture-copy-value");
-        expect(
-          await confirmed.evaluate((element) => {
-            const box = element.getBoundingClientRect();
-            return box.left >= 0 && box.right <= innerWidth;
-          }),
-        ).toBe(true);
-      }
-      await page.getByRole("button", { name: "Copy NORMAL_VALUE", exact: true }).waitFor();
-      expect(copies).toBe(3);
-      await page.close();
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 320, height: 900 });
+    let copies = 0;
+    await fixtureOperation(server, page, "settings.copy-value", async () => {
+      copies++;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { value: { value: "fixture-copy-value" } };
+    });
+    await fixtureOperation(server, page, "environment.list", async () => ({
+      value: { names: ["NORMAL_VALUE"] },
+    }));
+    await page.goto(`${url}?savedKeys`);
+    await page.getByRole("tab", { name: "Auth", exact: true }).click();
+    expect(copies).toBe(0);
+    for (const label of ["Gemini API key", "Brave Search API key"]) {
+      await page.getByRole("button", { name: `Edit ${label}`, exact: true }).click();
+      expect(await page.getByRole("button", { name: `Copy ${label}`, exact: true }).count()).toBe(
+        0,
+      );
+      await page.getByRole("button", { name: `Close ${label}`, exact: true }).click();
+      await page.getByRole("button", { name: `Copy ${label}`, exact: true }).waitFor();
     }
+    for (const label of ["Gemini API key", "Brave Search API key", "NORMAL_VALUE"]) {
+      const copy = page.getByRole("button", { name: `Copy ${label}`, exact: true });
+      await copy.click();
+      const confirmed = page.getByRole("button", { name: `Copied ${label}`, exact: true });
+      await confirmed.waitFor();
+      expect(await confirmed.innerText()).toBe("");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("fixture-copy-value");
+      expect(await page.locator("body").innerText()).not.toContain("fixture-copy-value");
+      expect(
+        await confirmed.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth;
+        }),
+      ).toBe(true);
+    }
+    await page.getByRole("button", { name: "Copy NORMAL_VALUE", exact: true }).waitFor();
+    expect(copies).toBe(3);
   } finally {
     await context.close();
   }

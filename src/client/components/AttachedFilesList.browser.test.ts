@@ -1,13 +1,11 @@
 // @vitest-environment node
 import { buffer } from "node:stream/consumers";
-import path from "node:path";
 import fastify from "fastify";
-import vue from "@vitejs/plugin-vue";
 import { chromium } from "patchright";
 import type { Browser } from "playwright-core";
 import sharp from "sharp";
 import { expect, test } from "vite-plus/test";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 
 test("chromium: attachment popover zooms without navigation and downloads authenticated bytes", async () => {
   const original = await sharp({
@@ -34,14 +32,7 @@ test("chromium: attachment popover zooms without navigation and downloads authen
     return reply.type("image/jpeg").send(original);
   });
   const target = await backend.listen({ host: "127.0.0.1", port: 0 });
-  const server = await createBrowserFixtureServer(
-    "src/client/components/AttachedFilesList.fixture.html",
-    {
-      plugins: [vue()],
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target } } },
-    },
-  );
+  const server = await createBrowserFixtureServer({ proxy: { "/api": { target } } });
   await server.listen();
   const origin = server.resolvedUrls!.local[0]!;
   const browser = (await chromium.launch({ headless: true })) as unknown as Browser;
@@ -147,7 +138,7 @@ test("chromium: attachment popover zooms without navigation and downloads authen
     expect(context.pages()).toHaveLength(1);
   } finally {
     await browser.close();
-    await closeBrowserFixtureServer(server);
+    await server.close();
     await backend.close();
   }
 }, 30_000);
@@ -159,11 +150,7 @@ test.each([
   "chromium: text in user, assistant and worker attachments previews and downloads on $name",
   async ({ width, height, touch }) => {
     const fixture = "src/client/components/TextAttachmentMessages.fixture.html";
-    const server = await createBrowserFixtureServer(fixture, {
-      plugins: [vue()],
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: { host: "127.0.0.1", port: 0 },
-    });
+    const server = await createBrowserFixtureServer();
     await server.listen();
     const origin = server.resolvedUrls!.local[0]!;
     const browser = await chromium.launch({ headless: true });
@@ -290,7 +277,7 @@ test.each([
       expect(page.url()).toBe(origin + fixture);
     } finally {
       await browser.close();
-      await closeBrowserFixtureServer(server);
+      await server.close();
     }
   },
   30_000,

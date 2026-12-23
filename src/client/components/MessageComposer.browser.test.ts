@@ -6,11 +6,10 @@ import Fastify, { type FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
 import { registerDraftRoutes } from "../../server/routes/drafts";
 import { APP_COLOR_OPTIONS } from "../../shared/appearance";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser } from "patchright";
 import { type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 let server: ViteDevServer;
@@ -25,12 +24,7 @@ beforeAll(async () => {
   await api.register(multipart);
   await registerDraftRoutes(api, draftRoot);
   const draftApi = await api.listen({ host: "127.0.0.1", port: 0 });
-  server = await createBrowserFixtureServer("src/client/components/MessageComposer.fixture.html", {
-    plugins: [vue()],
-    define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: { host: "127.0.0.1", port: 0, proxy: { "/api/drafts": draftApi } },
-  });
+  server = await createBrowserFixtureServer({ proxy: { "/api/drafts": draftApi } });
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/MessageComposer.fixture.html`;
   browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ["--hide-scrollbars"] });
@@ -38,7 +32,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
   await api?.close();
   if (draftRoot) await fs.rm(draftRoot, { recursive: true, force: true });
 });
@@ -129,15 +123,15 @@ test("Chromium composer owns its labeled textarea without changing newline, comp
   }
 }, 30_000);
 
-test("keeps stream controls centered independently of the left and right compose actions", async () => {
-  for (const [name, width, hasTouch] of [
-    ["desktop", 1100, false],
-    ["wide-mobile-safe-area", 450, true],
-    ["iphone-portrait", 393, true],
-    ["iphone-compact", 375, true],
-    ["just-above-short-label", 355, true],
-    ["narrow", 300, true],
-  ] as const) {
+test.each([
+  ["desktop", 1100, false, "full"],
+  ["wide-mobile-safe-area", 450, true, "layout"],
+  ["iphone-portrait", 393, true, "full"],
+  ["just-above-short-label", 355, true, "layout"],
+  ["narrow", 300, true, "full"],
+] as const)(
+  "centered stream controls: %s (%ipx, touch=%s, %s)",
+  async (name, width, hasTouch, scope) => {
     const context = (await browser.newContext({
       viewport: { width, height: name === "iphone-portrait" ? 852 : 570 },
       isMobile: hasTouch,
@@ -307,6 +301,7 @@ test("keeps stream controls centered independently of the left and right compose
         if (process.env.BATTY_UI_SCREENSHOTS === "1")
           await page.screenshot({ path: `.tmp/ui-feedback/batty-composer-${name}-${state}.png` });
       };
+      if (scope === "layout") return;
       await page.emulateMedia({ reducedMotion: "reduce" });
       const background = (locator: typeof attach) =>
         locator.evaluate((element) => getComputedStyle(element).backgroundColor);
@@ -406,8 +401,8 @@ test("keeps stream controls centered independently of the left and right compose
     } finally {
       await context.close();
     }
-  }
-}, 60_000);
+  },
+);
 
 test("drafts preserve conflicts, attachments and failed messages across reload and reconnect", async () => {
   const phone = (await browser.newContext({

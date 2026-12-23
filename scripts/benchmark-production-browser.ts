@@ -8,10 +8,7 @@ import vue from "@vitejs/plugin-vue";
 import { chromium } from "patchright";
 import { BrowserService } from "../src/server/browser-service";
 import { registerCloudBrowserRoutes } from "../src/server/routes/cloud-browser";
-import {
-  closeBrowserFixtureServer,
-  createBrowserFixtureServer,
-} from "../src/client/test/browser-fixture";
+import { createDevBrowserServer } from "../src/client/test/browser-fixture";
 
 // Run unchanged in the current checkout and an isolated historical JPEG worktree.
 // No codec switch, capture adapter, production profile or public listener is used.
@@ -102,26 +99,23 @@ try {
     );
   });
   let id = "";
-  const server = await createBrowserFixtureServer(
-    "src/client/components/BrowserPopover.fixture.html",
-    {
-      plugins: [vue()],
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: {
-        host: "127.0.0.1",
-        port: 0,
-        fs: { allow: [process.cwd(), await fs.realpath("node_modules")] },
-        proxy: {
-          "/api/cloud-browser": {
-            target: `http://127.0.0.1:${(relay.address() as net.AddressInfo).port}`,
-            ws: true,
-            rewrite: (p) => p.replace("/opaque/", `/${id}/`),
-          },
+  const server = await createDevBrowserServer("src/client/components/BrowserPopover.fixture.html", {
+    plugins: [vue()],
+    resolve: { alias: { "@": path.resolve("src") } },
+    server: {
+      host: "127.0.0.1",
+      port: 0,
+      fs: { allow: [process.cwd(), await fs.realpath("node_modules")] },
+      proxy: {
+        "/api/cloud-browser": {
+          target: `http://127.0.0.1:${(relay.address() as net.AddressInfo).port}`,
+          ws: true,
+          rewrite: (p) => p.replace("/opaque/", `/${id}/`),
         },
       },
     },
-  );
-  cleanups.push(() => closeBrowserFixtureServer(server));
+  });
+  cleanups.push(() => server.close());
   await server.listen();
   const closeStreams = await registerCloudBrowserRoutes(
     backend,

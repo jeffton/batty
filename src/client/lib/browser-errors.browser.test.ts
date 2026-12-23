@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import fastify from "fastify";
 import { chromium } from "patchright";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 import { expect, test } from "vite-plus/test";
 import { createBrowserErrorReporter } from "@/server/browser-errors";
 import { createOwnerRpcHandler, type OwnerRpcServices } from "@/server/owner-rpc";
@@ -25,13 +25,8 @@ test("browser rejection and caught upload failure reach authenticated server wit
   backend.get("/api/bootstrap", async (request) => ({ authenticated: request.auth }));
   await backend.listen({ host: "127.0.0.1", port: 0 });
   const address = backend.server.address() as { port: number };
-  const server = await createBrowserFixtureServer("src/client/lib/BrowserErrors.fixture.html", {
-    resolve: { alias: { "@": path.resolve("src") } },
-    server: {
-      host: "127.0.0.1",
-      port: 0,
-      proxy: { "/api": { target: `http://127.0.0.1:${address.port}`, changeOrigin: false } },
-    },
+  const server = await createBrowserFixtureServer({
+    proxy: { "/api": { target: `http://127.0.0.1:${address.port}`, changeOrigin: false } },
   });
   setFixtureRpcHandler(
     server,
@@ -141,7 +136,7 @@ test("browser rejection and caught upload failure reach authenticated server wit
     expect(reports.every((r: any) => /^[a-f0-9-]{36}$/.test(r.correlationId))).toBe(true);
   } finally {
     await browser.close();
-    await closeBrowserFixtureServer(server);
+    await server.close();
     await backend.close();
   }
 }, 30_000);

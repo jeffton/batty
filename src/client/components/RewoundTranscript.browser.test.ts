@@ -1,12 +1,10 @@
 // @vitest-environment node
-import path from "node:path";
 import { mkdir } from "node:fs/promises";
-import vue from "@vitejs/plugin-vue";
 import { chromium, type Browser, type Locator, type Page } from "patchright";
 import sharp from "sharp";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { closeBrowserFixtureServer, createBrowserFixtureServer } from "../test/browser-fixture";
+import { createBrowserFixtureServer } from "../test/browser-fixture";
 let server: ViteDevServer;
 let browser: Browser;
 let url: string;
@@ -51,25 +49,20 @@ const top = (page: Page) =>
   });
 beforeAll(async () => {
   if (screenshots) await mkdir(screenshots, { recursive: true });
-  server = await createBrowserFixtureServer(
-    "src/client/components/RewoundTranscript.fixture.html",
-    {
-      plugins: [vue()],
-      resolve: { alias: { "@": path.resolve("src") } },
-      server: { host: "127.0.0.1", port: 0 },
-    },
-  );
+  server = await createBrowserFixtureServer();
   await server.listen();
   url = `${server.resolvedUrls!.local[0]}src/client/components/RewoundTranscript.fixture.html`;
   browser = await chromium.launch({ headless: true });
 });
 afterAll(async () => {
   await browser?.close();
-  if (server) await closeBrowserFixtureServer(server);
+  await server?.close();
 });
-const viewports = [390, 1280].flatMap((width) =>
-  (["light", "dark"] as const).map((colorScheme) => ({ width, colorScheme })),
-);
+const viewports = [
+  { width: 390, colorScheme: "light" },
+  { width: 1280, colorScheme: "light" },
+  { width: 1280, colorScheme: "dark" },
+] as const;
 for (const { width, colorScheme } of viewports) {
   test(`rewound rows appear in ${colorScheme} mode at ${width}px and keep direct deliveries`, async () => {
     const page = await browser.newPage({

@@ -4,6 +4,13 @@ import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vite-plus";
 
+// These tests require Node's MessageChannel or native Error identity across fetch/DOM calls.
+const nativeClientTests = [
+  "src/client/lib/api.test.ts",
+  "src/client/lib/site-functions.test.ts",
+  "src/client/stores/app.test.ts",
+];
+
 const mockedServerTests = [
   "src/server/antigravity-settings.test.ts",
   "src/server/durable-bash.test.ts",
@@ -108,7 +115,15 @@ export default defineConfig({
           name: "client",
           environment: "happy-dom",
           include: ["src/client/**/*.test.ts"],
-          exclude: ["src/**/*.browser.test.ts"],
+          exclude: ["src/**/*.browser.test.ts", ...nativeClientTests],
+          pool: "vmThreads",
+        },
+      },
+      {
+        test: {
+          name: "client-native",
+          environment: "happy-dom",
+          include: nativeClientTests,
           pool: "threads",
           isolate: true,
         },
@@ -123,7 +138,7 @@ export default defineConfig({
           environment: "node",
           include: ["src/**/*.browser.test.ts"],
           pool: "threads",
-          isolate: true,
+          isolate: false,
         },
       },
     ],

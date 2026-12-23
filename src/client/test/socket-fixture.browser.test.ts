@@ -3,17 +3,12 @@ import { expect, test } from "vite-plus/test";
 import { WebSocket } from "ws";
 import { once } from "node:events";
 import { RpcChannel } from "../../shared/rpc";
-import { createBrowserFixtureServer, closeBrowserFixtureServer } from "./browser-fixture";
+import { createBrowserFixtureServer } from "./browser-fixture";
 import { attachFixtureSocket, setFixtureRpcHandler } from "./socket-fixture";
 
 test("fixture sockets register once, retain the installation prefix and release upgrade listeners", async () => {
   let calls = 0;
-  const server = await createBrowserFixtureServer(
-    "src/client/lib/InstallationStorage.fixture.html",
-    {
-      server: { host: "127.0.0.1", port: 0 },
-    },
-  );
+  const server = await createBrowserFixtureServer();
   setFixtureRpcHandler(server, async (operation, input) => {
     expect(operation).toBe("fixture.echo");
     expect(input).toEqual({ text: "native" });
@@ -36,7 +31,7 @@ test("fixture sockets register once, retain the installation prefix and release 
     expect(calls).toBe(1);
   } finally {
     channel?.close();
-    await closeBrowserFixtureServer(server);
+    await server.close();
   }
   expect(http.listenerCount("upgrade")).toBeLessThan(listeners);
 });

@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -13,7 +13,7 @@ import { WorkerDoc } from "./orchestration";
 import { migrateWorkerMemory } from "./worker-memory-migration";
 
 async function fixture() {
-  const dir = await mkdtemp(join(tmpdir(), "batty-worker-migration-"));
+  const dir = await mkdtemp(join(storageRoot, "batty-worker-migration-"));
   return {
     cleanup: () => rm(dir, { recursive: true, force: true }),
     async open() {
@@ -169,7 +169,10 @@ test("an interrupted update resumes after the last committed page and never scan
   let db = await f.open();
   try {
     const first = await db.worker();
-    for (let i = 0; i < 100; i++) await db.worker();
+    await db.harness.commit(async (tx) => {
+      for (let i = 0; i < 100; i++)
+        await tx.createConversation({ ownership: { kind: "ownerless" } });
+    }, context);
     const middle = await db.worker();
     const last = await db.worker();
     const tree = "<chat>\n0+1|pre-snapshot history\n</chat>";

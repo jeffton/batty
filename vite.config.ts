@@ -101,9 +101,8 @@ export default defineConfig({
     rollupOptions: { input: { index: "index.html", maintenance: "maintenance.html" } },
   },
   test: {
-    // Eight workers use the maintained eight-core host without the timeouts
-    // observed at twelve. CLI overrides support other development hosts.
-    maxWorkers: 8,
+    // Chromium, Xvfb and encoder children also use the eight-core host.
+    maxWorkers: 6,
     sequence: process.argv.some((arg) => arg.startsWith("--sequence.shuffle"))
       ? {}
       : { sequencer: SuiteOrder },

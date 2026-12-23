@@ -897,6 +897,8 @@ for (const width of [390]) {
           (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
         );
       await expect.poll(bottom).toBeLessThan(14);
+      // The initial resize and bottom alignment can still have queued animation frames.
+      await page.clock.runFor(150);
       await page.evaluate(() => {
         const original = Element.prototype.getBoundingClientRect;
         window.__layoutReads = 0;

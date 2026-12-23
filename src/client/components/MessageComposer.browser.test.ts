@@ -44,8 +44,8 @@ test("dark composer count labels stay readable on tinted toolbar backgrounds", a
       page.getByRole("button", { name: "Running tasks" }),
       page.getByRole("button", { name: /^Drafts:/ }),
     ];
-    const contrast = (button: (typeof buttons)[number]) =>
-      button.evaluate((element) => {
+    const checkContrast = async (button: (typeof buttons)[number], state: string) => {
+      const ratios = await button.evaluate((element, colors) => {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
         const context = canvas.getContext("2d", { willReadFrequently: true })!;
@@ -60,27 +60,28 @@ test("dark composer count labels stay readable on tinted toolbar backgrounds", a
           });
           return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
         };
-        paint(getComputedStyle(element.closest(".composer")!).backgroundColor);
-        paint(getComputedStyle(element).backgroundColor);
-        const background = luminance();
-        paint(getComputedStyle(element.querySelector(".composer-count-control__label")!).color);
-        return (luminance() + 0.05) / (background + 0.05);
-      });
-
-    for (const { id, dark } of APP_COLOR_OPTIONS) {
-      await page.evaluate((color) => {
-        document.documentElement.style.setProperty("--color-instance-dark", color);
-      }, dark);
-      for (const button of buttons) {
-        await page.mouse.move(1, 1);
-        expect(await contrast(button), `${id}: resting`).toBeGreaterThanOrEqual(4.5);
-        await button.hover();
-        expect(await contrast(button), `${id}: hovered`).toBeGreaterThanOrEqual(4.5);
-        await page.mouse.down();
-        expect(await contrast(button), `${id}: pressed`).toBeGreaterThanOrEqual(4.5);
-        await page.mouse.move(1, 1);
-        await page.mouse.up();
-      }
+        return colors.map(({ id, dark }) => {
+          document.documentElement.style.setProperty("--color-instance-dark", dark);
+          context.clearRect(0, 0, 1, 1);
+          paint(getComputedStyle(element.closest(".composer")!).backgroundColor);
+          paint(getComputedStyle(element).backgroundColor);
+          const background = luminance();
+          paint(getComputedStyle(element.querySelector(".composer-count-control__label")!).color);
+          return { id, ratio: (luminance() + 0.05) / (background + 0.05) };
+        });
+      }, APP_COLOR_OPTIONS);
+      for (const { id, ratio } of ratios)
+        expect(ratio, `${id}: ${state}`).toBeGreaterThanOrEqual(4.5);
+    };
+    for (const button of buttons) {
+      await page.mouse.move(1, 1);
+      await checkContrast(button, "resting");
+      await button.hover();
+      await checkContrast(button, "hovered");
+      await page.mouse.down();
+      await checkContrast(button, "pressed");
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
     }
   } finally {
     await page.close();

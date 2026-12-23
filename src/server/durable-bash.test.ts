@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, test, vi } from "vite-plus/test";
 import * as childProcess from "node:child_process";
+import { once } from "node:events";
 import { appendFileSync, renameSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -45,6 +46,13 @@ test("reads the terminal receipt and drains output written as the supervisor exi
     await fs.mkdir(path.join(directory, "claim"), { recursive: true });
     await fs.writeFile(output, "start\n");
     await fs.writeFile(receipt, JSON.stringify({ status: "running", supervisorPid: process.pid }));
+    let supervisorDone: Promise<unknown> | undefined;
+    const { spawn } = await vi.importActual<typeof childProcess>("node:child_process");
+    vi.mocked(childProcess.spawn).mockImplementationOnce((...args) => {
+      const supervisor = spawn(...args);
+      supervisorDone = once(supervisor, "close");
+      return supervisor;
+    });
     const probe = vi.spyOn(process, "kill").mockImplementationOnce(() => {
       appendFileSync(output, "end\n");
       writeFileSync(receipt + ".tmp", JSON.stringify({ status: "done", exitCode: 42 }));
@@ -60,6 +68,7 @@ test("reads the terminal receipt and drains output written as the supervisor exi
       expect(collected).toBe("start\nend\n");
     } finally {
       probe.mockRestore();
+      await supervisorDone;
     }
   } finally {
     await fs.rm(root, { force: true, recursive: true });

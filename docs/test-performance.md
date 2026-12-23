@@ -25,4 +25,4 @@ The cron discovery case checks representative caller depths against target scope
 
 ## Validation workflow
 
-Use focused tests while implementing. Review and integrate changes before one complete parallel gate on the final source. Record revision, commands, results and wall time; reuse that result through commit/push/deploy. Diagnose failures with their file/case, not repeated serial full-suite runs. Behavior fixes require a final integrated gate; documentation-only edits require formatting/link checks. No retries or new skips are used.
+Follow [release validation](../AGENTS.md#release-validation) for checks proportional to the change. The one-minute target measures the complete `pnpm test` command, independent of the release checks used.

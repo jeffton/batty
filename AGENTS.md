@@ -4,22 +4,11 @@ Pull changes before starting work. Preserve concurrent changes.
 
 For one-off Linux QA scripts that create temporary `BrowserService` profiles, run `BATTY_EPHEMERAL_BROWSER=1 node ...` (or `tsx ...`). This gives Chrome/Xvfb an owner-pipe supervisor that stops only their own process groups if the harness crashes or is killed. The test runner enables this automatically. Use `removeTestBrowserRoot()` after closing fixture services; never delete a live fixture\'s ownership receipts. Do not set this flag for production or browser-restart persistence tests spanning separate processes.
 
-During development, run tests relevant to the change (`pnpm test:unit` for non-browser groups, or pass file paths to `pnpm test`). Integrate concurrent work and address independent review findings before the final gate.
+## Release validation
 
-Run the complete parallel gate once on the finished integrated source:
+Match validation to risk and scope. For a small fix, run tests that cover the changed behavior, with build or static checks as needed. For broader or higher-risk changes, run wider checks on the final integrated source. Run the full `pnpm test` suite when the impact is broad or uncertain. Use the [operations checks](docs/operations.md#checks) for the surfaces affected by a release.
 
-```sh
-pnpm check
-pnpm test
-bash scripts/deploy.test.sh
-bash scripts/deploy-privileges.test.sh
-pnpm build
-node scripts/verify-startup.mjs
-node scripts/verify-offline.mjs
-node scripts/verify-maintenance.mjs
-```
-
-Record the source revision, commands, results and wall time. Reuse that validation for the same source at commit/push/deploy; do not rerun it as a confirmation ritual. After a test failure, diagnose the failing file or case rather than rerunning the whole suite serially. After fixing source or test behavior, run the final parallel gate on the integrated result. Documentation-only follow-ups need formatting/link checks, not another full suite. Do not add retries or skips to obtain a green run.
+Get independent review for code changes. Keep meaningful assertions and integration coverage. Diagnose failures in the failing cases; don't hide them with retries or skips. Record the revision, checks and results, and reuse validation for unchanged source. For documentation-only changes, check formatting and links.
 
 Run Linux deployment regression checks on Linux. Browser integration uses Chromium only; mobile viewport/touch coverage is retained without a second engine matrix. See `docs/operations.md`.
 

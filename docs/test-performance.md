@@ -2,9 +2,19 @@
 
 ## 23 December 2026 · eight-vCPU VPS
 
-The complete `pnpm test` gate missed the 60-second target. The last successful baseline (`a9d110b`) took **176.37 s**, 1,714 passed. Revision `529d9f1` took **199.49 s**, 1,705 passed in 286 files. Both had two existing skips. The full runs do not establish an overall speedup.
+The 60-second target applies to the complete, unchanged `pnpm test` command.
 
-Times use the test runner's wall clock at reduced priority. The final process group consumed 1,277 CPU-seconds including browser descendants (114 s CPU pressure, 0.30 s I/O pressure, 5.39 GB peak memory). Eight CPUs supply at most 480 CPU-seconds in a minute. Unchanged browser identity and remote integration tests also took longer in the final run. The data do not isolate the cause.
+| Revision  |         Wall | CPU-seconds | Files | Passed |
+| --------- | -----------: | ----------: | ----: | -----: |
+| `a9d110b` |     176.37 s |           — |     — |  1,714 |
+| `529d9f1` |     199.49 s |       1,277 |   286 |  1,705 |
+| `c61fb8e` |     116.71 s |      717.97 |   286 |  1,706 |
+| `82ddf85` |     116.27 s |      723.02 |   286 |  1,706 |
+| `88347b9` | **114.93 s** |      720.77 |   286 |  1,706 |
+
+Each run had the two existing platform skips. The last three runs used six workers in a transient systemd unit with `Nice=10` and `TMPDIR=/var/tmp`. Wall time includes runner startup; systemd CPU accounting includes detached Chromium, Xvfb and encoder descendants. At the measured workload, eight vCPUs can supply 480 CPU-seconds in a minute; perfect scheduling alone would still require 90.10 s. The target needs less work, not just better scheduling.
+
+The main reductions were one build of the real Code Mode crash child, a lighter Chromium driver for UI fixtures, test-only in-memory or tmpfs SQLite where disk persistence is not the subject, and less setup/polling while retaining the browser checks. The two SIGKILLs, restarts and file-backed durability assertions remain. Five workers and interleaving browser/server blocks both ran slower.
 
 ### Focused measurements
 

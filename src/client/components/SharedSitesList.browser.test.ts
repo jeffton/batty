@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import fastify from "fastify";
-import { chromium } from "patchright";
+import { chromium } from "playwright-core";
 import { expect, test } from "vite-plus/test";
 import type { AppConfig } from "@/server/config";
 import type { Runtime } from "@/server/runtime";

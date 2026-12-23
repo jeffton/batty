@@ -12,7 +12,7 @@ import fastify from "fastify";
 import { BrowserService, workspaceBrowserKey } from "@/server/browser-service";
 import { registerCloudBrowserLauncher } from "@/server/cloud-browser-launcher";
 import { registerCloudBrowserRoutes } from "@/server/routes/cloud-browser";
-import { chromium, type Browser, type Page } from "patchright";
+import { chromium, type Browser, type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { createTestBrowserServer } from "../test/browser-fixture";
 import { iphoneSafeAreaLayouts, newIPhonePage } from "../test/mobile-safe-area";

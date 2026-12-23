@@ -1,8 +1,7 @@
 // @vitest-environment node
 import { buffer } from "node:stream/consumers";
 import fastify from "fastify";
-import { chromium } from "patchright";
-import type { Browser } from "playwright-core";
+import { chromium } from "playwright-core";
 import sharp from "sharp";
 import { expect, test } from "vite-plus/test";
 import { createTestBrowserServer } from "../test/browser-fixture";
@@ -35,7 +34,7 @@ test("chromium: attachment popover zooms without navigation and downloads authen
   const server = await createTestBrowserServer({ proxy: { "/api": { target } } });
   await server.listen();
   const origin = server.resolvedUrls!.local[0]!;
-  const browser = (await chromium.launch({ headless: true })) as unknown as Browser;
+  const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chromium, type Browser, type Page } from "patchright";
+import { chromium, type Browser, type Page } from "playwright-core";
 import sharp from "sharp";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";

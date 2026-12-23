@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readFile } from "node:fs/promises";
-import { chromium, type Browser, type Page } from "patchright";
+import { chromium, type Browser, type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import type { SessionState, UiMessage } from "@/shared/types";
 import { RpcError } from "@/shared/rpc";
@@ -593,9 +593,7 @@ test.each(iphoneSafeAreaLayouts)(
     try {
       await page.goto(url);
       await state(page, "awaited-changes");
-      await page.waitForFunction(() => window.__cacheRestored, undefined, {
-        isolatedContext: false,
-      });
+      await page.waitForFunction(() => window.__cacheRestored);
       for (const reload of [false, true]) {
         if (reload) await page.goto(`${url}?attachments=reload`);
         const reply = page
@@ -642,11 +640,7 @@ test("split selection markers never flash and cards stay local to their messages
     await state(page, "markers-final");
     const final = visible("Before the final marker");
     await final.getByText("Frame.svg", { exact: true }).waitFor();
-    await expect
-      .poll(() =>
-        page.evaluate(() => window.__cacheRestored, undefined, { isolatedContext: false }),
-      )
-      .toBe(true);
+    await expect.poll(() => page.evaluate(() => window.__cacheRestored)).toBe(true);
     await page.goto(`${url}?attachments=reload`);
     await final.getByText("Frame.svg", { exact: true }).waitFor();
     expect(await final.innerText()).toContain("After the final marker");
@@ -706,11 +700,7 @@ for (const width of [390]) {
       expect(await page.getByText("Unselected child.mp4", { exact: true }).count()).toBe(0);
       await state(page, "attachments-final");
       await page.getByText("The unrelated task is complete.", { exact: true }).waitFor();
-      await expect
-        .poll(() =>
-          page.evaluate(() => window.__cacheRestored, undefined, { isolatedContext: false }),
-        )
-        .toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__cacheRestored)).toBe(true);
       for (const replay of [false, true]) {
         if (replay) await page.goto(`${url}?attachments=reload`);
         await page.getByText("The unrelated task is complete.", { exact: true }).waitFor();
@@ -877,11 +867,7 @@ for (const width of [390]) {
       await context.setOffline(true);
       await state(page, "interrupted-cache");
       await page.getByText("Interrupted response", { exact: true }).waitFor();
-      await expect
-        .poll(() =>
-          page.evaluate(() => window.__cacheRestored, undefined, { isolatedContext: false }),
-        )
-        .toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__cacheRestored)).toBe(true);
       await context.setOffline(false);
       await state(page, "reconnect");
       await page.getByText("Full reply after reconnect", { exact: true }).waitFor();

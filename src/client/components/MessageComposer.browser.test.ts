@@ -6,8 +6,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
 import { registerDraftRoutes } from "../../server/routes/drafts";
 import { APP_COLOR_OPTIONS } from "../../shared/appearance";
-import { chromium, type Browser } from "patchright";
-import { type Page } from "playwright-core";
+import { chromium, type Browser, type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { createTestBrowserServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
@@ -38,7 +37,7 @@ afterAll(async () => {
 });
 
 test("dark composer count labels stay readable on tinted toolbar backgrounds", async () => {
-  const page = (await browser.newPage({ colorScheme: "dark", reducedMotion: "reduce" })) as Page;
+  const page = await browser.newPage({ colorScheme: "dark", reducedMotion: "reduce" });
   try {
     await page.goto(`${url}?drafts&tasks&streaming`);
     const buttons = [
@@ -89,7 +88,7 @@ test("dark composer count labels stay readable on tinted toolbar backgrounds", a
 });
 
 test("Chromium composer owns its labeled textarea without changing newline, composition or send behavior", async () => {
-  const page = (await browser.newPage()) as Page;
+  const page = await browser.newPage();
   try {
     await page.goto(url);
     const input = page.getByRole("textbox", { name: "Chat message", exact: true });
@@ -132,11 +131,11 @@ test.each([
 ] as const)(
   "centered stream controls: %s (%ipx, touch=%s, %s)",
   async (name, width, hasTouch, scope) => {
-    const context = (await browser.newContext({
+    const context = await browser.newContext({
       viewport: { width, height: name === "iphone-portrait" ? 852 : 570 },
       isMobile: hasTouch,
       hasTouch,
-    })) as unknown as import("playwright-core").BrowserContext;
+    });
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(5_000);
@@ -405,12 +404,11 @@ test.each([
 );
 
 test("drafts preserve conflicts, attachments and failed messages across reload and reconnect", async () => {
-  const phone = (await browser.newContext({
+  const phone = await browser.newContext({
     viewport: { width: 320, height: 568 },
     hasTouch: true,
-  })) as unknown as import("playwright-core").BrowserContext;
-  const desktop =
-    (await browser.newContext()) as unknown as import("playwright-core").BrowserContext;
+  });
+  const desktop = await browser.newContext();
   try {
     const first = await phone.newPage();
     const second = await desktop.newPage();
@@ -597,7 +595,7 @@ test("drafts preserve conflicts, attachments and failed messages across reload a
 }, 45_000);
 
 test("failed draft sync leaves the popover usable and retries an in-flight deletion on reconnect", async () => {
-  const page = (await browser.newPage()) as Page;
+  const page = await browser.newPage();
   const upload = Promise.withResolvers<string>();
   const loseReply = Promise.withResolvers<void>();
   let uploadedPath: string | undefined;
@@ -672,7 +670,7 @@ test("failed draft sync leaves the popover usable and retries an in-flight delet
 }, 30_000);
 
 test("shows a real local read error in Drafts", async () => {
-  const page = (await browser.newPage()) as Page;
+  const page = await browser.newPage();
   try {
     await page.addInitScript(() => {
       const getAll = IDBObjectStore.prototype.getAll;
@@ -693,7 +691,7 @@ test("shows a real local read error in Drafts", async () => {
 });
 
 test("refreshes a draft removed elsewhere without changing the message being composed", async () => {
-  const page = (await browser.newPage()) as Page;
+  const page = await browser.newPage();
   try {
     await page.goto(`${url}?drafts`);
     await page.context().setOffline(true);
@@ -738,7 +736,7 @@ test("refreshes a draft removed elsewhere without changing the message being com
 });
 
 test("keeps Drafts action columns lined up with a classic scrollbar", async () => {
-  const page = (await browser.newPage({ viewport: { width: 760, height: 560 } })) as Page;
+  const page = await browser.newPage({ viewport: { width: 760, height: 560 } });
   try {
     await page.route("**/api/drafts**", (route) => route.abort());
     await page.goto(`${url}?drafts`);
@@ -778,8 +776,7 @@ test("keeps Drafts action columns lined up with a classic scrollbar", async () =
 }, 30_000);
 
 test("durably recovers an interrupted send and an abandoned composer without sharing live tab slots", async () => {
-  const context =
-    (await browser.newContext()) as unknown as import("playwright-core").BrowserContext;
+  const context = await browser.newContext();
   try {
     const first = await context.newPage();
     await context.route("**/api/drafts**", (route) => route.abort());

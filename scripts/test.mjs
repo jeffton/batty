@@ -3,6 +3,12 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 
 const env = { ...process.env };
+// Node's bytecode cache can make V8 coverage less precise.
+if (env.NODE_V8_COVERAGE || process.argv.some((arg) => arg.startsWith("--coverage"))) {
+  env.NODE_DISABLE_COMPILE_CACHE = "1";
+} else {
+  env.NODE_COMPILE_CACHE ??= fileURLToPath(new URL("../.vitest/bytecode/", import.meta.url));
+}
 if (process.platform === "linux") {
   env.BATTY_EPHEMERAL_BROWSER = "1";
 }

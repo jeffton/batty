@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { mkdir } from "node:fs/promises";
-import { chromium, type Browser, type Locator, type Page } from "patchright";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { createTestBrowserServer } from "../test/browser-fixture";

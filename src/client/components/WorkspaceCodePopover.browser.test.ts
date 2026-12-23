@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Browser, type BrowserContext } from "patchright";
+import { chromium, type Browser, type BrowserContext } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { createTestBrowserServer } from "../test/browser-fixture";

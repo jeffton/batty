@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import fastify from "fastify";
-import { chromium } from "patchright";
+import { chromium } from "playwright-core";
 import { createTestBrowserServer } from "../test/browser-fixture";
 import { expect, test } from "vite-plus/test";
 import { createBrowserErrorReporter } from "@/server/browser-errors";
@@ -61,57 +61,39 @@ test("browser rejection and caught upload failure reach authenticated server wit
   });
   try {
     await page.goto(`${url}src/client/lib/BrowserErrors.fixture.html`);
-    await page.waitForFunction(() => Boolean((window as any).diagnosticsFixture), undefined, {
-      isolatedContext: false,
+    await page.waitForFunction(() => Boolean((window as any).diagnosticsFixture));
+    await page.evaluate(() => {
+      setTimeout(() => {
+        void Promise.reject(new TypeError("Load failed"));
+      }, 0);
     });
-    await page.evaluate(
-      () => {
-        setTimeout(() => {
-          void Promise.reject(new TypeError("Load failed"));
-        }, 0);
-      },
-      undefined,
-      { isolatedContext: false },
-    );
-    const caught = await page.evaluate(
-      async () => {
-        try {
-          await (window as any).diagnosticsFixture.submitMainPrompt(
-            "prompt",
-            "PRIVATE prompt",
-            [new File(["PRIVATE bytes"], "PRIVATE.jpg")],
-            "receipt",
-          );
-        } catch (error) {
-          return (error as Error).message;
-        }
-      },
-      undefined,
-      { isolatedContext: false },
-    );
+    const caught = await page.evaluate(async () => {
+      try {
+        await (window as any).diagnosticsFixture.submitMainPrompt(
+          "prompt",
+          "PRIVATE prompt",
+          [new File(["PRIVATE bytes"], "PRIVATE.jpg")],
+          "receipt",
+        );
+      } catch (error) {
+        return (error as Error).message;
+      }
+    });
     expect(caught).toBe("PRIVATE prompt token=secret");
-    await page.evaluate(
-      async () => {
-        setTimeout(() => {
-          throw new ReferenceError("PRIVATE window failure");
-        }, 0);
-        (window as any).diagnosticsFixture.app.config.errorHandler(
-          new TypeError("PRIVATE Vue failure"),
-        );
-      },
-      undefined,
-      { isolatedContext: false },
-    );
-    await page.evaluate(
-      () => {
-        (window as any).diagnosticsFixture.reportBrowserError(
-          new Error("Cache transaction aborted: write"),
-          "cache-write",
-        );
-      },
-      undefined,
-      { isolatedContext: false },
-    );
+    await page.evaluate(async () => {
+      setTimeout(() => {
+        throw new ReferenceError("PRIVATE window failure");
+      }, 0);
+      (window as any).diagnosticsFixture.app.config.errorHandler(
+        new TypeError("PRIVATE Vue failure"),
+      );
+    });
+    await page.evaluate(() => {
+      (window as any).diagnosticsFixture.reportBrowserError(
+        new Error("Cache transaction aborted: write"),
+        "cache-write",
+      );
+    });
     // Wait for writes to finish before reading: Windows cannot replace a file
     // while a polling reader holds it open.
     await expect.poll(() => telemetryWrites, { timeout: 5000 }).toBe(5);

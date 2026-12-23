@@ -1,4 +1,4 @@
-import type { Browser, Page } from "patchright";
+import type { Browser, Page } from "playwright-core";
 
 export const iphoneSafeAreaLayouts = [
   {

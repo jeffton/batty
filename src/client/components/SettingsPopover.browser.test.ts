@@ -5,7 +5,7 @@ import { battyIcons } from "../../../scripts/batty-icons";
 import { DEFAULT_APPEARANCE } from "../../shared/appearance";
 import { manifest } from "../../server/app-shell";
 import fs from "node:fs/promises";
-import { chromium, type Browser } from "patchright";
+import { chromium, type Browser } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { createTestBrowserServer } from "../test/browser-fixture";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";

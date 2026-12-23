@@ -6,7 +6,7 @@ import path from "node:path";
 import net from "node:net";
 import { once } from "node:events";
 import fastify from "fastify";
-import { chromium, type Page } from "patchright";
+import { chromium, type Page } from "playwright-core";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   fauxProvider,

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chromium } from "patchright";
+import { chromium } from "playwright-core";
 import { expect, test } from "vite-plus/test";
 import { createTestBrowserServer } from "../test/browser-fixture";
 
@@ -13,21 +13,12 @@ test("trusted interactions count, but programmatic events, scrolling and nudge c
     await page.goto(
       `${server.resolvedUrls!.local[0]}src/client/lib/WellbeingActivity.fixture.html`,
     );
-    await page.waitForFunction(() => Boolean((window as any).activityFixture), undefined, {
-      isolatedContext: false,
+    await page.waitForFunction(() => Boolean((window as any).activityFixture));
+    const count = () => page.evaluate(() => (window as any).activityFixture.timestamps.length);
+    await page.evaluate(() => {
+      document.querySelector("button")!.click();
+      window.scrollTo(0, 100);
     });
-    const count = () =>
-      page.evaluate(() => (window as any).activityFixture.timestamps.length, undefined, {
-        isolatedContext: false,
-      });
-    await page.evaluate(
-      () => {
-        document.querySelector("button")!.click();
-        window.scrollTo(0, 100);
-      },
-      undefined,
-      { isolatedContext: false },
-    );
     expect(await count()).toBe(0);
     await page.locator("#nudge").click();
     expect(await count()).toBe(0);
@@ -39,14 +30,10 @@ test("trusted interactions count, but programmatic events, scrolling and nudge c
     expect(await count()).toBe(1);
     await page.clock.fastForward(60_000);
     expect(await count()).toBe(2);
-    await page.evaluate(
-      () => {
-        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
-        document.dispatchEvent(new Event("visibilitychange"));
-      },
-      undefined,
-      { isolatedContext: false },
-    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
     await page.locator("#action").click();
     expect(await count()).toBe(2);
   } finally {

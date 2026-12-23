@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { storageRoot } from "../test-storage";
 import { expect, test, vi } from "vite-plus/test";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { loadConfig } from "../config";
@@ -10,7 +10,7 @@ import { TranscriptImages } from "../transcript-images";
 import { createSessionOperations } from "../session-api";
 
 test("running subagents expose each worker's current model and effort, not server defaults", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-subagent-models-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-subagent-models-"));
   vi.stubEnv("PI_OFFLINE", "1");
   await mkdir(join(directory, ".batty"));
   await mkdir(join(directory, "work"));

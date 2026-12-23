@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -15,7 +15,7 @@ import { OrchestrationDoc } from "./orchestration";
 import { RemoteWorkers } from "./remote-workers";
 
 test("startup restores direct memory tools from a persisted pre-search allowlist", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty2-memory-tools-"));
+  const directory = await mkdtemp(join(storageRoot, "batty2-memory-tools-"));
   vi.stubEnv("PI_OFFLINE", "1");
   await mkdir(join(directory, ".batty"));
   await mkdir(join(directory, "work"));
@@ -104,7 +104,7 @@ test("startup restores direct memory tools from a persisted pre-search allowlist
 }, 15000);
 
 test("startup installs observers and remote joins before due cron resumes persisted work", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty2-startup-"));
+  const directory = await mkdtemp(join(storageRoot, "batty2-startup-"));
   vi.stubEnv("PI_OFFLINE", "1");
   await mkdir(join(directory, ".batty"));
   await mkdir(join(directory, "work"));

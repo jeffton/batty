@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -20,7 +20,7 @@ const leaf = (text: string, kind: MemoryLeaf["kind"] = "user"): MemoryLeaf => ({
 });
 
 test("FTS backfill checkpoints survive reopen, filter noise/tools, preserve original IDs and bound common queries", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "batty-search-"));
+  const dir = await mkdtemp(join(storageRoot, "batty-search-"));
   let db = await openNodeSqliteDatabase(join(dir, "runtime.sqlite"));
   try {
     let search = await createMemorySearch(db);
@@ -145,7 +145,7 @@ test("search and recall fold composed and decomposed Latin accents in mixed-scri
 });
 
 test("memory lifecycle indexes original history and exposes search to workers in every workspace", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "batty-search-runtime-"));
+  const dir = await mkdtemp(join(storageRoot, "batty-search-runtime-"));
   const db = await openNodeSqliteDatabase(join(dir, "runtime.sqlite"));
   const storage = await SqliteStorage.open(db);
   const models = createModels();

@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { awaitWithContext, BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -20,7 +20,7 @@ const legacyKind = "batty.codemode-tool";
 const nativeKind = "pi.tool";
 
 async function fixture(schema: 2 | 3) {
-  const root = await mkdtemp(join(tmpdir(), "batty-codemode-readiness-"));
+  const root = await mkdtemp(join(storageRoot, "batty-codemode-readiness-"));
   await mkdir(join(root, ".batty"));
   const db = await openDiffContentSqliteDatabase(join(root, ".batty", "runtime.sqlite"));
   await SqliteStorage.open(db);
@@ -54,7 +54,7 @@ async function fixture(schema: 2 | 3) {
 }
 
 test("blocks a memo committed by the SDK before any nested call starts", async () => {
-  const root = await mkdtemp(join(tmpdir(), "batty-codemode-readiness-"));
+  const root = await mkdtemp(join(storageRoot, "batty-codemode-readiness-"));
   try {
     await mkdir(join(root, ".batty"));
     const ctx = BACKGROUND_CONTEXT;

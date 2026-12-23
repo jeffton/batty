@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -12,6 +12,7 @@ import { OrchestrationDoc } from "./orchestration";
 import { ArchivedWorker } from "./orchestration-history";
 import { Runtime, context } from "./runtime";
 import { presentedThinkingLevel } from "./antigravity-effort";
+import { storageRoot } from "./test-storage";
 
 vi.mock(import("./network-recovery"), async (original) => ({
   ...(await original()),
@@ -21,9 +22,11 @@ vi.mock(import("./network-recovery"), async (original) => ({
 test.skipIf(process.platform === "win32")(
   "Antigravity can be disabled persistently without invoking the CLI from any Batty role",
   async ({ signal }) => {
-    const directory = await mkdtemp(join(tmpdir(), "batty-agy-settings-"));
+    await using storage = await mkdtempDisposable(join(storageRoot, "batty-agy-settings-"));
+    await using executable = await mkdtempDisposable(join(tmpdir(), "batty-agy-bin-"));
+    const directory = storage.path;
+    const bin = executable.path;
     const workspace = join(directory, "work");
-    const bin = join(directory, "bin");
     const log = join(directory, "agy-calls");
     const model = "antigravity/test-model";
     let runtime: Runtime | undefined;
@@ -31,7 +34,6 @@ test.skipIf(process.platform === "win32")(
     vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
     try {
       await mkdir(workspace);
-      await mkdir(bin);
       await writeFile(log, "");
       await writeFile(
         join(bin, "agy"),
@@ -110,6 +112,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const rpc = { signal: AbortSignal.timeout(15_000) };
       const call = (operation: string, input = {}) =>
         owner(operation, input, rpc).then((r) => r.value);
+      const workerTerminal = async (id: string) => {
+        const registration =
+          (await active.harness.snapshot(OrchestrationDoc, context))!.workers[id] ??
+          (await active.harness.snapshot(ArchivedWorker, id, context))!;
+        return active.harness.waitForTask(registration.active!, withAbortSignal(signal, context));
+      };
 
       await main.configure(
         { model: { provider: "antigravity", modelId: "legacy-brilliant" } },
@@ -159,10 +167,9 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const workerReply = (worker!.output as { text: string }[]).map(({ text }) => text).join("\n");
       expect(workerReply).toMatch(/Session ID: \d+/);
       const workerId = workerReply.match(/Session ID: (\d+)/)![1]!;
-      await vi.waitFor(async () =>
-        expect((await active.state(workerId, undefined, false)).runFailure).toContain(
-          "Antigravity is disabled",
-        ),
+      await workerTerminal(workerId);
+      expect((await active.state(workerId, undefined, false)).runFailure).toContain(
+        "Antigravity is disabled",
       );
 
       const job = await orchestration.addJob({
@@ -276,13 +283,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         });
         expect(started.isError, JSON.stringify(started.output)).not.toBe(true);
         const id = /Session ID: (\d+)/.exec(JSON.stringify(started.output))![1]!;
-        const registration =
-          (await active.harness.snapshot(OrchestrationDoc, context))!.workers[id] ??
-          (await active.harness.snapshot(ArchivedWorker, id, context))!;
-        const task = await active.harness.waitForTask(
-          registration.active!,
-          withAbortSignal(signal, context),
-        );
+        const task = await workerTerminal(id);
         expect(task.state.outcome, requestId).toMatchObject({ status: "completed" });
         expect((await orchestration.listRunning()).some((worker) => worker.sessionId === id)).toBe(
           false,
@@ -316,7 +317,6 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     } finally {
       await runtime?.close();
       vi.unstubAllEnvs();
-      await rm(directory, { recursive: true, force: true });
     }
   },
   20_000,

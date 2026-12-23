@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import os from "node:os";
+import { storageRoot } from "../test-storage";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import cookie from "@fastify/cookie";
@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 async function createRoot() {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "batty-drafts-test-"));
+  const directory = await fs.mkdtemp(path.join(storageRoot, "batty-drafts-test-"));
   resources.push(() => fs.rm(directory, { force: true, recursive: true }));
   return directory;
 }

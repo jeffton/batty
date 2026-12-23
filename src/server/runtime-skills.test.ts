@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { storageRoot } from "./test-storage";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -20,7 +20,7 @@ vi.mock(import("./network-recovery"), async (original) => ({
 }));
 
 test("main, subagent and cron model requests include only their workspace and global skills", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "batty-runtime-skills-"));
+  const directory = await mkdtemp(join(storageRoot, "batty-runtime-skills-"));
   const projects = join(directory, "projects");
   const assistant = join(projects, "assistant");
   const worker = join(projects, "worker");

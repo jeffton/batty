@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import os from "node:os";
+import { storageRoot } from "./test-storage";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { loadConfig, type AppConfig } from "./config";
@@ -10,7 +10,7 @@ import type { Runtime } from "./runtime";
 let root: string;
 let config: AppConfig;
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-wellbeing-"));
+  root = await fs.mkdtemp(path.join(storageRoot, "batty-wellbeing-"));
   await fs.mkdir(path.join(root, ".batty"));
   await fs.writeFile(
     path.join(root, ".batty/options.json"),

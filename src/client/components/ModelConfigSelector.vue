@@ -17,6 +17,7 @@ const props = withDefaults(
     effortLabel?: string;
     ariaLabel?: string;
     compact?: boolean;
+    clearable?: boolean;
   }>(),
   {
     ariaLabel: "Model and thinking",
@@ -26,6 +27,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   refreshModels: [];
   setModel: [modelId: string];
+  clearModel: [];
   setThinkingLevel: [thinkingLevel: string];
 }>();
 </script>
@@ -60,6 +62,8 @@ const emit = defineEmits<{
       :thinking-options="props.thinkingOptions"
       :disabled="props.disabled"
       :placement="props.placement"
+      :clearable="props.clearable"
+      @clear-model="emit('clearModel')"
       @set-model="emit('setModel', $event)"
       @set-thinking-level="emit('setThinkingLevel', $event)"
     />

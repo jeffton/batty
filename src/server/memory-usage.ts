@@ -2,6 +2,13 @@ import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import { defineDoc } from "@earendil-works/pi-durable";
 
 export type MemoryOperation = "incremental" | "rebuild";
+export type MemoryFallback = {
+  from: string;
+  to: string;
+  at: number;
+  error: string;
+  fallbackError?: string;
+};
 export type MemoryCall = {
   operation: MemoryOperation;
   generation: number;
@@ -16,6 +23,7 @@ export type MemoryCall = {
   stopReason: AssistantMessage["stopReason"] | "thrown";
   responseId?: string;
   usage?: Usage;
+  fallback?: MemoryFallback;
 };
 type Totals = {
   attempts: number;
@@ -45,6 +53,7 @@ export const MemoryUsageDoc = defineDoc<{
   incremental: Totals;
   rebuild: Totals;
   since: number | null;
+  fallback?: MemoryFallback;
 }>({
   kind: "batty.memory-usage",
   checkpointWhen: () => true,

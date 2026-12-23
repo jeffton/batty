@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import ModelConfigSelector from "@/client/components/ModelConfigSelector.vue";
+import FallbackModelSettings from "./FallbackModelSettings.vue";
 import { useAppStore } from "@/client/stores/app";
 import {
   normalizeModelThinkingLevel,
@@ -117,4 +118,5 @@ watch(
       }}
     </div>
   </div>
+  <FallbackModelSettings scope="main" />
 </template>

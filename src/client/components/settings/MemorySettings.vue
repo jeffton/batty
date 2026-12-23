@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Network, Save } from "@lucide/vue";
+import FallbackModelSettings from "./FallbackModelSettings.vue";
 import SettingsField from "./SettingsField.vue";
 import { computed, ref, watch } from "vue";
 import ModelConfigSelector from "@/client/components/ModelConfigSelector.vue";
@@ -87,6 +88,7 @@ async function saveMemoryModel(modelId: string, thinkingLevel?: string): Promise
       {{ memoryModelError }}
     </div>
   </div>
+  <FallbackModelSettings scope="memory" />
   <form class="settings-popover__editor" @submit.prevent="saveMemoryLanguage">
     <SettingsField label="Memory language">
       <input

@@ -33,6 +33,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { clampMemoryThinkingLevel, getMemoryModel } from "./memory-model";
+import { createMainModelFallback, resolveConfiguredMainFallback } from "./main-model-fallback";
 import type { AppConfig } from "./config";
 import { DEFAULT_MEMORY_REASONING, stateDirPath } from "./options";
 import { assertLegacyCodemodeSettled } from "./legacy-codemode-readiness";
@@ -200,7 +201,21 @@ export class Runtime {
       modelsStorePath: path.join(dir, "models-store.json"),
       allowModelNetwork: true,
     });
+    const resolveFallbackModel = (id: string) =>
+      getMemoryModel({ getModel: models.getPhysicalModel.bind(models) }, id);
+    let mainId: Conversation["id"];
     const registry = createRegistry();
+    registry.install(
+      createMainModelFallback(
+        () => mainId,
+        () => config.mainFallbackModel,
+        (_models, id, effort) =>
+          resolveConfiguredMainFallback(id, effort, resolveFallbackModel, {
+            enabled: () => config.antigravityEnabled !== false,
+            find: (candidate) => antigravityModels.find(candidate),
+          }),
+      ),
+    );
     const tools = await createTools(config);
     const artifactResolver = new ArtifactResolver(config);
     const resolveAttachments = (conversationId: ConversationId, selection: AttachmentSelection) =>
@@ -238,11 +253,15 @@ export class Runtime {
         get memoryModel() {
           return config.memoryModel;
         },
+        get memoryFallbackModel() {
+          return config.memoryFallbackModel;
+        },
         get memoryReasoning() {
           return config.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
         },
       },
       models,
+      resolveFallbackModel,
     );
     const database = await openDiffContentSqliteDatabase(path.join(dir, "runtime.sqlite"));
     const storage = await SqliteStorage.open(database);
@@ -289,6 +308,7 @@ export class Runtime {
     const main = await harness.root(context, {
       agent: { ...defaultAgentModel(config), cwd },
     });
+    mainId = main.id;
     await migrateWorkerMemory(harness, storage, main.id, context);
     resources.bindMain(main.id);
     // Main uses the installed extensions' tools. Older MCP discovery persisted a
@@ -378,6 +398,7 @@ export class Runtime {
       id: `${model.provider}/${model.id}`,
       label: `${model.name} · ${model.provider}`,
       provider: model.provider,
+      ...(!this.models.getPhysicalModel(model.provider, model.id) ? { virtual: true } : {}),
       reasoning: model.reasoning,
       thinkingLevels: getSupportedThinkingLevels(model),
       supportsImages: model.input.includes("image"),

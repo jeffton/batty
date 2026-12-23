@@ -8,7 +8,7 @@ import {
 
 export type MemoryModelRef = string | { provider: string; modelId: string };
 
-export function getMemoryModel(models: Models, ref: MemoryModelRef) {
+export function getMemoryModel(models: Pick<Models, "getModel">, ref: MemoryModelRef) {
   if (typeof ref !== "string") return models.getModel(ref.provider, ref.modelId);
   const slash = ref.indexOf("/");
   if (slash < 1) return;

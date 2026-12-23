@@ -14,10 +14,12 @@ const props = defineProps<{
   thinkingOptions: string[];
   disabled?: boolean;
   placement?: "down" | "up";
+  clearable?: boolean;
 }>();
 
 const emit = defineEmits<{
   setModel: [modelId: string];
+  clearModel: [];
   setThinkingLevel: [thinkingLevel: string];
 }>();
 
@@ -82,6 +84,15 @@ watch(
     </div>
 
     <div class="mc-popover__models">
+      <button
+        v-if="props.clearable"
+        type="button"
+        :class="['mc-popover__model', !props.currentModelId ? 'is-active' : '']"
+        :disabled="props.disabled"
+        @click="emit('clearModel')"
+      >
+        <span class="mc-popover__model-name">None</span>
+      </button>
       <button
         v-for="model in filteredModels"
         :key="model.id"

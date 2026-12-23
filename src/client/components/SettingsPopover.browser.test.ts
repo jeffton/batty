@@ -401,6 +401,63 @@ test("memory settings expose supported efforts and save without changing the mai
   }
 });
 
+test("fallback choices are independent and clearable and filter virtual and memory agent-only models", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  const settings = { appearance: DEFAULT_APPEARANCE, antigravityEnabled: true };
+  const models = [
+    { id: "fixture/alternate", label: "Alternate", provider: "fixture", thinkingLevels: [] },
+    { id: "fixture/backup", label: "Backup", provider: "fixture", thinkingLevels: [] },
+    { id: "fixture/alias", label: "Alias", provider: "fixture", virtual: true, thinkingLevels: [] },
+    {
+      id: "antigravity/neon",
+      label: "Neon",
+      provider: "antigravity",
+      agentOnly: true,
+      thinkingLevels: [],
+    },
+  ];
+  try {
+    await fixtureOperation(server, page, "models.list", () => ({ value: { models } }));
+    for (const [scope, setting] of [
+      ["main", "mainFallbackModel"],
+      ["memory", "memoryFallbackModel"],
+    ] as const) {
+      await fixtureOperation(server, page, `settings.${scope}-fallback-model`, ({ modelId }) => ({
+        value: Object.assign(settings, { [setting]: modelId ?? undefined }),
+      }));
+    }
+    await page.goto(`${url}?agy-model`);
+    const main = page.getByRole("button", { name: "Choose main fallback model" });
+    const memory = page.getByRole("button", { name: "Choose memory fallback model" });
+    await main.click();
+    const mainMenu = page.locator("#settings-main-fallback-model-popover:popover-open");
+    const alternate = mainMenu.getByRole("button", { name: "Alternate fixture" });
+    await alternate.waitFor();
+    expect(await mainMenu.getByRole("button", { name: "Alias fixture" }).count()).toBe(0);
+    expect(await mainMenu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(1);
+    await alternate.click();
+    await expect.poll(() => main.innerText()).toBe("Alternate");
+    expect(await memory.innerText()).toBe("None");
+    await page.keyboard.press("Escape");
+
+    await memory.click();
+    const memoryMenu = page.locator("#settings-memory-fallback-model-popover:popover-open");
+    await memoryMenu.getByRole("button", { name: "Backup fixture" }).waitFor();
+    expect(await memoryMenu.getByRole("button", { name: "Alias fixture" }).count()).toBe(0);
+    expect(await memoryMenu.getByRole("button", { name: "Neon antigravity" }).count()).toBe(0);
+    await memoryMenu.getByRole("button", { name: "Backup fixture" }).click();
+    await expect.poll(() => memory.innerText()).toBe("Backup");
+    await page.keyboard.press("Escape");
+
+    await main.click();
+    await mainMenu.getByRole("button", { name: "None", exact: true }).click();
+    await expect.poll(() => main.innerText()).toBe("None");
+    expect(await memory.innerText()).toBe("Backup");
+  } finally {
+    await page.close();
+  }
+});
+
 test("Remote settings generates tokens and adds peers with URL and token in chromium", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
   const requests: Record<string, string>[] = [];
@@ -717,6 +774,7 @@ test.each([1280, 390])("AGENTS and memory loading spinners at %ipx", async (widt
       await memory.promise;
       return { value: { nodes: [], prepared: 0, total: 0 } };
     });
+    await fixtureOperation(server, page, "memory.status", () => ({ value: {} }));
     await page.goto(url);
     await page.getByRole("button", { name: "Assistant workspace AGENTS.md" }).click();
     const popover = page.locator("#settings-agents-editor");
@@ -788,6 +846,17 @@ for (const width of [390]) {
       await fixtureOperation(server, page, "memory.tree", async () => ({
         value: { nodes: [], prepared: 0, total: 0 },
       }));
+      await fixtureOperation(server, page, "memory.status", () => ({
+        value: {
+          fallback: {
+            from: "fixture/luna",
+            to: "fixture/sol",
+            at: Date.UTC(2026, 11, 23, 16, 0),
+            error: "Provider unavailable",
+            fallbackError: "Fallback unavailable",
+          },
+        },
+      }));
       await page.goto(url);
       await page.getByRole("combobox", { name: "Assistant workspace", exact: true }).waitFor();
       await page.getByRole("button", { name: "Batty AGENTS.md", exact: true }).click();
@@ -811,6 +880,12 @@ for (const width of [390]) {
         .click();
       await page.getByRole("button", { name: "Memory tree", exact: true }).click();
       await page.getByText("No prepared memory yet.").waitFor();
+      await page.getByText("Last fallback: fixture/luna → fixture/sol").click();
+      await page.getByText("Primary error: Provider unavailable").waitFor();
+      await page.getByText("Fallback error: Fallback unavailable").waitFor();
+      expect(await page.locator("#settings-memory-tree time").getAttribute("datetime")).toBe(
+        "2026-12-23T16:00:00.000Z",
+      );
       await page
         .locator("#settings-memory-tree")
         .getByRole("button", { name: "Close popover" })

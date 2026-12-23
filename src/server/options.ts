@@ -31,7 +31,9 @@ export const DEFAULT_MEMORY_REASONING = "low";
 export interface StoredAppOptions {
   workingHours?: WorkingHours;
   savedWorkingHours?: WorkingHours;
+  mainFallbackModel?: string;
   memoryModel?: string;
+  memoryFallbackModel?: string;
   memoryReasoning?: DefaultThinkingLevel;
   memoryLanguage?: string;
   authSecret?: string;
@@ -60,7 +62,9 @@ export type AppBasePath = `/${string}`;
 export interface AppOptions {
   workingHours?: WorkingHours;
   savedWorkingHours?: WorkingHours;
+  mainFallbackModel?: string;
   memoryModel: string;
+  memoryFallbackModel?: string;
   memoryReasoning?: DefaultThinkingLevel;
   memoryLanguage: string;
   authSecret: string;
@@ -225,7 +229,9 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     assistantWorkspaceId: normalizeOptionalString(options?.assistantWorkspaceId),
     defaultProvider: normalizeOptionalString(options?.defaultProvider),
     defaultModel: normalizeOptionalString(options?.defaultModel),
+    mainFallbackModel: normalizeOptionalString(options?.mainFallbackModel),
     memoryModel: options?.memoryModel ?? "openai-codex/gpt-6-luna",
+    memoryFallbackModel: normalizeOptionalString(options?.memoryFallbackModel),
     memoryReasoning: normalizeThinkingLevel(
       options?.memoryReasoning,
       "memoryReasoning in options.json",
@@ -358,6 +364,14 @@ export function setWorkingHours(projectRoot: string, workingHours?: WorkingHours
       ? options.savedWorkingHours
       : (options.workingHours ?? options.savedWorkingHours),
   }));
+}
+
+export function setMainFallbackModel(projectRoot: string, mainFallbackModel?: string) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, mainFallbackModel }));
+}
+
+export function setMemoryFallbackModel(projectRoot: string, memoryFallbackModel?: string) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, memoryFallbackModel }));
 }
 
 export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {

@@ -134,13 +134,19 @@ const buildId =
         throw error;
       })
   ).trim();
-function settingsStatus() {
+function settingsStatus(authenticated = true) {
   return {
     braveSearchConfigured: Boolean(config.braveSearchKey),
     antigravityEnabled: config.antigravityEnabled !== false,
     cloudBrowserAvailable: browserAvailable,
     defaultProvider: config.defaultProvider,
     defaultModel: config.defaultModel,
+    ...(authenticated
+      ? {
+          mainFallbackModel: config.mainFallbackModel,
+          memoryFallbackModel: config.memoryFallbackModel,
+        }
+      : {}),
     memoryModel: config.memoryModel,
     memoryLanguage: config.memoryLanguage,
     memoryReasoning: runtime.configuredMemoryEffort(),
@@ -183,7 +189,7 @@ app.get("/api/bootstrap", async (request) => ({
         setupRequired: false,
       },
   providerAuth: request.auth ? runtime.providerAuth.getStatus() : { providers: [] },
-  settings: settingsStatus(),
+  settings: settingsStatus(request.auth),
   buildId,
   workspaceRoots: request.auth ? config.workspacesRoots : [],
   workspaces: request.auth ? await listWorkspaces(config) : [],

@@ -2,12 +2,15 @@
 import LoadingIndicator from "@/client/components/LoadingIndicator.vue";
 import { onMounted, ref } from "vue";
 import { ByteCache } from "@/shared/byte-cache";
-import { getMemoryTree, expandMemoryNode } from "@/client/lib/api";
+import { getMemoryStatus, getMemoryTree, expandMemoryNode } from "@/client/lib/api";
+import type { OwnerOutputs } from "@/shared/owner-api";
 import type { MemoryTreeNode, MemoryTreeOverview, MemoryTreeExpansion } from "@/shared/memory-tree";
 
 defineProps<{ embedded?: boolean }>();
 
 const overview = ref<MemoryTreeOverview>();
+const fallback = ref<OwnerOutputs["memory.status"]["fallback"]>();
+const statusError = ref("");
 const path = ref<MemoryTreeNode[]>([]);
 const expansion = ref<MemoryTreeExpansion>();
 const loading = ref(false);
@@ -72,7 +75,17 @@ async function back(depth: number) {
     loading.value = false;
   }
 }
-onMounted(load);
+async function loadStatus() {
+  try {
+    fallback.value = (await getMemoryStatus()).fallback;
+  } catch (failure) {
+    statusError.value = failure instanceof Error ? failure.message : String(failure);
+  }
+}
+onMounted(() => {
+  void load();
+  void loadStatus();
+});
 </script>
 
 <template>
@@ -84,6 +97,15 @@ onMounted(load);
         {{ overview.prepared.toLocaleString() }} prepared messages ·
         {{ overview.total.toLocaleString() }} indexed
       </p>
+      <details v-if="fallback" class="memory-fallback">
+        <summary>Last fallback: {{ fallback.from }} → {{ fallback.to }}</summary>
+        <time :datetime="new Date(fallback.at).toISOString()">
+          {{ new Date(fallback.at).toLocaleString() }}
+        </time>
+        <p>Primary error: {{ fallback.error }}</p>
+        <p v-if="fallback.fallbackError">Fallback error: {{ fallback.fallbackError }}</p>
+      </details>
+      <p v-if="statusError" role="alert">Could not load memory status: {{ statusError }}</p>
     </header>
     <nav aria-label="Memory breadcrumbs">
       <button type="button" :disabled="loading || !path.length" @click="back(0)">Overview</button>
@@ -210,6 +232,7 @@ nav {
   font-size: 0.9rem;
   opacity: 0.75;
 }
+.memory-fallback,
 .node-summary,
 .selected-node p,
 pre {

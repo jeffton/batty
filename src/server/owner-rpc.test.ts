@@ -7,6 +7,7 @@ import { fauxProvider, fauxAssistantMessage, fauxText } from "@earendil-works/pi
 import { createOwnerRpcHandler, type OwnerRpcServices } from "./owner-rpc";
 import { Runtime } from "./runtime";
 import { loadConfig } from "./config";
+import { readStoredOptions, writeStoredOptions } from "./options";
 import { TranscriptImages } from "./transcript-images";
 import { PushForeground } from "./push-foreground";
 import { RpcError } from "../shared/rpc";
@@ -145,6 +146,74 @@ test("native prompt bytes become durable attachments and session events clean up
     await runtime?.close();
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("main and memory fallbacks are independently persisted, validated, and cleared", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "batty-fallback-settings-"));
+  vi.stubEnv("PI_OFFLINE", "1");
+  let runtime: Runtime | undefined;
+  try {
+    await writeStoredOptions(directory, {
+      workspacesRoots: [directory],
+      webPushSubject: "mailto:test@example.com",
+      defaultProvider: "faux",
+      defaultModel: "chat",
+      memoryModel: "faux/summary",
+    });
+    const config = await loadConfig(directory);
+    expect(config.mainFallbackModel).toBeUndefined();
+    expect(config.memoryFallbackModel).toBeUndefined();
+    const faux = fauxProvider({
+      models: [{ id: "chat" }, { id: "summary" }, { id: "a" }, { id: "tools/b" }],
+    });
+    runtime = await Runtime.open(config, {
+      resume: false,
+      beforeStart: (opened) => opened.models.registerNativeProvider(faux.provider),
+    });
+    const owner = createOwnerRpcHandler(runtime, {
+      settingsStatus: () => ({
+        mainFallbackModel: config.mainFallbackModel,
+        memoryFallbackModel: config.memoryFallbackModel,
+      }),
+    } as OwnerRpcServices);
+    const rpc = { signal: new AbortController().signal };
+    const set = (scope: "main" | "memory", modelId: string | null) =>
+      owner(`settings.${scope}-fallback-model`, { modelId }, rpc).then(({ value }) => value);
+
+    vi.spyOn(runtime, "validateAntigravityModel").mockResolvedValue(undefined);
+    await expect(set("main", "unknown/a")).rejects.toMatchObject({ code: "BAD_INPUT" });
+    await expect(set("memory", "antigravity/neon")).rejects.toMatchObject({ code: "BAD_INPUT" });
+    expect(await set("main", "antigravity/neon")).toEqual({
+      mainFallbackModel: "antigravity/neon",
+      memoryFallbackModel: undefined,
+    });
+    await set("main", "faux/a");
+    expect(await set("memory", "faux/tools/b")).toEqual({
+      mainFallbackModel: "faux/a",
+      memoryFallbackModel: "faux/tools/b",
+    });
+    expect(await loadConfig(directory)).toMatchObject({
+      mainFallbackModel: "faux/a",
+      memoryFallbackModel: "faux/tools/b",
+    });
+    expect(await set("main", null)).toEqual({
+      mainFallbackModel: undefined,
+      memoryFallbackModel: "faux/tools/b",
+    });
+    expect(await readStoredOptions(directory)).not.toHaveProperty("mainFallbackModel");
+    await set("memory", null);
+    expect(await readStoredOptions(directory)).not.toHaveProperty("memoryFallbackModel");
+    expect(await loadConfig(directory)).toMatchObject({
+      mainFallbackModel: undefined,
+      memoryFallbackModel: undefined,
+      defaultModel: "chat",
+      memoryModel: "faux/summary",
+    });
+  } finally {
+    await runtime?.close();
+    await rm(directory, { recursive: true, force: true });
+    vi.unstubAllEnvs();
   }
 });
 

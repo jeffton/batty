@@ -26,6 +26,8 @@ import {
   setAntigravityEnabled,
   setBraveSearchKey,
   setDefaultModel,
+  setMainFallbackModel,
+  setMemoryFallbackModel,
   setMemoryLanguage,
   setMemoryModel,
 } from "./options";
@@ -277,6 +279,43 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
       defaultModel: settings.defaultModel,
       defaultThinkingLevel: settings.defaultThinkingLevel,
     });
+    return settingsStatus();
+  });
+  async function fallbackModelId(modelId: string | null, allowAntigravity: boolean) {
+    if (modelId === null) return undefined;
+    if (typeof modelId !== "string") badInput("Model must be provider/modelId or null");
+    const slash = modelId.indexOf("/");
+    const provider = modelId.slice(0, slash);
+    if (slash < 1 || !modelId.slice(slash + 1).trim())
+      badInput(`Fallback model unavailable: ${modelId}`);
+    if (provider === ANTIGRAVITY) {
+      if (!allowAntigravity) badInput("Memory compression requires a Pi model");
+      if (config.antigravityEnabled === false) badInput(ANTIGRAVITY_DISABLED);
+      try {
+        await runtime.validateAntigravityModel(modelId, undefined);
+      } catch (error) {
+        badInput((error as Error).message);
+      }
+      return modelId;
+    }
+    if (!runtime.models.getPhysicalModel(provider, modelId.slice(slash + 1)))
+      badInput(`Fallback model unavailable: ${modelId}`);
+    return modelId;
+  }
+  add("settings.main-fallback-model", async ({ modelId }) => {
+    const settings = await setMainFallbackModel(
+      config.battyDir,
+      await fallbackModelId(modelId, true),
+    );
+    config.mainFallbackModel = settings.mainFallbackModel;
+    return settingsStatus();
+  });
+  add("settings.memory-fallback-model", async ({ modelId }) => {
+    const settings = await setMemoryFallbackModel(
+      config.battyDir,
+      await fallbackModelId(modelId, false),
+    );
+    config.memoryFallbackModel = settings.memoryFallbackModel;
     return settingsStatus();
   });
   add("settings.memory-language", async ({ language }) => {

@@ -419,6 +419,7 @@ export interface ModelOption {
   thinkingLevels: string[];
   supportsImages: boolean;
   agentOnly?: boolean;
+  virtual?: boolean;
 }
 
 export interface ModelCatalog {
@@ -496,7 +497,9 @@ export interface ProviderAuthAttemptStatus {
 export interface AppSettingsStatus {
   workingHours?: WorkingHours;
   cloudBrowserAvailable?: boolean;
+  mainFallbackModel?: string;
   memoryModel: string;
+  memoryFallbackModel?: string;
   memoryLanguage: string;
   memoryReasoning: string;
   braveSearchConfigured: boolean;

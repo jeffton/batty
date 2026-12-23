@@ -4,7 +4,11 @@ import { expect, test, vi } from "vite-plus/test";
 import MemoryTreeView from "./MemoryTreeView.vue";
 import { getMemoryTree, expandMemoryNode } from "@/client/lib/api";
 
-vi.mock("@/client/lib/api", () => ({ getMemoryTree: vi.fn(), expandMemoryNode: vi.fn() }));
+vi.mock("@/client/lib/api", () => ({
+  getMemoryStatus: vi.fn().mockResolvedValue({}),
+  getMemoryTree: vi.fn(),
+  expandMemoryNode: vi.fn(),
+}));
 const root = {
   id: 0,
   count: 2,
@@ -29,6 +33,7 @@ test("loads only overview, expands lazily, reads original and collapses with bre
     global: { stubs: { RouterLink: { template: "<a><slot /></a>" } } },
   });
   await flushPromises();
+  expect(wrapper.find("[role=alert]").exists()).toBe(false);
   expect(expandMemoryNode).not.toHaveBeenCalled();
   await wrapper.get(".node").trigger("click");
   await flushPromises();

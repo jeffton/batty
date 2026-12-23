@@ -1,9 +1,9 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import type { MemoryModelRef } from "./memory-model";
+import { getMemoryModel, type MemoryModelRef } from "./memory-model";
 import {
   LiveDoc,
   ProviderDoc,
@@ -20,6 +20,7 @@ import {
   accountMemoryCall,
   emptyMemoryUsage,
   type MemoryCall,
+  type MemoryFallback,
 } from "./memory-usage";
 import { projectEntry, type MemoryLeaf } from "./memory-projection";
 import {
@@ -77,6 +78,7 @@ export { MemoryIndexDoc, MemoryMaintenanceDoc, MemoryNodesDoc } from "./memory-d
 export type MemoryConfig = {
   memoryLanguage?: string;
   memoryModel?: MemoryModelRef;
+  memoryFallbackModel?: string;
   memoryReasoning?: string;
   nodeBytes?: number;
   viewBytes?: number;
@@ -89,13 +91,19 @@ export type MemoryConfig = {
   rebuildRequested?: boolean;
 };
 
-export function createMemory(config: MemoryConfig, models: Models) {
+export function createMemory(
+  config: MemoryConfig,
+  models: Models,
+  resolveFallback = (id: string) => getMemoryModel(models, id),
+) {
   let harness: Harness;
   let main: Conversation;
   let index: MemoryIndex;
   let loaded = false;
   let rootSessionId: string;
   let lastError: string | undefined;
+  let lastFallback: MemoryFallback | undefined;
+  let historyChanged = new AbortController();
   const background = withCancel(BACKGROUND_CONTEXT);
   let unsubscribe = () => {};
   let unsubscribeClose = () => {};
@@ -256,6 +264,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
     if (loaded) return;
     const stored = await harness.snapshot(Index, main.id, context);
     index = stored ? structuredClone(stored) : { count: 0, cursor: 0, viewCount: 0, parts: [] };
+    lastFallback = (await harness.snapshot(MemoryUsageDoc, main.id, context))?.fallback;
     const checkpoint = await harness.snapshot(Maintenance, main.id, context);
     maintenance =
       checkpoint && checkpoint.generation === (index.generation ?? 0)
@@ -302,13 +311,20 @@ export function createMemory(config: MemoryConfig, models: Models) {
         const totals = await tx.doc(MemoryUsageDoc, main.id);
         totals.since ??= call.startedAt;
         accountMemoryCall(totals[call.operation], call);
+        if (call.fallback && (!totals.fallback || call.fallback.at >= totals.fallback.at)) {
+          totals.fallback = call.fallback;
+        }
         await tx.appendEntry(main.id, {
           kind: "batty.memory-call",
           data: { ...call, usage: call.usage ? { ...call.usage } : null },
         });
       }, BACKGROUND_CONTEXT);
-    } catch {
-      throw new MemoryFatalError("Unable to persist memory usage accounting");
+      if (call.fallback && (!lastFallback || call.fallback.at >= lastFallback.at))
+        lastFallback = call.fallback;
+    } catch (error) {
+      throw new MemoryFatalError(`Unable to persist memory usage accounting: ${String(error)}`, {
+        cause: error,
+      });
     }
   }
   async function childText(part: Part, context: Context, generation: number) {
@@ -350,6 +366,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
   ) {
     const existing = await nodeAt(part, context, generation);
     if (!force && existing !== undefined) return;
+    context = withAbortSignal(historyChanged.signal, context);
     const source = await nodeSource(part, context, (child) =>
       childText(child, context, generation),
     );
@@ -688,7 +705,13 @@ export function createMemory(config: MemoryConfig, models: Models) {
       return { view: snapshotView(prepared.view, prepared.snapshot), snapshot: prepared.snapshot };
     });
   }
-  const compress = createMemoryCompressor(config, models, recordMemoryCall, report);
+  const compress = createMemoryCompressor(
+    config,
+    models,
+    recordMemoryCall,
+    report,
+    resolveFallback,
+  );
   const { zoom, zoomOutput, date, browserOverview, browserNode } = createMemoryReader({
     load,
     getIndex: () => index,
@@ -746,6 +769,8 @@ export function createMemory(config: MemoryConfig, models: Models) {
         context,
       );
       (index.closedTasks ??= []).push(...closed);
+      historyChanged.abort(new MemoryFatalError("Memory source changed during rewind"));
+      historyChanged = new AbortController();
     });
   return {
     extension: requests.extension,
@@ -843,7 +868,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
     search,
     async repair(roots: Part[], generation: number, dryRun = false) {
       return writeExclusive(async () => {
-        const context = background.context;
+        const context = withAbortSignal(historyChanged.signal, background.context);
         await exclusive(() => load(context));
         if (generation !== (index.generation ?? 0))
           throw new RangeError("Active memory generation changed");
@@ -946,6 +971,7 @@ export function createMemory(config: MemoryConfig, models: Models) {
         cacheBytes: cache.bytes,
         cacheEntries: cache.size,
         error: lastError,
+        ...(lastFallback ? { fallback: lastFallback } : {}),
         ...(rebuildProgress ? { rebuild: { ...rebuildProgress, error: rebuildError } } : {}),
       };
     },

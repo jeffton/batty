@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -27,6 +27,8 @@ const deadlineMs = realDeadline ? MODEL_STREAM_IDLE_TIMEOUT_MS : shortDeadlineMs
 const timeoutOverrideMs = realDeadline ? undefined : shortDeadlineMs;
 const bashSeconds = realDeadline ? deadlineMs / 1000 + 1 : 1.5;
 const mainModel = "stream-lifetime-fixture";
+
+afterEach(() => vi.useRealTimers());
 
 const tool = (name: string, args: Record<string, JsonValue>) =>
   fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
@@ -141,32 +143,36 @@ test.each(["provider", "finalization"] as const)(
           return fauxAssistantMessage("queue drained");
         },
       ]);
+      const phaseDeadline = AbortSignal.timeout(deadlineMs + 5000);
+      const phaseContext = withAbortSignal(phaseDeadline, context);
+      const waitForAbort = once(phaseDeadline, "abort").then(() => phaseDeadline.throwIfAborted());
+      const waitForPhase = <T>(promise: Promise<T>) => Promise.race([promise, waitForAbort]);
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const first = await runtime.main.submit(
           { type: "input", content: "start worker" },
-          context,
+          phaseContext,
         );
-        await entered[0]!.promise;
+        await waitForPhase(entered[0]!.promise);
         const queued = [];
         for (const number of ["one", "two"]) {
           queued.push(
             await runtime.main.submit(
               { type: "input", whenBusy: "followUp", content: `follow-up ${number}` },
-              context,
+              phaseContext,
             ),
           );
         }
         for (const attempt of entered) {
-          await attempt.promise;
+          await waitForPhase(attempt.promise);
           await vi.advanceTimersByTimeAsync(shortDeadlineMs);
         }
-        expect(await first.wait(context)).toMatchObject({
+        expect(await first.wait(phaseContext)).toMatchObject({
           status: "unanswered",
           reason: "model_error",
           detail: expect.stringContaining("Model stream stalled"),
         });
-        await followup.promise;
+        await waitForPhase(followup.promise);
         const state = await runtime.state();
         const errors = state.messages.filter(
           (m) => m.role === "assistant" && m.stopReason === "error",
@@ -178,8 +184,8 @@ test.each(["provider", "finalization"] as const)(
         release.resolve();
         conclude.resolve();
         for (const submission of queued)
-          expect((await submission.wait(context)).status).toBe("done");
-        await runtime.main.waitForIdle(context);
+          expect((await submission.wait(phaseContext)).status).toBe("done");
+        await runtime.main.waitForIdle(phaseContext);
         const final = await runtime.state();
         expect(final.messages.at(-1)).toMatchObject({
           role: "assistant",

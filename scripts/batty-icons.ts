@@ -70,26 +70,38 @@ function raster(svg: string, size: number) {
   return sharp(Buffer.from(svg)).resize(size).png().toBuffer();
 }
 
-export async function renderIcons(logo: Logo) {
-  const svg = await composeLogo(logo);
-  const transparent = await sharp(Buffer.from(svg)).raw().toBuffer({ resolveWithObject: true });
-  const resize = (size: number) =>
-    sharp(transparent.data, { raw: transparent.info }).resize(size).png().toBuffer();
-  const small = await resize(96);
-  const icons: Record<IconVariant, Buffer> = {
-    "96": small,
-    hdr: await hdrLogo(small),
-    "192": await resize(192),
-    "512": await resize(512),
-    apple: await raster(fullBleed(svg, "apple"), 180),
-    dock: await raster(fullBleed(svg, "dock"), 1024),
-    maskable: await raster(fullBleed(svg, "maskable"), 1024),
-    sleep: await sharp(Buffer.from(sleeping(svg)))
-      .resize(512)
-      .webp({ quality: 95 })
-      .toBuffer(),
-  };
-  return icons;
+function createIconRenderer(logo: Logo) {
+  const svg = composeLogo(logo);
+  let transparent: Promise<{ data: Buffer; info: sharp.OutputInfo }> | undefined;
+  const pending = new Map<IconVariant, Promise<Buffer>>();
+
+  async function render(variant: IconVariant): Promise<Buffer> {
+    if (variant === "hdr") return hdrLogo(await get("96"));
+
+    const source = await svg;
+    if (variant === "apple" || variant === "dock" || variant === "maskable")
+      return raster(fullBleed(source, variant), variant === "apple" ? 180 : 1024);
+    if (variant === "sleep")
+      return sharp(Buffer.from(sleeping(source)))
+        .resize(512)
+        .webp({ quality: 95 })
+        .toBuffer();
+
+    const { data, info } = await (transparent ??= sharp(Buffer.from(source))
+      .raw()
+      .toBuffer({ resolveWithObject: true }));
+    return sharp(data, { raw: info }).resize(Number(variant)).png().toBuffer();
+  }
+
+  function get(variant: IconVariant) {
+    const cached = pending.get(variant);
+    if (cached) return cached;
+    const result = render(variant);
+    pending.set(variant, result);
+    return result;
+  }
+
+  return get;
 }
 
 export function battyIcons(): Plugin {
@@ -97,18 +109,18 @@ export function battyIcons(): Plugin {
     name: "batty-icons",
     async generateBundle() {
       for (const logo of logos) {
-        const icons = await renderIcons(logo);
+        const render = createIconRenderer(logo);
         for (const variant of ICON_VARIANTS) {
           this.emitFile({
             type: "asset",
             fileName: iconPath(logo, variant),
-            source: icons[variant],
+            source: await render(variant),
           });
         }
       }
     },
     configureServer(server) {
-      const pending = new Map<Logo, ReturnType<typeof renderIcons>>();
+      const renderers = new Map<Logo, ReturnType<typeof createIconRenderer>>();
       const paths = new Map(
         logos.flatMap((logo) =>
           ICON_VARIANTS.map(
@@ -120,14 +132,16 @@ export function battyIcons(): Plugin {
         const icon = paths.get(request.url!);
         if (!icon) return next();
         try {
-          if (!pending.has(icon.logo)) {
-            pending.set(icon.logo, renderIcons(icon.logo));
+          let render = renderers.get(icon.logo);
+          if (!render) {
+            render = createIconRenderer(icon.logo);
+            renderers.set(icon.logo, render);
           }
-          const icons = await pending.get(icon.logo)!;
+          const result = await render(icon.variant);
           response.setHeader("Content-Type", icon.variant === "sleep" ? "image/webp" : "image/png");
-          response.end(icons[icon.variant]);
+          response.end(result);
         } catch (error) {
-          pending.delete(icon.logo);
+          renderers.delete(icon.logo);
           next(error);
         }
       });

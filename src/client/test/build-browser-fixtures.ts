@@ -29,6 +29,13 @@ export default async function setup(project: TestProject) {
         minify: false,
         reportCompressedSize: false,
         rollupOptions: {
+          output: {
+            codeSplitting: {
+              groups: [
+                { name: "shared", test: /[\\/]src[\\/](client|shared)[\\/]/, minShareCount: 2 },
+              ],
+            },
+          },
           input: ["index.html", ...globSync("src/client/{components,lib}/*.fixture.html")],
         },
       },

@@ -3,6 +3,24 @@ import { battyIcons } from "./scripts/batty-icons";
 import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vite-plus";
+import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
+
+// Vitest groups by project name, leaving the slow isolated browser tests at the tail.
+// Keep each pool together for worker reuse and mix server Chrome launches with Node work.
+class SuiteOrder extends BaseSequencer {
+  override async sort(files: TestSpecification[]) {
+    const ordered = await super.sort(files);
+    const others = ordered.filter((file) => file.project.name !== "server");
+    others.sort((a, b) => Number(b.project.config.isolate) - Number(a.project.config.isolate));
+
+    const server = ordered.filter((file) => file.project.name === "server");
+    const isBrowser = (file: TestSpecification) => path.basename(file.moduleId).includes("browser");
+    const browsers = server.filter(isBrowser);
+    const rest = server.filter((file) => !isBrowser(file));
+    const mixed = rest.flatMap((file, i) => (browsers[i] ? [file, browsers[i]] : [file]));
+    return [...others, ...mixed, ...browsers.slice(rest.length)];
+  }
+}
 
 // These tests require Node's MessageChannel or native Error identity across fetch/DOM calls.
 const nativeClientTests = [
@@ -86,6 +104,9 @@ export default defineConfig({
     // Eight workers use the maintained eight-core host without the timeouts
     // observed at twelve. CLI overrides support other development hosts.
     maxWorkers: 8,
+    sequence: process.argv.some((arg) => arg.startsWith("--sequence.shuffle"))
+      ? {}
+      : { sequencer: SuiteOrder },
     maxConcurrency: 2,
     execArgv: ["--no-experimental-webstorage"],
     projects: [
@@ -131,6 +152,8 @@ export default defineConfig({
       {
         test: {
           name: "browser",
+          // Keep Chromium profiles and IndexedDB off the host's persistent /var/tmp.
+          env: process.platform === "linux" ? { TMPDIR: "/tmp" } : {},
           globalSetup: ["src/client/test/build-browser-fixtures.ts"],
           // Browser startup, fixture compilation and systemd-backed calls are
           // integration work, not 5-second unit tests. Locator waits still fail fast.

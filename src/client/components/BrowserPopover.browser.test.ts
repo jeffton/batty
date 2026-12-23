@@ -181,8 +181,7 @@ test.each([390, 1100])(
         await expect
           .poll(
             async () =>
-              (await canvas.getAttribute("data-revision")) ===
-              (await service.cloudState(attachedBrowserId)).revision,
+              (await canvas.getAttribute("data-revision")) === (await captureState()).revision,
             // A new native capture must be encoded, streamed and decoded after
             // tab changes; allow that pipeline to converge under suite load.
             { timeout: 10_000 },
@@ -214,7 +213,7 @@ test.each([390, 1100])(
         await page.getByRole("button", { name: "Choose tab", exact: true }).click();
       };
       await aligned("red");
-      const viewer = await service.cloudTarget(attachedBrowserId);
+      const viewer = await service.cloudCaptureTarget(attachedBrowserId);
       const opened = await service.execute(
         owner,
         { action: "open", url: `${backendUrl}/color/blue`, newPage: true },
@@ -222,7 +221,7 @@ test.each([390, 1100])(
         "worker",
       );
       await aligned("red");
-      const beforePopup = await service.cloudState(attachedBrowserId);
+      const beforePopup = await captureState();
       const [popup] = await Promise.all([
         viewer.page.context().waitForEvent("page"),
         service.execute(
@@ -233,15 +232,11 @@ test.each([390, 1100])(
         ),
       ]);
       await popup.waitForLoadState("domcontentloaded");
-      await expect
-        .poll(async () => (await service.cloudState(attachedBrowserId)).revision)
-        .not.toBe(beforePopup.revision);
+      await expect.poll(async () => (await captureState()).revision).not.toBe(beforePopup.revision);
       await aligned("red");
       await page.getByRole("button", { name: "Choose tab", exact: true }).click();
       await page.locator(".cloud-browser-tabs__select").filter({ hasText: "blue" }).first().click();
-      await expect
-        .poll(async () => (await service.cloudState(attachedBrowserId)).pageId)
-        .toBe(opened.details.pageId);
+      await expect.poll(async () => (await captureState()).pageId).toBe(opened.details.pageId);
       await aligned("blue");
     } finally {
       await context.close();
@@ -322,7 +317,7 @@ test("autofill detects login steps without submitting or exposing values to cont
     const username = panel.getByRole("textbox", { name: "Username or email" });
     const password = panel.getByLabel("Password", { exact: true });
     const address = page.getByRole("textbox", { name: "Browser address" });
-    const remote = (await service.cloudTarget(attachedBrowserId)).page;
+    const remote = (await service.cloudCaptureTarget(attachedBrowserId)).page;
     expect(await address.inputValue()).toBe(new URL(backendUrl).origin);
     await expectCompactAddressRow(page);
     await address.focus();
@@ -347,7 +342,7 @@ test("autofill detects login steps without submitting or exposing values to cont
     });
     await page.getByRole("status", { name: "Filling remote login" }).waitFor();
     const signIn = (await remote.getByRole("button", { name: "Sign in" }).boundingBox())!;
-    const state = await service.cloudState(attachedBrowserId);
+    const state = await captureState();
     const canvas = (await page.locator(".cloud-browser__image").boundingBox())!;
     const x = signIn.x + signIn.width / 2;
     const y = signIn.y + signIn.height / 2;
@@ -377,7 +372,7 @@ test("autofill detects login steps without submitting or exposing values to cont
     await retry.focus();
     // Focus is on the Retry button when the mobile keyboard is dismissed, not an input.
     // The remote frame geometry must not change and discard the local login form.
-    const beforeRetry = await service.cloudState(attachedBrowserId);
+    const beforeRetry = await captureState();
     await page.setViewportSize({ width: 390, height: 480 });
     await expect
       .poll(() =>
@@ -391,7 +386,7 @@ test("autofill detects login steps without submitting or exposing values to cont
       .toBe("test-corrected-password");
     const keyboardBounds = (await password.boundingBox())!;
     expect(keyboardBounds.y + keyboardBounds.height).toBeLessThanOrEqual(480);
-    expect((await service.cloudState(attachedBrowserId)).revision).toBe(beforeRetry.revision);
+    expect((await captureState()).revision).toBe(beforeRetry.revision);
     await password.press("Enter");
     expect(await remote.locator("body").getAttribute("data-submitted")).toBeNull();
     expect(controls.join("\n")).not.toMatch(/test-(?:local|corrected)-password/);
@@ -401,7 +396,7 @@ test("autofill detects login steps without submitting or exposing values to cont
     await page.setViewportSize({ width: 390, height: 844 });
     await username.blur();
     await page.clock.runFor(350);
-    expect((await service.cloudState(attachedBrowserId)).revision).toBe(compactRevision);
+    expect((await captureState()).revision).toBe(compactRevision);
     expect(await username.inputValue()).toBe("test-manager-user");
     await password.fill("test-corrected-password");
     await page.clock.runFor(350);
@@ -415,7 +410,7 @@ test("autofill detects login steps without submitting or exposing values to cont
     await password.fill("");
     await password.blur();
     await page.clock.runFor(350);
-    expect((await service.cloudState(attachedBrowserId)).revision).toBe(compactRevision);
+    expect((await captureState()).revision).toBe(compactRevision);
     expect(await gap()).toBeGreaterThan(50);
     const compactSignIn = (await remote.getByRole("button", { name: "Sign in" }).boundingBox())!;
     await tapRemote(
@@ -517,7 +512,7 @@ test("initial login frame fills mobile viewport before focusing local fields", a
     const fit = await fittedViewerFrame(page);
     await page.getByRole("button", { name: "Close popover", exact: true }).click();
     await panel.waitFor({ state: "hidden" });
-    const remote = (await service.cloudTarget(attachedBrowserId)).page;
+    const remote = (await service.cloudCaptureTarget(attachedBrowserId)).page;
     await service.cloudControl(attachedBrowserId, {
       action: "viewport",
       width: fit.width,
@@ -546,9 +541,13 @@ test("initial login frame fills mobile viewport before focusing local fields", a
   }
 }, 30_000);
 
+async function captureState() {
+  return (await service.cloudCaptureTarget(attachedBrowserId)).state;
+}
+
 async function inspect(script: string) {
   // Read the same live page without an agent action invalidating its revision.
-  return (await service.cloudTarget(attachedBrowserId)).page.evaluate(
+  return (await service.cloudCaptureTarget(attachedBrowserId)).page.evaluate(
     // eslint-disable-next-line no-eval -- Read-only assertions inspect the page's main world.
     (source) => globalThis.eval(source),
     script,
@@ -557,11 +556,11 @@ async function inspect(script: string) {
 async function fittedViewerFrame(page: Page) {
   // Remote viewport changes precede encoder restart and the viewer's next paint.
   // Wait for geometry, revision and decoded bitmap together, not just any frame.
-  let fitted!: Awaited<ReturnType<typeof service.cloudState>>;
+  let fitted!: Awaited<ReturnType<typeof captureState>>;
   await expect
     .poll(
       async () => {
-        const state = await service.cloudState(attachedBrowserId);
+        const state = await captureState();
         const ready = await page
           .locator(".cloud-browser__image")
           .evaluate((canvas: HTMLCanvasElement, state) => {
@@ -588,7 +587,7 @@ async function fittedViewerFrame(page: Page) {
 }
 async function tapRemote(page: Page, x: number, y: number) {
   const image = page.locator(".cloud-browser__image");
-  const state = await service.cloudState(attachedBrowserId);
+  const state = await captureState();
   await expect.poll(() => image.getAttribute("data-revision")).toBe(state.revision);
   const bounds = (await image.boundingBox())!;
   await page.touchscreen.tap(
@@ -598,7 +597,7 @@ async function tapRemote(page: Page, x: number, y: number) {
 }
 async function swipe(page: Page, x: number, y: number, distance: number, steps = 5, delay = 35) {
   const image = page.locator(".cloud-browser__image");
-  const state = await service.cloudState(attachedBrowserId);
+  const state = await captureState();
   await expect.poll(() => image.getAttribute("data-revision")).toBe(state.revision);
   const bounds = (await image.boundingBox())!;
   const px = bounds.x + (x * bounds.width) / state.width;
@@ -712,7 +711,7 @@ test("mobile live session fits its viewport and edits the focused remote field",
       .toBe("Live shared browser æøå");
     await input.fill("");
     await expect.poll(() => inspect("document.querySelector('#typed').value")).toBe("");
-    const target = (await service.cloudTarget(attachedBrowserId)).page;
+    const target = (await service.cloudCaptureTarget(attachedBrowserId)).page;
     await input.fill("edited");
     await input.press("Enter");
     await target.locator("body[data-submitted]").waitFor({ timeout: 10_000 });
@@ -721,7 +720,7 @@ test("mobile live session fits its viewport and edits the focused remote field",
     await expect
       .poll(async () => (await input.boundingBox())!.y + (await input.boundingBox())!.height)
       .toBeLessThan(430);
-    expect((await service.cloudState(attachedBrowserId)).height).toBe(remote.height);
+    expect((await captureState()).height).toBe(remote.height);
     await popover.getByRole("button", { name: "Done", exact: true }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect
@@ -784,9 +783,7 @@ test("native touch drag and cancellation survive rotation and disconnect", async
       .poll(() => inspect("Number(document.body.dataset.starts)"))
       .toBeGreaterThan(startsBeforeRotation);
     await page.setViewportSize({ width: 844, height: 390 });
-    await expect
-      .poll(async () => (await service.cloudState(attachedBrowserId)).width)
-      .toBeGreaterThan(750);
+    await expect.poll(async () => (await captureState()).width).toBeGreaterThan(750);
     await expect
       .poll(() => inspect("Number(document.body.dataset.cancels)"))
       .toBeGreaterThan(cancels);
@@ -802,7 +799,7 @@ test("native touch drag and cancellation survive rotation and disconnect", async
     await expect
       .poll(() => inspect("Number(document.body.dataset.starts)"))
       .toBeGreaterThan(starts);
-    const remotePage = (await service.cloudTarget(attachedBrowserId)).page;
+    const remotePage = (await service.cloudCaptureTarget(attachedBrowserId)).page;
     await page.getByRole("button", { name: "Close popover" }).click();
     await expect
       .poll(() => inspect("Number(document.body.dataset.cancels)"))
@@ -865,7 +862,7 @@ test("DPR3 frames cover all viewport corners and align edge taps", async () => {
       [true, true, false],
     ];
     await fittedViewerFrame(page);
-    const original = await service.cloudTarget(attachedBrowserId);
+    const original = await service.cloudCaptureTarget(attachedBrowserId);
     await expect.poll(() => canvas.getAttribute("data-revision")).toBe(original.state.revision);
     // A large bitmap is insufficient: all four viewport corners must contain the page.
     await expect.poll(colors).toEqual(expected);
@@ -877,7 +874,7 @@ test("DPR3 frames cover all viewport corners and align edge taps", async () => {
     ]);
     await tapRemote(page, original.state.width * 0.875, original.state.height * 0.85);
     await expect.poll(() => inspect("document.body.dataset.clicks")).toBe("1");
-    expect((await service.cloudTarget(attachedBrowserId)).page).toBe(original.page);
+    expect((await service.cloudCaptureTarget(attachedBrowserId)).page).toBe(original.page);
     await page.getByRole("button", { name: "Close popover" }).click();
   } finally {
     await context.close();

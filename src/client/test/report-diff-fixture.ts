@@ -92,6 +92,21 @@ export async function workerReportDiffFixture(
           });
         if (last.role === "user" && text.includes("Coordinate code project"))
           return call("subagent", { action: "run", prompt: "Edit separate project" });
+        if (
+          nested &&
+          last.role === "toolResult" &&
+          last.toolName === "subagent" &&
+          text.includes("Started. Session ID:") &&
+          request.messages.some(
+            (message) =>
+              message.role === "user" &&
+              JSON.stringify(message.content).includes("Coordinate code project"),
+          )
+        )
+          return call("subagent", {
+            action: "await",
+            sessionId: /Session ID: (\d+)/.exec(text)![1]!,
+          });
         if (last.role === "user" && text.includes("Edit separate project"))
           return report("Planning only");
         if (

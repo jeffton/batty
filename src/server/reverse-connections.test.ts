@@ -149,7 +149,7 @@ test("revoking the local grant closes the actual socket and blocks further reque
   }
 });
 
-test.each(["impostor", "legacy"] as const)(
+test.each(["impostor", "legacy", "v1"] as const)(
   "%s peer cannot command, fetch files or unpair on an incompatible socket",
   async (kind) => {
     const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -171,7 +171,8 @@ test.each(["impostor", "legacy"] as const)(
             value: {
               instanceId: kind === "impostor" ? "impostor" : "windows-instance",
               grantId: "remote-grant",
-              protocolVersion: kind === "impostor" ? NODE_PROTOCOL_VERSION : undefined,
+              protocolVersion:
+                kind === "impostor" ? NODE_PROTOCOL_VERSION : kind === "v1" ? 1 : undefined,
             },
           };
         },
@@ -209,7 +210,7 @@ test.each(["impostor", "legacy"] as const)(
       expect(domain).not.toHaveBeenCalled();
       expect(updateIdentity).not.toHaveBeenCalled();
       expect(manager.hasControl("peer")).toBe(false);
-      if (kind === "legacy") {
+      if (kind === "legacy" || kind === "v1") {
         expect(manager.status("peer")).toMatchObject({ state: "error", upgradeRequired: true });
         expect(() => manager.channel(connection)).toThrow("Update both Batty peers");
       }

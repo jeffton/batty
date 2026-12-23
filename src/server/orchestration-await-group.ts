@@ -9,6 +9,7 @@ import {
   type TaskId,
   type RunningTask,
   type TaskRuntime,
+  type Tx,
 } from "@earendil-works/pi-durable";
 import { ArchivedWorker, DeliveryRecord } from "./orchestration-history";
 import {
@@ -26,6 +27,7 @@ import {
   type WorkerResult,
 } from "./orchestration-result";
 import { remoteResultKey } from "./remote-await";
+import { acceptsChild } from "./rewound-delivery";
 import type { NodeOutputs } from "../shared/node-api";
 
 export type RemoteAwaitTarget = {
@@ -64,6 +66,33 @@ function reportKey(target: AwaitTarget, parentId: ConversationId) {
   return "node" in target
     ? remoteResultKey(target.node, target.assignmentId, parentId)
     : localResultKey(target.assignmentId);
+}
+
+export async function unfinishedChildren(tx: Tx, parentId: ConversationId) {
+  const { completion } = await tx.doc(WorkerDoc, parentId);
+  if (!completion?.children || !(await acceptsChild(tx, parentId, completion.owner))) return [];
+  const pending: string[] = [];
+  for (const [id, child] of Object.entries(completion.children)) {
+    if (typeof child === "number") {
+      const delivery = await tx.task(child);
+      if (!delivery || delivery.state.status === "terminal") continue;
+    }
+    const requestId =
+      typeof child === "number" ? localResultKey(child) : reportKey(child, parentId);
+    const { join } = await tx.doc(
+      DeliveryRecord,
+      typeof child === "number" ? String(child) : requestId,
+      {},
+    );
+    if (
+      join !== undefined &&
+      Object.values(completion.waits).some((waiter) => waiter === join) &&
+      (await tx.task(join))?.state.status !== "terminal"
+    )
+      continue;
+    if (!(await workerResultReceipt(tx, parentId, requestId)).committed) pending.push(id);
+  }
+  return pending;
 }
 
 function resultSource(
@@ -312,12 +341,17 @@ export function createAwaitGroup(services: OrchestrationServices) {
           ...(running ? { control: { terminate: true as const } } : {}),
         };
       }
+      const children = isMain
+        ? undefined
+        : (await api.snapshot(WorkerDoc, api.conversationId, ctx))?.completion?.children;
       const remote = new Map(
         await Promise.all(
           ids
             .filter((id) => id.startsWith("remote:"))
             .map(async (id) => {
               if (!services.remoteWorkers) throw new Error("Remote instances are not configured");
+              const child = children?.[id];
+              if (typeof child === "object") return [id, child] as const;
               return [id, await services.remoteWorkers.awaitTarget(id, isMain, api, ctx)] as const;
             }),
         ),
@@ -335,11 +369,13 @@ export function createAwaitGroup(services: OrchestrationServices) {
           }
           const seed = local.get(id)!;
           const worker = current.workers[id] ?? (await tx.doc(ArchivedWorker, id, seed));
-          if (!(await tx.task(worker.active!)) || !(await tx.conversation(worker.id)))
+          const child = children?.[id];
+          const assignmentId = typeof child === "number" ? child : worker.active!;
+          if (!(await tx.task(assignmentId)) || !(await tx.conversation(worker.id)))
             throw new Error(`Subagent session ${id} not found`);
           targets.push({
             sessionId: id,
-            assignmentId: worker.active!,
+            assignmentId,
             owned: worker.parentId === api.conversationId,
           });
         }

@@ -129,6 +129,11 @@ export type WorkerMetadata = {
     retiring?: boolean;
     inputs: SubmissionId[];
     waits: Record<string, TaskId<null>>;
+    children?: Record<
+      string,
+      TaskId<string> | import("./orchestration-await-group").RemoteAwaitTarget
+    >;
+    stoppedChildren?: string[];
   };
 };
 
@@ -194,11 +199,24 @@ export type DeliveryInput = {
   files?: import("./worker-files").WorkerInputFile[];
   report: boolean;
   previous?: TaskId<string>;
+  parentAssignment?: TaskId<string>;
   runId?: string;
   change?: RunChange;
   workspaceId?: string;
 };
 export interface RemoteWorkerService {
+  reconcileChildren?(
+    parentId: ConversationId,
+    owner: TaskId<string>,
+    context: Context,
+    signal?: AbortSignal,
+  ): Promise<"resolved" | "pending" | "offline">;
+  waitForChildren?(
+    parentId: ConversationId,
+    owner: TaskId<string>,
+    signal: AbortSignal,
+    context: Context,
+  ): Promise<void>;
   awaitTarget(
     sessionId: string,
     isMain: boolean,

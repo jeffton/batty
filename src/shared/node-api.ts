@@ -11,7 +11,7 @@ import type {
   UiMessage,
 } from "./types";
 
-export const NODE_PROTOCOL_VERSION = 1;
+export const NODE_PROTOCOL_VERSION = 2;
 
 export type NodeCommandInput = {
   requestId: string;
@@ -81,7 +81,7 @@ export interface NodeOutputs {
   "node.unpair": { ok: true };
   "node.command": {
     output?: JsonValue;
-    details?: { assignmentId: string; originRequestId?: string };
+    details?: { assignmentId?: string; stoppedAssignmentIds?: string[]; originRequestId?: string };
     control?: JsonValue;
     isError?: boolean;
     presentation?: NodePresentation;
@@ -92,7 +92,10 @@ export interface NodeOutputs {
     presentation?: NodePresentation;
     originRequestId?: string;
   };
-  "node.assignment.sessions": Record<string, string | null>;
+  "node.assignment.sessions": Record<
+    string,
+    { sessionId: string; assignmentId: string } | "pending" | null
+  >;
   "node.file": NodeFile;
   "node.catalog.watch": null;
   "node.session.get": NodeSessionState;

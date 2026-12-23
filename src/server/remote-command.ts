@@ -114,8 +114,19 @@ export function createRemoteCommands(
                 String(receipt.taskId),
                 context,
               );
-              if (admission?.call) return [[requestId, admission.call.workerId] as const];
-              return task?.state.status === "terminal" ? [[requestId, null] as const] : [];
+              if (admission?.call)
+                return [
+                  [
+                    requestId,
+                    {
+                      sessionId: admission.call.workerId,
+                      assignmentId: String(admission.call.taskId),
+                    },
+                  ] as const,
+                ];
+              return task?.state.status === "terminal"
+                ? [[requestId, null] as const]
+                : [[requestId, "pending"] as const];
             }),
           )
         ).flat(),

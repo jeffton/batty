@@ -556,7 +556,8 @@ export function createWorkers(
         const receiptKey = progressReportKey(api.taskId);
         const saved = await api.snapshot(DeliveryRecord, receiptKey, ctx);
         const assignment = await api.getTask(assignmentId, ctx);
-        const remote = (assignment?.input as DeliveryInput | undefined)?.remoteAssignment;
+        const { remoteAssignment: remote, parentAssignment } =
+          (assignment?.input as DeliveryInput | undefined) ?? {};
         let content = saved?.progressContent;
         if (content === undefined) {
           const presentation = await selectMessageAttachments(
@@ -615,6 +616,7 @@ export function createWorkers(
               `batty-progress:${api.taskId}`,
               content,
               prompt,
+              parentAssignment,
             ),
           ctx,
         );
@@ -713,7 +715,17 @@ export function createWorkers(
         // A worker cannot join its own delivery while that delivery is waiting
         // for this tool round to exit. All targets are still marked for abort.
         await applyStop(stop, ctx, !stoppingSelf);
-        return reply(`${stoppingSelf ? "Stopping" : "Stopped"}. Session ID: ${workerId}`);
+        return {
+          ...reply(`${stoppingSelf ? "Stopping" : "Stopped"}. Session ID: ${workerId}`),
+          ...(api.remoteAssignment
+            ? {
+                details: {
+                  stoppedAssignmentIds: stop.targets.map(String),
+                  originRequestId: api.remoteAssignment.requestId,
+                },
+              }
+            : {}),
+        };
       }
       if (!args.prompt?.trim()) throw new Error(`${args.action} requires prompt`);
       const files =
@@ -835,7 +847,12 @@ export function createWorkers(
             );
           }
           const id = String(child);
+          const parent =
+            doc.workers[id]!.parentId === api.conversationId && api.conversationId !== doc.mainId
+              ? (await tx.doc(WorkerDoc, api.conversationId)).completion
+              : undefined;
           const input: DeliveryInput = {
+            ...(parent ? { parentAssignment: parent.owner } : {}),
             workerId: id,
             childId: child,
             mainId: doc.mainId!,
@@ -860,6 +877,10 @@ export function createWorkers(
             ownership: { kind: "conversation" },
             background: true,
           });
+          if (parent) {
+            parent.children ??= {};
+            parent.children[id] = taskId;
+          }
           doc.workers[id]!.active = taskId;
           doc.workers[id]!.startedAtMs = Date.now();
           doc.calls[String(api.taskId)] = { workerId: id, taskId };
@@ -880,7 +901,17 @@ export function createWorkers(
         ctx,
       );
       services.harness.resume();
-      return reply(`Started. Session ID: ${result.workerId}`);
+      return {
+        ...reply(`Started. Session ID: ${result.workerId}`),
+        ...(api.remoteAssignment
+          ? {
+              details: {
+                assignmentId: String(result.taskId),
+                originRequestId: api.remoteAssignment.requestId,
+              },
+            }
+          : {}),
+      };
     },
   };
   const subagent = defineTool(workerTool);

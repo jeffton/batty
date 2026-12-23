@@ -277,7 +277,11 @@ export function createNodeRpcHandler(
       return {
         value: {
           ...reply,
-          ...(command.action === "await" && awaitDetails?.assignmentId
+          ...((awaitDetails?.assignmentId &&
+            (command.action === "await" || awaitDetails.originRequestId === body.requestId)) ||
+          (command.action === "stop" &&
+            awaitDetails?.originRequestId === body.requestId &&
+            Array.isArray(awaitDetails.stoppedAssignmentIds))
             ? { details: awaitDetails }
             : {}),
         },

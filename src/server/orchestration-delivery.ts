@@ -21,6 +21,7 @@ import {
   type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 
+import { acceptsChild } from "./rewound-delivery";
 import { NO_REPLY_SENTINEL } from "../shared/agent-notification.js";
 import { readAttachmentText } from "@/shared/message-attachments";
 import type { CronResultSource } from "@/shared/types";
@@ -391,6 +392,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
             await runtime.commit(async (tx) => {
               const doc = await tx.doc(OrchestrationDoc);
               if (await deliverRewoundResult(tx, targetId, task.id, requestId, content)) return;
+              if (!(await acceptsChild(tx, targetId, task.input.parentAssignment))) return;
               if ((await tx.doc(DeliveryRecord, String(task.id), {})).join !== undefined) return;
               if (await tx.submissionByRequest(targetId, requestId)) return;
               const live = await tx.doc(LiveDoc, targetId);

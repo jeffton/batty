@@ -38,7 +38,13 @@ import {
 } from "./remote-transcript-projection";
 import type { RemoteAwaitTarget } from "./orchestration-await-group";
 import { submitProgress } from "./rewound-delivery";
+import {
+  RemoteChildTracking,
+  assignmentKey,
+  type RemoteAssignment as Assignment,
+} from "./remote-child-tracking";
 import { workerResultNotice } from "./orchestration-result";
+import { WorkerDoc } from "./orchestration-state";
 import {
   remoteAssignmentFailure,
   remoteResultKey,
@@ -65,16 +71,7 @@ function qualifiedWorker(node: string, { originRequestId: _origin, ...worker }: 
     nodeId: node,
   };
 }
-type Assignment = {
-  node: string;
-  requestId: string;
-  parentId: number;
-  prompt?: string;
-  session?: string;
-  grantId?: string;
-};
 type LocalIndex = { assignments: Assignment[]; origins: Record<string, string> };
-const assignmentKey = (node: string, requestId: string) => JSON.stringify([node, requestId]);
 type WorkerStatus = {
   node: string;
   session: string;
@@ -147,11 +144,13 @@ export class RemoteWorkers {
   }
   private readonly workers = new Map<string, WorkerStatus>();
   private readonly assignments = new Map<string, Assignment>();
+  private readonly inFlightLaunches = new Set<string>();
   private origins: Record<string, string> = {};
   private writes: Promise<void> = Promise.resolve();
   private readonly running = new Map<string, AbortController>();
   private readonly files: RemoteTranscriptFiles;
   private readonly transcript: RemotePeerTranscript;
+  private readonly children: RemoteChildTracking;
   private readonly loops = new Set<Promise<void>>();
   private stopped = false;
   private constructor(
@@ -161,6 +160,28 @@ export class RemoteWorkers {
   ) {
     this.access = access;
     this.reverse = new ReverseConnections(this);
+    this.children = new RemoteChildTracking({
+      harness: runtime.harness,
+      changes: this.changes,
+      assignments: this.assignments,
+      inFlightLaunches: this.inFlightLaunches,
+      connection: (node) => this.connection(node),
+      connectionGrant: (node) => this.access.getConnection(node)?.grantId,
+      receipts: (connection, input, options) =>
+        this.nodeRequest(connection, "node.assignment.sessions", input, options),
+      persist: (write) => this.persist(write),
+      saveAssignments: () => this.saveAssignments(),
+      follow: (node, session) => {
+        const id = remoteSessionId(node, session);
+        const worker = this.workers.get(id) ?? {
+          node,
+          session,
+          summary: { sessionId: session, workspaceId: "", status: "running" },
+        };
+        this.workers.set(id, worker);
+        this.follow(worker);
+      },
+    });
     this.files = new RemoteTranscriptFiles(this, directory);
     this.transcript = new RemotePeerTranscript(
       this,
@@ -219,7 +240,7 @@ export class RemoteWorkers {
           const workers = event.workers;
           if (!workers) return;
           this.changes.emit("catalog", node);
-          await this.recoverSessions(node, controller.signal);
+          await this.children.recoverSessions(node, controller.signal);
           for (const summary of workers) {
             if (!isValidPeerSessionId(summary?.sessionId)) continue;
             const id = remoteSessionId(node, summary.sessionId);
@@ -253,33 +274,13 @@ export class RemoteWorkers {
         this.running.delete(key);
       }
   }
-  private async recoverSessions(node: string, signal: AbortSignal) {
-    const connection = this.connection(node);
-    const pending = [...this.assignments.values()].filter(
-      (item) =>
-        item.node === node && item.grantId === connection.grantId && item.session === undefined,
-    );
-    if (!pending.length) return;
-    const receipts = await this.nodeRequest(
-      connection,
-      "node.assignment.sessions",
-      {
-        requestIds: pending.map((assignment) => assignment.requestId),
-      },
-      { signal },
-    );
-    if (!Object.keys(receipts).length) return;
-    await this.persist(async () => {
-      for (const assignment of pending) {
-        const session = receipts[assignment.requestId];
-        if (assignment.session !== undefined || session === undefined) continue;
-        if (session === null)
-          this.assignments.delete(assignmentKey(assignment.node, assignment.requestId));
-        else if (isValidPeerSessionId(session)) assignment.session = session;
-      }
-      await this.saveAssignments();
-    });
+  reconcileChildren(...args: Parameters<RemoteChildTracking["reconcileChildren"]>) {
+    return this.children.reconcileChildren(...args);
   }
+  waitForChildren(...args: Parameters<RemoteChildTracking["waitForChildren"]>) {
+    return this.children.waitForChildren(...args);
+  }
+
   private hasAssignment(worker: WorkerStatus) {
     return this.assignments
       .values()
@@ -595,56 +596,138 @@ export class RemoteWorkers {
     const { action, ...workerInput } = command;
     if (action === "report" || action === "workspaces" || action === "models" || action === "await")
       throw new RpcError("BAD_INPUT", "Invalid node worker action or requestId");
-    if (["run", "queue", "resume"].includes(action)) {
+    const isLaunch = ["run", "queue", "resume"].includes(action);
+    const key = assignmentKey(node, requestId);
+    if (isLaunch) {
+      const connection = this.connection(node);
+      const existed = this.assignments.has(key);
+      if (!existed) this.reverse.channel(connection);
+      const parent =
+        api.conversationId === this.runtime.main.id
+          ? undefined
+          : (await api.snapshot(WorkerDoc, api.conversationId, _ctx))?.completion;
       await this.persist(async () => {
-        const key = assignmentKey(node, requestId);
         if (!this.assignments.has(key))
           this.assignments.set(key, {
             node,
             requestId,
             parentId: api.conversationId,
+            ...(parent ? { parentAssignment: parent.owner } : {}),
             prompt: args.prompt,
-            grantId: this.connection(node).grantId,
+            grantId: connection.grantId,
           });
         await this.saveAssignments();
       });
-    }
-    const result = await this.nodeRequest(
-      this.connection(node),
-      "node.command",
-      {
-        requestId,
-        command: { ...workerInput, action },
-        ...(["run", "resume", "queue", "steer"].includes(action)
-          ? {
-              actor: {
-                kind:
-                  api.conversationId === this.runtime.main.id
-                    ? ("main" as const)
-                    : ("agent" as const),
-                sessionId: String(api.conversationId),
-              },
+      if (!existed) {
+        try {
+          this.reverse.channel(this.connection(node));
+        } catch (error) {
+          await this.persist(async () => {
+            const entry = this.assignments.get(key);
+            if (entry && entry.session === undefined) {
+              this.assignments.delete(key);
+              await this.saveAssignments();
             }
-          : {}),
-        ...(files.length ? { files: workerFileMetadata(files) } : {}),
-      },
-      files.length ? { body: workerBody(files), signal: AbortSignal.timeout(300_000) } : {},
-    );
+          });
+          throw error;
+        }
+      }
+      this.inFlightLaunches.add(key);
+    }
+    let result: NodeOutputs["node.command"];
+    try {
+      result = await this.nodeRequest(
+        this.connection(node),
+        "node.command",
+        {
+          requestId,
+          command: { ...workerInput, action },
+          ...(["run", "resume", "queue", "steer"].includes(action)
+            ? {
+                actor: {
+                  kind:
+                    api.conversationId === this.runtime.main.id
+                      ? ("main" as const)
+                      : ("agent" as const),
+                  sessionId: String(api.conversationId),
+                },
+              }
+            : {}),
+          ...(files.length ? { files: workerFileMetadata(files) } : {}),
+        },
+        files.length ? { body: workerBody(files), signal: AbortSignal.timeout(300_000) } : {},
+      );
+    } finally {
+      if (isLaunch) this.inFlightLaunches.delete(key);
+    }
     const text = Array.isArray(result.output)
       ? result.output
           .map((part) => (typeof part === "object" && part && "text" in part ? part.text : ""))
           .join("\n")
       : String(result.output ?? "");
-    if (result.isError) throw new Error(text);
+    if (result.isError) {
+      if (isLaunch) {
+        await this.persist(async () => {
+          const entry = this.assignments.get(key);
+          if (entry && entry.session === undefined) {
+            this.assignments.delete(key);
+            await this.saveAssignments();
+          }
+        });
+      }
+      throw new Error(text);
+    }
     const session = /Session ID: (\d+)/.exec(text)?.[1];
     if (session) {
       const assignment = this.assignments.get(assignmentKey(node, requestId));
-      if (assignment) {
-        assignment.session = session;
-        await this.persist(() => this.saveAssignments());
-      }
       const id = remoteSessionId(node, session);
+      if (action === "stop" && api.conversationId !== this.runtime.main.id) {
+        const stopped =
+          result.details?.originRequestId === requestId &&
+          Array.isArray(result.details.stoppedAssignmentIds)
+            ? result.details.stoppedAssignmentIds.filter((value) => isValidPeerSessionId(value))
+            : [];
+        if (stopped.length) {
+          const stoppedSet = new Set(stopped);
+          await api.commit(async (tx) => {
+            const completion = (await tx.doc(WorkerDoc, api.conversationId)).completion;
+            if (!completion) return;
+            completion.stoppedChildren ??= [];
+            for (const assignmentId of stoppedSet) {
+              const marker = `${node}:${assignmentId}`;
+              if (!completion.stoppedChildren.includes(marker))
+                completion.stoppedChildren.push(marker);
+            }
+            const existing = completion.children?.[id];
+            if (typeof existing === "object" && stoppedSet.has(existing.assignmentId)) {
+              delete completion.children![id];
+            }
+          }, _ctx);
+        }
+      }
       if (assignment) {
+        const assignmentId =
+          result.details?.originRequestId === requestId &&
+          isValidPeerSessionId(result.details.assignmentId)
+            ? result.details.assignmentId
+            : undefined;
+        if (assignment.parentAssignment !== undefined && assignmentId !== undefined) {
+          await this.children.recordChild(
+            api.conversationId,
+            assignment.parentAssignment,
+            {
+              node,
+              sessionId: id,
+              assignmentId,
+              originRequestId: requestId,
+              owned: true,
+            },
+            _ctx,
+          );
+        }
+        assignment.session = session;
+        if (assignmentId !== undefined) assignment.assignmentId = assignmentId;
+        await this.persist(() => this.saveAssignments());
         const worker = this.workers.get(id) ?? {
           node,
           session,
@@ -835,6 +918,7 @@ export class RemoteWorkers {
             `remote:${worker.node}:${worker.session}:${message.id}`,
             content,
             text,
+            assignment.parentAssignment,
           ),
         context,
       );
@@ -848,6 +932,7 @@ export class RemoteWorkers {
           presentation: imported,
         }),
         origin.requestId,
+        assignment.parentAssignment,
       );
     }
   }

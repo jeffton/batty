@@ -843,14 +843,16 @@ export function registerRemoteWorkerExecutionTests() {
             const id = /Started\. Session ID: (remote:[\w-]+:\d+|\d+)/.exec(content)?.[1];
             if (id?.startsWith("remote:")) {
               remoteId = id;
-              return fauxAssistantMessage(
-                [fauxToolCall("subagent", { action: "await", sessionId: id })],
-                { stopReason: "toolUse" },
-              );
+              return fauxAssistantMessage("Bridge launched, not a result");
             }
             if (id) bridgeId = id;
             return fauxAssistantMessage([fauxText("A main waiting for local bridge")]);
           }
+          if (last.role === "user" && content.includes("Use subagent await"))
+            return fauxAssistantMessage(
+              [fauxToolCall("subagent", { action: "await", sessionId: remoteId! })],
+              { stopReason: "toolUse" },
+            );
           if (last.role === "user" && content.includes("B nested child finished")) {
             continued = true;
             return fauxAssistantMessage([fauxText("Local bridge completed after B")]);
@@ -898,6 +900,7 @@ export function registerRemoteWorkerExecutionTests() {
         return Object.keys(bridge?.completion?.waits ?? {}).some((key) => key.startsWith("group:"));
       }, "remote wait recorded on local assignment completion");
       expect(continued).toBe(false);
+      expect(await transcript(local.runtime)).not.toContain("Bridge launched, not a result");
       expect(await transcript(local.runtime)).not.toContain("Local bridge completed after B");
       const active = await local.runtime.orchestration.listRunning();
       expect(active.some((item) => item.sessionId === bridgeId)).toBe(true);

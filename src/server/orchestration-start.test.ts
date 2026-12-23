@@ -75,6 +75,8 @@ test("nested run returns immediately and parent handles steering while child is 
           sessionId: outerId,
           prompt: "inspect before child finishes",
         });
+      if (last.role === "user" && text.includes("Use subagent await"))
+        return call({ action: "await", sessionId: text.match(/sessionId\D+(\d+)/)![1]! });
       if (last.role === "user" && text.includes("inspect before child finishes"))
         return fauxAssistantMessage([fauxText("parent steered before child finished")]);
       return fauxAssistantMessage([fauxText("finished")]);

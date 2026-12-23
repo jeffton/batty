@@ -3,7 +3,7 @@ import type { Conversation, ConversationId, TaskId, Tx } from "@earendil-works/p
 import type { MessagePresentation } from "./message-presentation";
 import { MemoryIndexDoc } from "./memory-documents";
 import { DeliveryRecord } from "./orchestration-history";
-import { OrchestrationDoc, type DeliveryInput } from "./orchestration-state";
+import { OrchestrationDoc, WorkerDoc, type DeliveryInput } from "./orchestration-state";
 import { decodeRuntimeNotice } from "./runtime-notices";
 
 export type AssignmentSource = TaskId | string;
@@ -56,6 +56,14 @@ export async function appendRewoundDelivery(
   });
 }
 
+export async function acceptsChild(tx: Tx, parentId: ConversationId, owner?: TaskId<string>) {
+  if (owner === undefined) return true;
+  const { completion } = await tx.doc(WorkerDoc, parentId);
+  if (completion?.owner !== owner || completion.retiring) return false;
+  const task = await tx.task(owner);
+  return task !== undefined && !task.abortRequested && task.state.status !== "terminal";
+}
+
 export async function submitProgress(
   tx: Tx,
   parent: Pick<Conversation, "admit" | "id">,
@@ -63,7 +71,9 @@ export async function submitProgress(
   requestId: string,
   content: string,
   report: string,
+  owner?: TaskId<string>,
 ) {
+  if (!(await acceptsChild(tx, parent.id, owner))) return;
   if (await tx.submissionByRequest(parent.id, requestId)) return;
   if (await wasRewound(tx, parent.id, source)) {
     const receipt = await tx.doc(DeliveryRecord, requestId, {});

@@ -3,7 +3,7 @@ import {
   archiveWorker,
   removeCompletedOneShot,
 } from "./orchestration-lifecycle.js";
-import { orchestrationHooks } from "./orchestration-hooks.js";
+import { createReconcileRemoteTask, orchestrationHooks } from "./orchestration-hooks.js";
 import { presentationHook } from "./presentation-hook";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -130,6 +130,7 @@ export function createOrchestration(
   const { Anchor, AwaitChild, AwaitGroup, subagent } = workers;
   const nodeCommands = createRemoteCommands(workers.command, () => ({ harness, main }));
   const RemoteJoin = createRemoteJoin(services);
+  const ReconcileRemote = createReconcileRemoteTask(services);
   const scheduler = createCronScheduler(services, Delivery, workers, onError, networkAvailable);
   const {
     cron,
@@ -149,8 +150,16 @@ export function createOrchestration(
   const extension = defineExtension({
     name: "batty-orchestration",
     tools: [subagent, cron],
-    tasks: [Anchor, AwaitChild, AwaitGroup, Delivery, nodeCommands.Command, RemoteJoin],
-    hooks: [...orchestrationHooks(services), presentationHook(services)],
+    tasks: [
+      Anchor,
+      AwaitChild,
+      AwaitGroup,
+      Delivery,
+      nodeCommands.Command,
+      RemoteJoin,
+      ReconcileRemote,
+    ],
+    hooks: [...orchestrationHooks(services, ReconcileRemote), presentationHook(services)],
   });
   return {
     extension,

@@ -1,16 +1,16 @@
 import type { EventEmitter } from "node:events";
-import type { Conversation, ConversationId } from "@earendil-works/pi-durable";
+import type { Conversation, ConversationId, TaskId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { NodeOutputs } from "../shared/node-api";
 import { RpcError } from "../shared/rpc";
-import type { AssignmentSource } from "./rewound-delivery";
+import { acceptsChild, type AssignmentSource } from "./rewound-delivery";
 import { deliverRewoundResult } from "./orchestration-result";
 import { DeliveryRecord } from "./orchestration-history";
 
 export function remoteAssignmentFailure(error: unknown) {
   if (
     error instanceof RpcError &&
-    ["UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "BAD_INPUT"].includes(error.code)
+    ["UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "BAD_INPUT", "UPGRADE_REQUIRED"].includes(error.code)
   )
     return { status: "failed", text: String(error) };
 }
@@ -69,8 +69,10 @@ export async function submitRemoteResult(
   requestId: string,
   content: string,
   source?: AssignmentSource,
+  owner?: TaskId<string>,
 ) {
   await parent.commit(async (tx) => {
+    if (!(await acceptsChild(tx, parent.id, owner))) return;
     if (
       source !== undefined &&
       (await deliverRewoundResult(tx, parent.id, source, requestId, content))

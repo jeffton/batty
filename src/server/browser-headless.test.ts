@@ -106,7 +106,8 @@ describe("shared headless browser protection", () => {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
       // A synthetic sentinel proves that even innocently named service variables are not inherited.
-      process.env.BATTY_HEADLESS_TEST_SENTINEL = "synthetic-not-a-secret";
+      vi.stubEnv("BATTY_HEADLESS_TEST_SENTINEL", "synthetic-not-a-secret");
+      vi.stubEnv("VITEST", undefined);
       let browser;
       let pid: number | undefined;
       let profile: string | undefined;
@@ -145,7 +146,7 @@ describe("shared headless browser protection", () => {
         await expect(fs.stat(`/proc/${pid}`)).rejects.toMatchObject({ code: "ENOENT" });
         await expect(fs.stat(profile)).rejects.toMatchObject({ code: "ENOENT" });
       } finally {
-        delete process.env.BATTY_HEADLESS_TEST_SENTINEL;
+        vi.unstubAllEnvs();
         await browser?.close();
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));

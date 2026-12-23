@@ -21,7 +21,7 @@ The cron discovery case checks representative caller depths against target scope
 - Service-worker fetch completion does not imply its background cache writes completed; assertions await the cache state.
 - SSH child startup publishes an atomic receipt; the fixture observes that rename rather than polling with a one-second deadline.
 - Credential geometry was sampled across an asynchronous viewport/revision remount, yielding a null bounding box. The functional credential test uses a stable mobile viewport and retains fill, step changes, no-submit/no-secret-control assertions and newsletter dismissal. The original WebKit dismissal failure was intermittent; no production defect was established.
-- Linux test commands share `/var/tmp` for browser profile moves. Generated `.tmp` scratch files are outside source formatting/lint checks.
+- Linux Chromium tests put prefilled profiles on the same tmpfs as their isolated destination so profile moves exercise the normal atomic rename. Generated `.tmp` scratch files are outside source formatting/lint checks.
 
 ## Validation workflow
 

@@ -1,0 +1,39 @@
+import { globSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import vue from "@vitejs/plugin-vue";
+import { build } from "vite";
+import type { TestProject } from "vite-plus/test/node";
+
+declare module "vite-plus/test" {
+  interface ProvidedContext {
+    browserFixtures: string;
+  }
+}
+
+export default async function setup(project: TestProject) {
+  const outDir = await mkdtemp(path.join(tmpdir(), "batty-browser-fixtures-"));
+  const cleanup = () => rm(outDir, { recursive: true, force: true });
+  try {
+    await build({
+      configFile: false,
+      logLevel: "warn",
+      plugins: [vue()],
+      resolve: { alias: { "@": path.resolve("src") } },
+      define: { __BATTY_BUILD_ID__: JSON.stringify("dev") },
+      build: {
+        outDir,
+        emptyOutDir: false,
+        minify: false,
+        reportCompressedSize: false,
+        rollupOptions: { input: globSync("src/client/components/*.fixture.html") },
+      },
+    });
+    project.provide("browserFixtures", outDir);
+    return cleanup;
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}

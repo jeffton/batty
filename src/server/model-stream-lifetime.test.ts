@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -27,6 +27,8 @@ const deadlineMs = realDeadline ? MODEL_STREAM_IDLE_TIMEOUT_MS : shortDeadlineMs
 const timeoutOverrideMs = realDeadline ? undefined : shortDeadlineMs;
 const bashSeconds = realDeadline ? deadlineMs / 1000 + 1 : 1.5;
 const mainModel = "stream-lifetime-fixture";
+
+afterEach(() => vi.useRealTimers());
 
 const tool = (name: string, args: Record<string, JsonValue>) =>
   fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
@@ -54,7 +56,6 @@ async function withRuntime(
       api: "openai-codex-responses",
       provider: "openai-codex",
       models: [{ id: mainModel }],
-      tokensPerSecond: 100_000,
     });
     if (timeoutMs !== undefined) {
       const open = Harness.open;
@@ -117,21 +118,21 @@ test.each(["provider", "finalization"] as const)(
   "a stalled %s releases main's FIFO, records one visible failure and fences late subagent.run",
   async (phase) => {
     await withRuntime(async (runtime, provider) => {
-      const entered = Promise.withResolvers<void>();
+      const stallAttempts = phase === "provider" ? MODEL_STREAM_STALL_MAX_ATTEMPTS : 1;
+      const entered = Array.from({ length: stallAttempts }, () => Promise.withResolvers<void>());
       const release = Promise.withResolvers<void>();
       const followup = Promise.withResolvers<void>();
       const conclude = Promise.withResolvers<void>();
       const call = tool("subagent", { action: "run", prompt: "must not be dispatched" });
-      const stall = async () => {
-        entered.resolve();
+      const stall = async (attempt: number) => {
+        entered[attempt]!.resolve();
         await release.promise;
       };
       if (phase === "finalization")
-        vi.spyOn(presentation, "applyMessageAttachments").mockImplementationOnce(stall);
-      const stallAttempts = phase === "provider" ? MODEL_STREAM_STALL_MAX_ATTEMPTS : 1;
+        vi.spyOn(presentation, "applyMessageAttachments").mockImplementationOnce(() => stall(0));
       provider.setResponses([
-        ...Array.from({ length: stallAttempts }, () => async () => {
-          if (phase === "provider") await stall();
+        ...entered.map((_, attempt) => async () => {
+          if (phase === "provider") await stall(attempt);
           return call;
         }),
         async (request) => {
@@ -142,27 +143,39 @@ test.each(["provider", "finalization"] as const)(
           return fauxAssistantMessage("queue drained");
         },
       ]);
+      const phaseDeadline = AbortSignal.timeout(shortDeadlineMs + 5000);
+      const phaseContext = withAbortSignal(phaseDeadline, context);
+      const waitForAbort = once(phaseDeadline, "abort").then(() => {
+        throw phaseDeadline.reason;
+      });
+      const waitForPhase = <T>(promise: Promise<T>) => Promise.race([promise, waitForAbort]);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        const first = await runtime.main.submit(
-          { type: "input", content: "start worker" },
-          context,
+        const first = await waitForPhase(
+          runtime.main.submit({ type: "input", content: "start worker" }, phaseContext),
         );
-        await entered.promise;
+        await waitForPhase(entered[0]!.promise);
         const queued = [];
         for (const number of ["one", "two"]) {
           queued.push(
-            await runtime.main.submit(
-              { type: "input", whenBusy: "followUp", content: `follow-up ${number}` },
-              context,
+            await waitForPhase(
+              runtime.main.submit(
+                { type: "input", whenBusy: "followUp", content: `follow-up ${number}` },
+                phaseContext,
+              ),
             ),
           );
         }
-        expect(await first.wait(context)).toMatchObject({
+        for (const attempt of entered) {
+          await waitForPhase(attempt.promise);
+          await vi.advanceTimersByTimeAsync(shortDeadlineMs);
+        }
+        expect(await first.wait(phaseContext)).toMatchObject({
           status: "unanswered",
           reason: "model_error",
           detail: expect.stringContaining("Model stream stalled"),
         });
-        await followup.promise;
+        await waitForPhase(followup.promise);
         const state = await runtime.state();
         const errors = state.messages.filter(
           (m) => m.role === "assistant" && m.stopReason === "error",
@@ -174,8 +187,8 @@ test.each(["provider", "finalization"] as const)(
         release.resolve();
         conclude.resolve();
         for (const submission of queued)
-          expect((await submission.wait(context)).status).toBe("done");
-        await runtime.main.waitForIdle(context);
+          expect((await submission.wait(phaseContext)).status).toBe("done");
+        await runtime.main.waitForIdle(phaseContext);
         const final = await runtime.state();
         expect(final.messages.at(-1)).toMatchObject({
           role: "assistant",
@@ -187,6 +200,7 @@ test.each(["provider", "finalization"] as const)(
         expect(await runtime.orchestration.listRunning()).toHaveLength(0);
         expect(provider.state.callCount).toBe(stallAttempts + 1);
       } finally {
+        vi.useRealTimers();
         release.resolve();
         conclude.resolve();
       }

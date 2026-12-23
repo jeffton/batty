@@ -165,7 +165,7 @@ This uses no periodic client presence traffic. Challenges are bound to live stre
 
 Shared server fixtures register disposers with `test-cleanup.ts`; `test-setup.ts` installs the cleanup hook for each file, including when modules are cached. Spawned smoke servers keep `TMPDIR` inside their disposable fixture root. Browser tests remove their isolated profiles before deleting fixture receipts; ordinary browser close/expiry retains production profiles and logins.
 
-`pnpm test` runs all server/shared, component and Chromium browser tests. `pnpm test:unit` selects the non-browser groups; file paths and Vitest filters can be passed to either command. The runner prints elapsed wall time and sets Linux `TMPDIR` to `/var/tmp` unless explicitly configured, keeping browser profile moves on the `/var/lib` filesystem.
+`pnpm test` runs all server/shared, component and Chromium browser tests. `pnpm test:unit` selects the non-browser groups; file paths and Vitest filters can be passed to either command. The runner prints elapsed wall time. Linux Chromium tests use `/dev/shm` for their isolated profiles and prefilled profile fixtures; installed instances keep profiles in `/var/lib/batty-browser/sessions`. The tests leave `TMPDIR` unchanged for ordinary fixtures.
 
 Remote-worker integration fixtures use writable `/dev/shm` on Linux to avoid disk-flush latency while retaining real SQLite/WAL, files and close/reopen behavior. Container shared-memory capacity must accommodate concurrent fixtures. Other platforms use the OS temporary directory; disk-backed storage tests remain separate.
 

@@ -458,7 +458,8 @@ test("delayed binary transfer pipelines windows rather than paying an RTT per ch
     while (true) {
       const item = await reader.read();
       if (item.done) break;
-      expect(item.value).toEqual(new Uint8Array(RPC_CHUNK_BYTES).fill(received++));
+      expect(item.value).toBeInstanceOf(Uint8Array);
+      expect(Buffer.from(item.value).equals(Buffer.alloc(RPC_CHUNK_BYTES, received++))).toBe(true);
     }
     expect(received).toBe(total);
     finished = true;

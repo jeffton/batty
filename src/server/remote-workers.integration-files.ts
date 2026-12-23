@@ -484,7 +484,7 @@ export function registerRemoteWorkerFilesTests() {
           });
           const bytes = await readFile(resolved.storedPath);
           expect(bytes.length).toBeGreaterThan(0);
-          if (file.name === "large.bin") expect(bytes).toEqual(binaryBytes);
+          if (file.name === "large.bin") expect(bytes.equals(binaryBytes)).toBe(true);
         }
       } finally {
         if (b) await writeFile(join(b.work, "input-release"), "release");

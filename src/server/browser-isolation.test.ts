@@ -2,14 +2,20 @@
 import { expect, test, vi } from "vite-plus/test";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { prepareBrowserIsolation, removeBrowserIsolation } from "./browser-isolation";
+import {
+  browserProfileStorageDirectory,
+  prepareBrowserIsolation,
+  removeBrowserIsolation,
+} from "./browser-isolation";
 import { browserExecutablePath } from "./browser-executable";
 import { verifyBrowserIsolation } from "./browser-isolation-smoke";
 
 test.skipIf(process.platform !== "linux").each(["rename", "symlink"] as const)(
   "interrupted isolation %s resumes without losing the existing profile",
   async (operation) => {
-    const directory = await fs.mkdtemp(path.join("/var/tmp", "batty-isolation-retry-"));
+    const directory = await fs.mkdtemp(
+      path.join(browserProfileStorageDirectory(), "batty-isolation-retry-"),
+    );
     const profile = path.join(directory, "profile");
     await fs.mkdir(profile);
     await fs.writeFile(path.join(profile, "saved-login"), "retained");

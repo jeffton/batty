@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Browser } from "patchright";
 import { browserAdmin } from "./browser-privilege";
+import { browserProfileStorageDirectory } from "./browser-isolation";
 import {
   closePersistentBrowser,
   connectPersistentBrowser,
@@ -13,8 +14,7 @@ import {
 } from "./browser-persistence";
 
 test("Chromium reads native-prompt preferences before launch without disabling webpage password fields", async () => {
-  // Linux isolation moves the prefilled profile into /var/lib by rename.
-  const root = process.platform === "linux" ? "/var/tmp" : os.tmpdir();
+  const root = process.platform === "linux" ? browserProfileStorageDirectory() : os.tmpdir();
   const directory = await fs.mkdtemp(path.join(root, "batty-browser-prefs-"));
   let browser: Browser | undefined;
   try {

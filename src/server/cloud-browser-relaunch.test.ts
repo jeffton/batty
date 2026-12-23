@@ -19,9 +19,9 @@ import { ownsBrowserProcess } from "./browser-isolation";
 import { browserSignal } from "./browser-privilege";
 
 // Use a local fixture and isolated profile, never the shared workspace browser.
-test.skipIf(process.platform !== "linux").each([false, true])(
-  "viewer relaunch retains profile/tabs and reuses its live replacement (service restarted: %s)",
-  async (restartService) => {
+test.skipIf(process.platform !== "linux")(
+  "viewer relaunch retains profile and tabs after browser close and after a service restart",
+  async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-cloud-relaunch-"));
     const website = http.createServer((_, response) =>
       response.end("<html><title>Relaunch fixture</title><body>Retained</body></html>"),
@@ -55,60 +55,66 @@ test.skipIf(process.platform !== "linux").each([false, true])(
         script: 'localStorage.setItem("login", "retained"); globalThis.liveState = 42',
       });
       await service.execute(owner, { action: "open", url: `${url}second`, newPage: true });
-      const before = await readBrowserJson<{ pid: number }>(path.join(directory, "browser.json"));
-      const isolation = await fs.readFile(path.join(directory, "isolation.json"), "utf8");
-      // A browser closed outside Batty leaves its process/display receipts behind.
-      const attachment = await service.openCloudBrowser(owner);
-      const target = await service.cloudTarget(attachment.browserId);
-      const cdp = await target.page.context().browser()!.newBrowserCDPSession();
-      await cdp.send("Browser.close");
-      await expect.poll(() => interruptedBrowser(directory)).toBeDefined();
-      if (restartService) {
-        // Establish flushed profile/session data, then kill the replacement abruptly.
-        expect((await open()).statusCode).toBe(200);
-        const running = await readBrowserJson<{ pid: number }>(
-          path.join(directory, "browser.json"),
-        );
-        expect(await ownsBrowserProcess(directory, running!.pid)).toBe(true);
-        await browserSignal(running!.pid, "SIGKILL");
-        await expect.poll(() => interruptedBrowser(directory)).toBeDefined();
-        await service.dispose();
-        service = new BrowserService(undefined, 4, root);
-      }
-      // A routed session must not be relaunched directly if its proxy is unavailable.
       const receiptFile = path.join(directory, "browser.json");
-      const receipt = JSON.parse(await fs.readFile(receiptFile, "utf8"));
-      await fs.writeFile(receiptFile, JSON.stringify({ ...receipt, useTailscale: true }));
-      const blocked = await open();
-      expect(blocked.statusCode).toBe(500);
-      expect(blocked.json().message).toContain("Tailscale browser routing is not configured");
-      expect(await readBrowserJson(receiptFile)).toEqual({ ...receipt, useTailscale: true });
-      await fs.writeFile(receiptFile, JSON.stringify(receipt));
+      const before = (await readBrowserJson<{ pid: number }>(receiptFile))!;
+      const isolation = await fs.readFile(path.join(directory, "isolation.json"), "utf8");
 
-      const response = await open();
-      expect(response.statusCode, response.body).toBe(200);
-      const replacement = response.json();
-      const after = await readBrowserJson<{ pid: number }>(path.join(directory, "browser.json"));
-      expect(after!.pid).not.toBe(before!.pid);
-      expect(await fs.readFile(path.join(directory, "isolation.json"), "utf8")).toBe(isolation);
-      const state = await service.cloudState(replacement.browserId);
-      expect(state.pages.map((page) => page.url)).toEqual(
-        expect.arrayContaining([url, `${url}second`]),
-      );
-      const restoredPage = state.pages.find((page) => page.url === url)!;
-      await service.execute(owner, { action: "open", url, pageId: restoredPage.id });
-      expect(
-        (
-          await service.execute(owner, {
-            action: "evaluate",
-            script: '({login: localStorage.getItem("login"), state: globalThis.liveState})',
-          })
-        ).text,
-      ).toContain("login: 'retained'");
-      const unchanged = await open();
-      expect(unchanged.statusCode).toBe(200);
-      expect(unchanged.json().browserId).toBe(replacement.browserId);
-      expect(await readBrowserJson(path.join(directory, "browser.json"))).toEqual(after);
+      async function expectReplacement(previousPid: number) {
+        const receipt = JSON.parse(await fs.readFile(receiptFile, "utf8"));
+        await fs.writeFile(receiptFile, JSON.stringify({ ...receipt, useTailscale: true }));
+        try {
+          const blocked = await open();
+          expect(blocked.statusCode).toBe(500);
+          expect(blocked.json().message).toContain("Tailscale browser routing is not configured");
+          expect(await readBrowserJson(receiptFile)).toEqual({ ...receipt, useTailscale: true });
+        } finally {
+          await fs.writeFile(receiptFile, JSON.stringify(receipt));
+        }
+
+        const response = await open();
+        expect(response.statusCode, response.body).toBe(200);
+        const { browserId } = response.json();
+        const after = (await readBrowserJson<{ pid: number }>(receiptFile))!;
+        expect(after.pid).not.toBe(previousPid);
+        expect(await fs.readFile(path.join(directory, "isolation.json"), "utf8")).toBe(isolation);
+        const state = await service.cloudState(browserId);
+        expect(state.pages.map((page) => page.url)).toEqual(
+          expect.arrayContaining([url, `${url}second`]),
+        );
+        const restoredPage = state.pages.find((page) => page.url === url)!;
+        await service.execute(owner, { action: "open", url, pageId: restoredPage.id });
+        const evaluation = await service.execute(owner, {
+          action: "evaluate",
+          script: '({login: localStorage.getItem("login"), state: globalThis.liveState})',
+        });
+        expect(evaluation.text).toContain("login: 'retained'");
+        const unchanged = await open();
+        expect(unchanged.statusCode).toBe(200);
+        expect(unchanged.json().browserId).toBe(browserId);
+        expect(await readBrowserJson(receiptFile)).toEqual(after);
+        return after.pid;
+      }
+
+      async function closeFromChromium() {
+        const attachment = await service.openCloudBrowser(owner);
+        const target = await service.cloudTarget(attachment.browserId);
+        const cdp = await target.page.context().browser()!.newBrowserCDPSession();
+        await cdp.send("Browser.close");
+        await expect.poll(() => interruptedBrowser(directory)).toBeDefined();
+      }
+
+      await closeFromChromium();
+      await expectReplacement(before.pid);
+
+      await closeFromChromium();
+      expect((await open()).statusCode).toBe(200);
+      const replacement = (await readBrowserJson<{ pid: number }>(receiptFile))!;
+      expect(await ownsBrowserProcess(directory, replacement.pid)).toBe(true);
+      await browserSignal(replacement.pid, "SIGKILL");
+      await expect.poll(() => interruptedBrowser(directory)).toBeDefined();
+      await service.dispose();
+      service = new BrowserService(undefined, 4, root);
+      await expectReplacement(replacement.pid);
       await service.closeSession(owner);
       expect((await open()).statusCode).toBe(200);
     } finally {

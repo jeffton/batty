@@ -525,6 +525,12 @@ test("fallback controls share the primary model+effort selector, are independent
       );
     }
     await page.goto(`${url}?agy-model`);
+    expect(
+      await page.locator(".settings-popover__group-title", { hasText: "Main fallback" }).count(),
+    ).toBe(1);
+    expect(
+      await page.locator(".settings-popover__group-title", { hasText: "Memory fallback" }).count(),
+    ).toBe(1);
     const main = page.getByRole("button", { name: "Choose main fallback model and effort" });
     const memory = page.getByRole("button", { name: "Choose memory fallback model and effort" });
     await main.click();

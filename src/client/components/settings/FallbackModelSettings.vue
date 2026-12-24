@@ -22,7 +22,7 @@ const defaultAntigravityEffort = computed(() =>
 
 <template>
   <SettingsModelSelector
-    title="Fallback model"
+    :title="props.scope === 'main' ? 'Main fallback' : 'Memory fallback'"
     :button-label="`Choose ${props.scope} fallback model and effort`"
     :popover-id="`settings-${props.scope}-fallback-model-popover`"
     :anchor-name="`--settings-${props.scope}-fallback-model-anchor`"

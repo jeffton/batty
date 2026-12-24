@@ -5,6 +5,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { bashJobKey, bashCancelPath } from "./durable-bash-cancel";
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const MAX_TIMEOUT_SECONDS = MAX_TIMEOUT_MS / 1000;
+
 // A detached local supervisor owns the shell, its deadline and spool files.
 // Service shutdown cancels only the waiter. A replay observes the same receipt.
 const SUPERVISOR = String.raw`
@@ -24,19 +27,28 @@ fs.closeSync(output);
 save({status:'running', supervisorPid:process.pid, pid:child.pid, startedAt});
 let timer;
 let cancelled=false;
+let timedOut=false;
 let killTimer;
 const kill=signal=>{ if(!child.pid)return; try{process.kill(-child.pid,signal)}catch{} };
-const cancel=()=>{ if(cancelled)return; cancelled=true; kill('SIGTERM');killTimer=setTimeout(()=>kill('SIGKILL'),500); };
+const cancel=()=>{ if(cancelled)return; cancelled=true; clearTimeout(timer); kill('SIGTERM');killTimer=setTimeout(()=>kill('SIGKILL'),500); };
 const monitor=setInterval(()=>{if(fs.existsSync(job.cancelPath))cancel()},20);
 if(fs.existsSync(job.cancelPath))cancel();
-if(job.timeout) timer=setTimeout(()=>kill('SIGKILL'),job.timeout*1000);
-child.on('error', error=>{fs.appendFileSync(path.join(job.directory,'output'),error.message+'\n');save({status:'done',exitCode:1,startedAt,endedAt:Date.now()})});
-child.on('close',(code,signal)=>{clearTimeout(timer);clearTimeout(killTimer);clearInterval(monitor); const signals={SIGTERM:15,SIGKILL:9,SIGINT:2};save({status:'done',exitCode:cancelled || fs.existsSync(job.cancelPath) ? 130 : code ?? 128+(signals[signal] ?? 1),startedAt,endedAt:Date.now()})});
+if(job.timeout && !cancelled) timer=setTimeout(()=>{ if(cancelled)return; timedOut=true; kill('SIGKILL'); },job.timeout*1000);
+child.on('error', error=>{clearTimeout(timer);clearTimeout(killTimer);clearInterval(monitor);fs.appendFileSync(path.join(job.directory,'output'),error.message+'\n');save({status:'done',exitCode:1,startedAt,endedAt:Date.now()})});
+child.on('close',(code,signal)=>{clearTimeout(timer);clearTimeout(killTimer);clearInterval(monitor); const signals={SIGTERM:15,SIGKILL:9,SIGINT:2};const wasCancelled=cancelled || fs.existsSync(job.cancelPath);save({status:'done',exitCode:wasCancelled ? 130 : code ?? 128+(signals[signal] ?? 1),...(timedOut && !wasCancelled ? {timedOut:true,timeout:job.timeout} : {}),startedAt,endedAt:Date.now()})});
 `;
 
 export function persistentBashOperations(jobsDir: string, taskId: string): BashOperations {
   return {
     exec: async (command, cwd, options) => {
+      if (options.timeout !== undefined) {
+        if (!Number.isFinite(options.timeout) || options.timeout <= 0) {
+          throw new Error("Invalid timeout: must be a finite number of seconds");
+        }
+        if (options.timeout * 1000 > MAX_TIMEOUT_MS) {
+          throw new Error(`Invalid timeout: maximum is ${MAX_TIMEOUT_SECONDS} seconds`);
+        }
+      }
       await fs.mkdir(jobsDir, { recursive: true });
       const directory = path.join(jobsDir, bashJobKey(taskId));
       await fs.mkdir(directory, { recursive: true });
@@ -69,7 +81,14 @@ export function persistentBashOperations(jobsDir: string, taskId: string): BashO
       supervisor.unref();
       const receiptPath = path.join(directory, "receipt.json");
       async function readReceipt(): Promise<
-        { status: string; exitCode: number; supervisorPid?: number } | undefined
+        | {
+            status: string;
+            exitCode: number;
+            supervisorPid?: number;
+            timedOut?: boolean;
+            timeout?: number;
+          }
+        | undefined
       > {
         try {
           return JSON.parse(await fs.readFile(receiptPath, "utf8"));
@@ -97,7 +116,10 @@ export function persistentBashOperations(jobsDir: string, taskId: string): BashO
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
-        if (receipt?.status === "done") return { exitCode: receipt.exitCode };
+        if (receipt?.status === "done") {
+          if (receipt.timedOut) throw new Error(`timeout:${receipt.timeout ?? options.timeout}`);
+          return { exitCode: receipt.exitCode };
+        }
         if (receipt?.supervisorPid) {
           try {
             process.kill(receipt.supervisorPid, 0);

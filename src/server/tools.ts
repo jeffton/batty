@@ -47,6 +47,7 @@ import { isPiShellToolName } from "../shared/pi-tools";
 import { persistentBashOperations } from "./durable-bash";
 import { createBattyReadTool } from "./read-tool";
 import { withSearchTimeout } from "./search-tool";
+import { withShellTimeout } from "./shell-tool";
 import { cancelPersistentBashJob } from "./durable-bash-cancel";
 
 type BridgedTool = Pick<
@@ -172,18 +173,22 @@ export async function createTools(config: AppConfig) {
           // The SDK also supports Windows PowerShell 5.1; Batty requires PowerShell 7.
           if (path.basename(getPowerShellConfig().shell).toLowerCase() !== "pwsh.exe")
             throw new Error("Batty requires PowerShell 7 (pwsh.exe) on PATH");
-          return createPowerShellToolDefinition(cwd, { exposeSessionEnvironment: false });
+          return withShellTimeout(
+            createPowerShellToolDefinition(cwd, { exposeSessionEnvironment: false }),
+          );
         })
       : unscoped(
           "bash",
           (cwd, api) =>
-            createBashToolDefinition(cwd, {
-              operations: persistentBashOperations(
-                jobsDir,
-                `${api?.conversationId ?? "metadata"}-${api?.taskId ?? "metadata"}-${api?.callId ?? "metadata"}`,
-              ),
-              exposeSessionEnvironment: false,
-            }),
+            withShellTimeout(
+              createBashToolDefinition(cwd, {
+                operations: persistentBashOperations(
+                  jobsDir,
+                  `${api?.conversationId ?? "metadata"}-${api?.taskId ?? "metadata"}-${api?.callId ?? "metadata"}`,
+                ),
+                exposeSessionEnvironment: false,
+              }),
+            ),
           "safe",
         ),
     unscoped("find", (cwd) => withSearchTimeout(cwd, createFindToolDefinition), "safe"),

@@ -175,3 +175,58 @@ test.skipIf(process.platform !== "linux")(
   },
   10000,
 );
+
+test.skipIf(process.platform === "win32")(
+  "timeout kills the process group, preserves partial output, and replays as a timeout error",
+  async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-bash-timeout-"));
+    const identity = "timeout-job";
+    const command = "echo run >> runs; echo before-timeout; sleep 10";
+    const chunks: string[] = [];
+    try {
+      await expect(
+        persistentBashOperations(root, identity).exec(command, root, {
+          timeout: 0.2,
+          onData: (chunk) => chunks.push(chunk.toString("utf8")),
+        }),
+      ).rejects.toThrow("timeout:0.2");
+      expect(chunks.join("")).toContain("before-timeout");
+
+      const replayedChunks: string[] = [];
+      await expect(
+        persistentBashOperations(root, identity).exec(command, root, {
+          timeout: 5,
+          onData: (chunk) => replayedChunks.push(chunk.toString("utf8")),
+        }),
+      ).rejects.toThrow("timeout:0.2");
+      expect(replayedChunks.join("")).toContain("before-timeout");
+      expect((await fs.readFile(path.join(root, "runs"), "utf8")).trim().split("\n")).toEqual([
+        "run",
+      ]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("rejects non-positive or oversized timeouts before spawning a supervisor", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "batty-bash-bad-timeout-"));
+  try {
+    for (const timeout of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        persistentBashOperations(root, `bad-${timeout}`).exec("true", root, {
+          timeout,
+          onData: () => {},
+        }),
+      ).rejects.toThrow("Invalid timeout: must be a finite number of seconds");
+    }
+    await expect(
+      persistentBashOperations(root, "huge-timeout").exec("true", root, {
+        timeout: 3_000_000,
+        onData: () => {},
+      }),
+    ).rejects.toThrow("Invalid timeout: maximum is");
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

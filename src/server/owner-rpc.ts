@@ -24,7 +24,6 @@ import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
 import { readEnvironmentFile, updateEnvironmentFile } from "./config";
 import {
-  DEFAULT_MAIN_THINKING_LEVEL,
   DEFAULT_MEMORY_REASONING,
   DEFAULT_THINKING_LEVELS,
   type DefaultThinkingLevel,
@@ -33,7 +32,6 @@ import {
   setAntigravityEnabled,
   setBraveSearchKey,
   setDefaultModel,
-  setMainFallbackModel,
   setMemoryFallbackModel,
   setMemoryLanguage,
   setMemoryModel,
@@ -288,13 +286,9 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     });
     return settingsStatus();
   });
-  async function fallbackSelection(
+  async function memoryFallbackSelection(
     modelId: string | null,
-    thinkingLevel: string | undefined,
-    previousModel: string | undefined,
-    previousEffort: string | undefined,
-    primaryEffort: string | undefined,
-    defaultEffort: DefaultThinkingLevel,
+    thinkingLevel?: string,
   ): Promise<{ modelId?: string; thinkingLevel?: string }> {
     if (modelId === null) return { modelId: undefined, thinkingLevel: undefined };
     if (typeof modelId !== "string") badInput("Model must be provider/modelId or null");
@@ -318,41 +312,19 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     const supported = getSupportedThinkingLevels(model).find((level) => level === thinkingLevel);
     if (thinkingLevel !== undefined && supported === undefined)
       badInput(`Model ${modelId} does not offer effort ${thinkingLevel}`);
-    const previous = isAntigravityModel(previousModel)
-      ? antigravityEffort(previousEffort)
-      : previousEffort;
+    const previous = isAntigravityModel(config.memoryFallbackModel)
+      ? antigravityEffort(config.memoryFallbackReasoning)
+      : config.memoryFallbackReasoning;
     const validNative = (level: string | undefined) =>
       level && DEFAULT_THINKING_LEVELS.includes(level as DefaultThinkingLevel) ? level : undefined;
-    const inherited = validNative(previous) ?? validNative(primaryEffort) ?? defaultEffort;
+    const inherited =
+      validNative(previous) ??
+      validNative(runtime.configuredMemoryEffort()) ??
+      DEFAULT_MEMORY_REASONING;
     return { modelId, thinkingLevel: supported ?? clampMemoryThinkingLevel(model, inherited) };
   }
-  add("settings.main-fallback-model", async ({ modelId, thinkingLevel }) => {
-    const selection = await fallbackSelection(
-      modelId,
-      thinkingLevel,
-      config.mainFallbackModel,
-      config.mainFallbackThinkingLevel,
-      runtime.configuredEffort(),
-      DEFAULT_MAIN_THINKING_LEVEL,
-    );
-    const settings = await setMainFallbackModel(
-      config.battyDir,
-      selection.modelId,
-      selection.thinkingLevel,
-    );
-    config.mainFallbackModel = settings.mainFallbackModel;
-    config.mainFallbackThinkingLevel = settings.mainFallbackThinkingLevel;
-    return settingsStatus();
-  });
   add("settings.memory-fallback-model", async ({ modelId, thinkingLevel }) => {
-    const selection = await fallbackSelection(
-      modelId,
-      thinkingLevel,
-      config.memoryFallbackModel,
-      config.memoryFallbackReasoning,
-      runtime.configuredMemoryEffort(),
-      DEFAULT_MEMORY_REASONING,
-    );
+    const selection = await memoryFallbackSelection(modelId, thinkingLevel);
     const settings = await setMemoryFallbackModel(
       config.battyDir,
       selection.modelId,

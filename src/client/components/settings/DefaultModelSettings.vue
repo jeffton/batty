@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import SettingsModelSelector from "./SettingsModelSelector.vue";
-import FallbackModelSettings from "./FallbackModelSettings.vue";
 import { normalizeModelThinkingLevel } from "@/client/lib/thinking-levels";
 import { useAppStore } from "@/client/stores/app";
 
@@ -31,5 +30,4 @@ const storedModelId = computed(() =>
     :resolve-native-thinking-level="normalizeModelThinkingLevel"
     :save="(modelId, thinkingLevel) => store.setDefaultModel(modelId!, thinkingLevel)"
   />
-  <FallbackModelSettings scope="main" :open="props.open" />
 </template>

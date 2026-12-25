@@ -50,7 +50,7 @@ async function saveMemoryLanguage(): Promise<void> {
     unavailable-antigravity-message="Antigravity is disabled. Choose a different memory model or enable it in Auth."
     :save="(modelId, thinkingLevel) => store.setMemoryModel(modelId!, thinkingLevel)"
   />
-  <FallbackModelSettings scope="memory" :open="props.open" />
+  <FallbackModelSettings :open="props.open" />
   <form class="settings-popover__editor" @submit.prevent="saveMemoryLanguage">
     <SettingsField label="Memory language">
       <input

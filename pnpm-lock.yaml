@@ -210,7 +210,7 @@ overrides:
 patchedDependencies:
   '@earendil-works/pi-ai@1.11.0': 660f5618fd125e91f85a1c29a11c6b65b623fc3ec184cde9767298274e8ff50d
   '@earendil-works/pi-coding-agent@1.11.0': dd5f20e7ca0233385946bf0430e613cd24e7136c422781f3b0f7060a8f5f4cf7
-  '@earendil-works/pi-durable@1.11.0': 51febc832a1e8bc80f1b6bb2fd4903e11b0d1abf98928b389b2458c73ac6003b
+  '@earendil-works/pi-durable@1.11.0': c373d2f6e905727e9a6b27183fb3530853dc8ce5ea9ca1e4e5c9f00df437576f
 
 importers:
 
@@ -233,7 +233,7 @@ importers:
         version: 1.11.0(patch_hash=dd5f20e7ca0233385946bf0430e613cd24e7136c422781f3b0f7060a8f5f4cf7)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.4)
       '@earendil-works/pi-durable':
         specifier: 1.11.0
-        version: 1.11.0(patch_hash=51febc832a1e8bc80f1b6bb2fd4903e11b0d1abf98928b389b2458c73ac6003b)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)
+        version: 1.11.0(patch_hash=c373d2f6e905727e9a6b27183fb3530853dc8ce5ea9ca1e4e5c9f00df437576f)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)
       '@earendil-works/pi-mcp':
         specifier: 1.11.0
         version: 1.11.0
@@ -5859,7 +5859,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.11.0(patch_hash=51febc832a1e8bc80f1b6bb2fd4903e11b0d1abf98928b389b2458c73ac6003b)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)':
+  '@earendil-works/pi-durable@1.11.0(patch_hash=c373d2f6e905727e9a6b27183fb3530853dc8ce5ea9ca1e4e5c9f00df437576f)(@smithy/signature-v4@5.7.4)(esbuild@0.28.2)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)':
     dependencies:
       '@earendil-works/chord': 1.11.0(esbuild@0.28.2)(ws@8.23.4)
       '@earendil-works/pi-ai': 1.11.0(patch_hash=660f5618fd125e91f85a1c29a11c6b65b623fc3ec184cde9767298274e8ff50d)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)

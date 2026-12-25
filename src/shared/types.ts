@@ -496,8 +496,6 @@ export interface ProviderAuthAttemptStatus {
 export interface AppSettingsStatus {
   workingHours?: WorkingHours;
   cloudBrowserAvailable?: boolean;
-  mainFallbackModel?: string;
-  mainFallbackThinkingLevel?: string;
   memoryModel: string;
   memoryFallbackModel?: string;
   memoryFallbackReasoning?: string;

@@ -26,10 +26,6 @@ Pi records one replay policy per tool. Batty selects it after argument validatio
 
 Main `openai-codex` requests enforce Batty's 60-second idle deadline across request preparation and response finalization, fencing late tool admission on the Session line and releasing main's FIFO queue on stall. Across main, workers and cron, when a model stream ends with `rawStopReason === "model_stream_stalled"`, `GenerationTask` clears the abandoned attempt's live partial, records `live.generation.stallAttempt` and `live.generation.stallRetry` (carrying `stallAttempt` across host-restart recovery checkpoints), and retries that same model invocation up to `stream.stallMaxAttempts` total attempts (10 in Batty) without replaying in-process `beforeRequest` hooks or completed tools. After a host restart, Pi can reissue the interrupted attempt in the same generation and provider session, even on the last allowed attempt. This is a new transport call, not a reset of the watchdog budget. A recorded refusal stays terminal. Non-stall errors, refusals and user aborts exit the stall-retry loop immediately. Remove these hunks when upstream provides equivalent stall-watchdog retry and main-FIFO release hooks.
 
-## pi-durable 1.11.0: per-run model fallback
-
-After a failed main request (native or external) and any existing retries, the `onModelFailure` hook can select an explicitly configured alternative. One commit records the primary error and handoff, pins the alternative to the existing run, and prepares its next request from the durable transcript. Explicit aborts never trigger fallback, and the original model preference, submissions, and completed tool receipts stay intact. Remove this patch when the SDK offers an equivalent same-run transition.
-
 ## pi-durable 1.11.0: recent-work retention and context estimation
 
 `selectCut` counts user, assistant and tool-result tokens toward `keepRecentTokens`, excluding system instructions and tool schemas. These form the replayed baseline, not recent conversation work.

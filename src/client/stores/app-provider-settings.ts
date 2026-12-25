@@ -9,7 +9,6 @@ import {
   setBattyAgentsFile as setBattyAgentsFileRequest,
   setBraveSearchApiKey as setBraveSearchApiKeyRequest,
   setDefaultModel as setDefaultModelRequest,
-  setMainFallbackModel as setMainFallbackModelRequest,
   setMemoryFallbackModel as setMemoryFallbackModelRequest,
   setMemoryModel as setMemoryModelRequest,
   setMemoryLanguage as setMemoryLanguageRequest,
@@ -82,14 +81,6 @@ export const providerSettingsActions = {
     thinkingLevel?: string,
   ): Promise<void> {
     this.settings = await setMemoryModelRequest(modelId, thinkingLevel);
-  },
-
-  async setMainFallbackModel(
-    this: AppActionContext,
-    modelId: string | null,
-    thinkingLevel?: string,
-  ): Promise<void> {
-    this.settings = await setMainFallbackModelRequest(modelId, thinkingLevel);
   },
 
   async setMemoryFallbackModel(

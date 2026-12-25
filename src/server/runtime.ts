@@ -37,11 +37,6 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { clampMemoryThinkingLevel, getMemoryModel } from "./memory-model";
-import {
-  createMainModelFallback,
-  resolveConfiguredMainFallback,
-  resolveNativeMainFallbackEffort,
-} from "./main-model-fallback";
 import { resolveNativeMemoryFallbackEffort } from "./memory-compression";
 import type { AppConfig } from "./config";
 import { DEFAULT_MEMORY_REASONING, stateDirPath } from "./options";
@@ -210,29 +205,7 @@ export class Runtime {
       modelsStorePath: path.join(dir, "models-store.json"),
       allowModelNetwork: true,
     });
-    const resolveFallbackModel = (id: string) =>
-      getMemoryModel({ getModel: models.getPhysicalModel.bind(models) }, id);
-    let mainId: Conversation["id"];
     const registry = createRegistry();
-    registry.install(
-      createMainModelFallback(
-        () => mainId,
-        () =>
-          config.mainFallbackModel
-            ? {
-                model: config.mainFallbackModel,
-                thinkingLevel: isAntigravityModel(config.mainFallbackModel)
-                  ? antigravityEffort(config.mainFallbackThinkingLevel)
-                  : config.mainFallbackThinkingLevel,
-              }
-            : undefined,
-        (_models, preference, primaryEffort) =>
-          resolveConfiguredMainFallback(preference, primaryEffort, resolveFallbackModel, {
-            enabled: () => config.antigravityEnabled !== false,
-            find: (candidate) => antigravityModels.find(candidate),
-          }),
-      ),
-    );
     const tools = await createTools(config);
     const artifactResolver = new ArtifactResolver(config);
     const resolveAttachments = (conversationId: ConversationId, selection: AttachmentSelection) =>
@@ -291,7 +264,7 @@ export class Runtime {
         },
       },
       models,
-      resolveFallbackModel,
+      (id) => getMemoryModel({ getModel: models.getPhysicalModel.bind(models) }, id),
     );
     const database = await openDiffContentSqliteDatabase(path.join(dir, "runtime.sqlite"));
     const storage = await SqliteStorage.open(database);
@@ -338,7 +311,6 @@ export class Runtime {
     const main = await harness.root(context, {
       agent: { ...defaultAgentModel(config), cwd },
     });
-    mainId = main.id;
     await migrateWorkerMemory(harness, storage, main.id, context);
     resources.bindMain(main.id);
     // Main uses the installed extensions' tools. Older MCP discovery persisted a
@@ -448,22 +420,6 @@ export class Runtime {
     const preference = this.config.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
     const model = getMemoryModel(this.models, this.config.memoryModel);
     return model && preference ? clampMemoryThinkingLevel(model, preference) : preference || "off";
-  }
-
-  configuredMainFallbackEffort() {
-    if (!this.config.mainFallbackModel) return undefined;
-    if (isAntigravityModel(this.config.mainFallbackModel)) {
-      return antigravityEffort(this.config.mainFallbackThinkingLevel);
-    }
-    const preference = resolveNativeMainFallbackEffort(
-      this.config.mainFallbackThinkingLevel,
-      this.configuredEffort(),
-    );
-    const model = getMemoryModel(
-      { getModel: this.models.getPhysicalModel.bind(this.models) },
-      this.config.mainFallbackModel,
-    );
-    return model ? clampMemoryThinkingLevel(model, preference) : preference;
   }
 
   configuredMemoryFallbackEffort() {

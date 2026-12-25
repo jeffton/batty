@@ -34,8 +34,6 @@ export interface AppConfig {
   browserMaxTabs: number;
   defaultProvider?: string;
   defaultModel?: string;
-  mainFallbackModel?: string;
-  mainFallbackThinkingLevel?: string;
   memoryModel: string;
   memoryFallbackModel?: string;
   memoryFallbackReasoning?: string;
@@ -149,8 +147,6 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     browserMaxTabs: options.browserMaxTabs ?? DEFAULT_BROWSER_MAX_TABS,
     defaultProvider: options.defaultProvider,
     defaultModel: options.defaultModel,
-    mainFallbackModel: options.mainFallbackModel,
-    mainFallbackThinkingLevel: options.mainFallbackThinkingLevel,
     memoryModel: options.memoryModel,
     memoryFallbackModel: options.memoryFallbackModel,
     memoryFallbackReasoning: options.memoryFallbackReasoning,

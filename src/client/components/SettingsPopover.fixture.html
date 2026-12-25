@@ -69,8 +69,6 @@
       }
       if (new URLSearchParams(location.search).has("agy-fallback")) {
         store.settings.antigravityEnabled = true;
-        store.settings.mainFallbackModel = "antigravity/gemini-4-neon";
-        store.settings.mainFallbackThinkingLevel = "high";
         store.settings.memoryFallbackModel = "antigravity/gemini-helium";
         store.settings.memoryFallbackReasoning = "low";
       }

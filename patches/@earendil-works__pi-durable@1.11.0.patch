@@ -392,17 +392,16 @@ index d3f56319eb9ef9ac5e3b3cd00e10d8db2a1d95a9..182f378f306b3b98292063bf66fd3296
      until: number;
      /**
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9bd03db8e1 100644
+index e00cad40e24bde59cd9f48f983cf1744be0389b5..17eba2f0775e0b8d2a980443963321b158639a59 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
-@@ -1,22 +1,27 @@
+@@ -1,22 +1,26 @@
  import { copyJson } from "@earendil-works/chord/json";
 +import { awaitWithContext, withAbortSignal } from "@earendil-works/chord/context";
  import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
  import { isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai/utils/retry";
  import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
--import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.js";
-+import { AssistantEntry, defineEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.js";
+ import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.js";
  import { defineTask } from "../tasks.js";
 +import { ROOT_CONVERSATION_ID } from "../types.js";
  import { addTools, agentHooks, sectionExtension } from "./agent.js";
@@ -422,21 +421,15 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
  import { optionalExtension } from "./util.js";
  const DEFAULT_POLL_AFTER_MS = 5000;
 +const DEFAULT_STALL_MAX_ATTEMPTS = 5;
-+const ModelFallbackEntry = defineEntry("pi.model-fallback");
  /**
   * Built-in generation task: prepares the positional system prompt and tool loadout, requests or polls the model,
   * retries, and classifies the response. The run's inputs live in `pi.live.run`.
-@@ -45,11 +50,15 @@ export const GenerationTask = defineTask({
-             const { conversationId } = runtime;
+@@ -46,10 +50,11 @@ export const GenerationTask = defineTask({
              const agent = await runtime.agent(context);
              const settings = runtime.settings;
--            const { model, thinkingLevel } = agent;
+             const { model, thinkingLevel } = agent;
 -            const resolved = model === undefined ? undefined : runtime.models.getModel(model.provider, model.modelId);
 -            if (model === undefined || resolved === undefined)
-+            const live = conversationId === ROOT_CONVERSATION_ID
-+                ? await runtime.snapshot(LiveDoc, conversationId, context)
-+                : undefined;
-+            const { model, thinkingLevel } = live?.run?.fallback ?? agent;
 +            const external = model !== undefined && runtime.externalTurn?.matches(model) === true;
 +            const resolved = model === undefined || external ? undefined : runtime.models.getModel(model.provider, model.modelId);
 +            if (model === undefined || (!external && resolved === undefined))
@@ -446,7 +439,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
              if (compacted !== undefined && overflow !== undefined) {
                  const [outcome] = await runtime.outcomes([compacted], context);
                  if (outcome?.status !== "completed" || outcome.result.entryId === undefined) {
-@@ -64,7 +73,12 @@ export const GenerationTask = defineTask({
+@@ -64,7 +69,12 @@ export const GenerationTask = defineTask({
                      return failModelError(runtime, compactionFailure(outcome), context);
                  }
              }
@@ -460,7 +453,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
              // The model owes an answer only to a context ending in a user message or tool results; system messages say
              // nothing it answers. Otherwise, as for a continue after an answer or in an empty conversation, end the run
              // before any request.
-@@ -87,14 +101,14 @@ export const GenerationTask = defineTask({
+@@ -87,14 +97,14 @@ export const GenerationTask = defineTask({
                  ...optionalExtension(sectionExtension(agent, section.key)),
              }), context);
              const entry = planSystemEntry(view, desired, agent.tools, runtime.now());
@@ -477,7 +470,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
                      return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
                  }, context);
                  return;
-@@ -111,73 +125,148 @@ export const GenerationTask = defineTask({
+@@ -111,73 +121,145 @@ export const GenerationTask = defineTask({
                  const request = {
                      attempt,
                      ...(compacted === undefined ? {} : { compacted }),
@@ -560,7 +553,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
 -                const replaced = await hook({ messages }, runtime, context);
 -                if (replaced !== undefined)
 -                    messages = replaced.messages;
-+            await guardRequest(runtime, context, checkpoint, external ? undefined : streamOptions.timeoutMs, async (runtime, context, watch) => {
++            await guardRequest(runtime, context, ref, external ? undefined : streamOptions.timeoutMs, async (runtime, context, watch) => {
 +                const view = await runtime.context(conversationId, context, { at: cutoff });
 +                let messages = view.messages;
 +                await runtime.hooks.each("beforeRequest", async (hook) => {
@@ -607,11 +600,8 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
 +                    watch();
 +                    await waitForStallRetry(runtime, stallRetryDelayMs);
 +                }
-+                if (conversationId === ROOT_CONVERSATION_ID && isModelStreamStall(message)) {
-+                    if (await switchModel(runtime, checkpoint, message, context))
-+                        return;
++                if (conversationId === ROOT_CONVERSATION_ID && isModelStreamStall(message))
 +                    return settleStall(runtime, ref, message.errorMessage, context, message);
-+                }
 +                const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
 +                await classify(runtime, request, message, context);
              });
@@ -660,14 +650,14 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
                  return { status: "running", checkpoint: { phase: "prepare", attempt: attempt + 1, ...kept } };
              }, context);
          },
-@@ -195,12 +284,15 @@ export const GenerationTask = defineTask({
+@@ -195,12 +277,15 @@ export const GenerationTask = defineTask({
              const model = runtime.models.getModel(ref.provider, ref.modelId);
              if (model === undefined)
                  return failNoModel(runtime, ref, context);
 -            const message = await runtime.models.fetchDeferred(model, handle, {
 -                signal: runtime.signal,
 -                telemetry: context.telemetry,
-+            await guardRequest(runtime, context, task.state.checkpoint, runtime.settings.stream.timeoutMs, async (runtime, context, watch) => {
++            await guardRequest(runtime, context, ref, runtime.settings.stream.timeoutMs, async (runtime, context, watch) => {
 +                const message = await runtime.models.fetchDeferred(model, handle, {
 +                    signal: runtime.signal,
 +                    telemetry: context.telemetry,
@@ -681,7 +671,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
          },
          tools: async (task, runtime, context) => {
              if (cutOffTooOften(task, runtime))
-@@ -311,6 +403,8 @@ export const GenerationTask = defineTask({
+@@ -311,6 +396,8 @@ export const GenerationTask = defineTask({
      },
      abort: async (task, runtime, context) => {
          const checkpoint = task.state.checkpoint;
@@ -690,7 +680,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
          const polled = deferredOf(checkpoint);
          if (polled !== undefined)
              await cancelDeferred(runtime, polled, context);
-@@ -342,6 +436,157 @@ export const GenerationTask = defineTask({
+@@ -342,6 +429,154 @@ export const GenerationTask = defineTask({
          }, context);
      },
  });
@@ -721,7 +711,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
 +        await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
 +        if (message.stopReason !== "error")
 +            await answer(runtime, message, context);
-+        else if (runtime.conversationId !== ROOT_CONVERSATION_ID || !(await switchModel(runtime, checkpoint, message, context)))
++        else
 +            await failExternal(runtime, "model_error", message.errorMessage, context, message);
 +    }
 +    if (adapter.replayable)
@@ -834,21 +824,18 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
 +    await runtime.commit(async (tx) => {
 +        const failure = await prepareFailure(tx, runtime);
 +        const live = await tx.doc(LiveDoc, runtime.conversationId);
-+        const detail = message === undefined
-+            ? text
-+            : formatFailureDetail(live, { provider: message.provider, modelId: message.model }, text);
 +        if (message === undefined)
 +            await convertPartial(tx, live, runtime.conversationId);
 +        else
 +            await appendAssistant(tx, runtime.conversationId, message);
-+        await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason, detail });
-+        return { status: "terminal", outcome: { status: "failed", error: { message: detail, detail: { reason } } } };
++        await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason, detail: text });
++        return { status: "terminal", outcome: { status: "failed", error: { message: text, detail: { reason } } } };
 +    }, context);
 +}
  /** The calls `callIds` of the assistant entry, in the given order. */
  async function readCalls(runtime, assistant, callIds, context) {
      const message = (await runtime.entry(AssistantEntry, assistant, context))?.model?.[0];
-@@ -349,8 +594,8 @@ async function readCalls(runtime, assistant, callIds, context) {
+@@ -349,8 +584,8 @@ async function readCalls(runtime, assistant, callIds, context) {
      return callIds.flatMap((id) => calls.filter((call) => call.id === id).slice(0, 1));
  }
  /** A tool task for call `callId`, owned by the generation; `unoffered` for a call to a tool its request did not offer. */
@@ -859,7 +846,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
  }
  /**
   * Which threshold compaction preparation starts before its request (spec §8.3): `blocking` above
-@@ -398,16 +643,18 @@ async function failModelError(runtime, text, context) {
+@@ -398,16 +633,18 @@ async function failModelError(runtime, text, context) {
   * `settings.retry` (spec §8.3). The committed partial becomes an aborted entry; the next attempt follows the backoff, a
   * poll's by polling its deferred response again, or, with no retry left, the run ends `interrupted`.
   */
@@ -884,7 +871,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
      // A run that ends does not leave the provider's job running.
      if (!retry && polled !== undefined)
          await cancelDeferred(runtime, polled, context);
-@@ -415,9 +662,16 @@ async function interrupted(runtime, checkpoint, context) {
+@@ -415,9 +652,16 @@ async function interrupted(runtime, checkpoint, context) {
          // Read before the first table write; only a failure uses it.
          const failure = retry ? undefined : await prepareFailure(tx, runtime);
          const live = await tx.doc(LiveDoc, runtime.conversationId);
@@ -902,7 +889,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
              const poll = polled === undefined
                  ? {}
                  : {
-@@ -428,7 +682,14 @@ async function interrupted(runtime, checkpoint, context) {
+@@ -428,7 +672,14 @@ async function interrupted(runtime, checkpoint, context) {
                          handle: polled.handle,
                      },
                  };
@@ -918,7 +905,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
              return { status: "sleeping", checkpoint: next, until };
          }
          await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "interrupted", detail: text });
-@@ -509,9 +770,8 @@ async function failNothingToAnswer(runtime, context) {
+@@ -509,9 +760,8 @@ async function failNothingToAnswer(runtime, context) {
          return { status: "terminal", outcome: { status: "failed", error } };
      }, context);
  }
@@ -929,15 +916,14 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
      if (policy !== "continue")
          return { policy };
      return { policy, boundary: await prepareBoundary(tx, runtime.conversationId, settings) };
-@@ -542,6 +802,160 @@ export async function convertPartial(tx, live, conversationId) {
+@@ -542,6 +792,104 @@ export async function convertPartial(tx, live, conversationId) {
      const message = copyJson(partial);
      await appendAssistant(tx, conversationId, { ...message, stopReason: "aborted" });
  }
 +// Native requests hand the deadline to the host stream while the provider runs
 +// (including its offline policy). Only preparation and finalization run here.
 +// Fence admission on the Session line; never race a write already admitted.
-+async function guardRequest(runtime, context, checkpoint, timeoutMs, run) {
-+    const model = checkpoint.model;
++async function guardRequest(runtime, context, model, timeoutMs, run) {
 +    if (!timeoutMs || runtime.conversationId !== ROOT_CONVERSATION_ID || model.provider !== "openai-codex")
 +        return run(runtime, context, () => {});
 +    const controller = new AbortController();
@@ -976,11 +962,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
 +        if (!controller.signal.aborted || error !== controller.signal.reason)
 +            throw error;
 +        console.warn(error.message);
-+        const live = await runtime.snapshot(LiveDoc, runtime.conversationId, context);
-+        const stallMessage = buildStallMessage(runtime, model, error.message, live?.generation?.message);
-+        if (await switchModel(runtime, checkpoint, stallMessage, context))
-+            return;
-+        await settleStall(runtime, model, error.message, context, stallMessage);
++        await settleStall(runtime, model, error.message, context);
 +    }
 +    finally {
 +        cancel?.();
@@ -1017,80 +999,29 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
 +        runtime.signal.addEventListener("abort", onAbort, { once: true });
 +    });
 +}
-+function buildStallMessage(runtime, model, detail, partial) {
-+    const response = partial ? copyJson(partial) : {
-+        role: "assistant", provider: model.provider, model: model.modelId,
-+        api: runtime.models.getModel(model.provider, model.modelId).api, timestamp: runtime.now(),
-+        content: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-+    };
-+    response.content = response.content.filter((part) => part.type !== "toolCall");
-+    return { ...response, stopReason: "error", rawStopReason: "model_stream_stalled", errorMessage: detail };
-+}
-+function formatFailureDetail(live, ref, text) {
-+    const primary = live.run?.fallback?.primary;
-+    if (!primary)
-+        return text;
-+    const fallbackLabel = ref ? `${ref.provider}/${ref.modelId}` : `${live.run.fallback.model.provider}/${live.run.fallback.model.modelId}`;
-+    return `${primary.model}: ${primary.error}; fallback ${fallbackLabel}: ${text}`;
-+}
 +async function settleStall(runtime, model, detail, context, message) {
 +    const { conversationId } = runtime;
 +    await runtime.commit(async (tx) => {
 +        const failure = await prepareFailure(tx, runtime, "continue");
 +        const live = await tx.doc(LiveDoc, conversationId);
-+        const response = buildStallMessage(runtime, model, detail, message ?? live.generation?.message);
-+        const combined = formatFailureDetail(live, model, detail);
-+        await appendAssistant(tx, conversationId, response);
-+        await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "model_error", detail: combined });
-+        return { status: "terminal", outcome: { status: "failed", error: { message: combined, detail: { reason: "model_error" } } } };
++        const partial = message ?? live.generation?.message;
++        const response = partial ? copyJson(partial) : {
++            role: "assistant", provider: model.provider, model: model.modelId,
++            api: runtime.models.getModel(model.provider, model.modelId).api, timestamp: runtime.now(),
++            content: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
++                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
++        };
++        response.content = response.content.filter((part) => part.type !== "toolCall");
++        await appendAssistant(tx, conversationId, { ...response, stopReason: "error", rawStopReason: "model_stream_stalled", errorMessage: detail });
++        await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "model_error", detail });
++        return { status: "terminal", outcome: { status: "failed", error: { message: detail, detail: { reason: "model_error" } } } };
 +    }, context);
-+}
-+
-+async function switchModel(runtime, checkpoint, message, context) {
-+    const { conversationId, taskId } = runtime;
-+    const run = (await runtime.snapshot(LiveDoc, conversationId, context))?.run;
-+    if (run?.taskId !== taskId || run.fallback !== undefined)
-+        return false;
-+    let fallback;
-+    await runtime.hooks.each("onModelFailure", async (hook) => {
-+        if (fallback === undefined)
-+            fallback = await hook({ model: checkpoint.model, thinkingLevel: checkpoint.thinkingLevel ?? "off", message }, runtime, context);
-+    });
-+    runtime.signal.throwIfAborted();
-+    if (fallback === undefined)
-+        return false;
-+    const { model, thinkingLevel } = fallback;
-+    const from = `${checkpoint.model.provider}/${checkpoint.model.modelId}`;
-+    const to = `${model.provider}/${model.modelId}`;
-+    const error = message.errorMessage ?? `Model response ended with stop reason ${message.stopReason}`;
-+    await runtime.commit(async (tx) => {
-+        const live = await tx.doc(LiveDoc, conversationId);
-+        await appendAssistant(tx, conversationId, {
-+            ...message,
-+            ...(checkpoint.thinkingLevel === undefined ? {} : { thinkingLevel: checkpoint.thinkingLevel }),
-+            content: message.content.filter((part) => part.type !== "toolCall"),
-+        });
-+        await tx.appendEntry(ModelFallbackEntry, conversationId, {
-+            data: {
-+                from,
-+                to,
-+                error,
-+                timestamp: runtime.now(),
-+                text: `${from} failed (${error}). Switching to fallback model ${to}.`,
-+            },
-+        });
-+        delete live.generation;
-+        live.run.fallback = { model, thinkingLevel, primary: { model: from, error } };
-+        return { status: "running", checkpoint: { phase: "prepare", attempt: 1 } };
-+    }, context);
-+    return true;
 +}
 +
  /** The `beforeProviderRequest` replacement chain over one provider request body. */
  async function providerPayload(runtime, model, payload, context) {
      let current = payload;
-@@ -559,11 +973,12 @@ async function providerPayload(runtime, model, payload, context) {
+@@ -559,11 +907,12 @@ async function providerPayload(runtime, model, payload, context) {
   * thinking grew by and applies the argument changes since the last one (`PartialChanges`), so its cost follows the new
   * text, not the strings' length.
   */
@@ -1104,7 +1035,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
      let stopped = false;
      const changes = new PartialChanges();
      const flush = () => {
-@@ -581,6 +996,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+@@ -581,6 +930,7 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
                  await runtime.commit(async (tx) => {
                      const live = await tx.doc(LiveDoc, runtime.conversationId);
                      live.generation ??= { attempt };
@@ -1112,7 +1043,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
                      changes.commit(live.generation, message, taken);
                      return undefined;
                  }, context, PROGRESS_COMMIT);
-@@ -602,7 +1018,25 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+@@ -602,7 +952,25 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
          });
      };
      try {
@@ -1139,7 +1070,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
          for await (const event of events) {
              // A partial without content, such as pi-ai's opening `start` event, shows nothing; a deferred response
              // never gets past it, so it never leaves a partial.
-@@ -613,12 +1047,14 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
+@@ -613,12 +981,14 @@ async function streamResponse(runtime, model, messages, options, attempt, contex
              if (timer === undefined && inFlight === undefined)
                  timer = runtime.setTimer(flush, interval);
          }
@@ -1154,7 +1085,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
      }
  }
  /** Classify a terminal provider message in one commit that also clears the partial. */
-@@ -681,10 +1117,16 @@ async function classify(runtime, request, message, context) {
+@@ -681,6 +1051,8 @@ async function classify(runtime, request, message, context) {
      const policy = settings.retry;
      // An overflow is never retried: only a compaction can make the next request fit.
      const retry = message.stopReason === "error" &&
@@ -1163,29 +1094,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
          !overflow &&
          isRetryableAssistantError(message) &&
          policy.enabled &&
-         attempt <= policy.maxRetries;
-+    if (!retry && conversationId === ROOT_CONVERSATION_ID && message.stopReason === "error") {
-+        if (await switchModel(runtime, request, message, context))
-+            return;
-+    }
-     const from = runtime.now();
-     const until = retry ? from + retryDelayMs(policy, attempt) : 0;
-     await runtime.commit(async (tx) => {
-@@ -703,10 +1145,11 @@ async function classify(runtime, request, message, context) {
-             return { status: "sleeping", checkpoint, until };
-         }
-         const text = message.errorMessage ?? `Model response ended with stop reason ${message.stopReason}`;
--        await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "model_error", detail: text });
-+        const detail = formatFailureDetail(live, ref, text);
-+        await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "model_error", detail });
-         return {
-             status: "terminal",
--            outcome: { status: "failed", error: { message: text, detail: { reason: "model_error" } } },
-+            outcome: { status: "failed", error: { message: detail, detail: { reason: "model_error" } } },
-         };
-     }, context);
- }
-@@ -903,10 +1346,10 @@ function prepareHookTasks(runtime, requests, prepared) {
+@@ -903,10 +1275,10 @@ function prepareHookTasks(runtime, requests, prepared) {
          throw new AggregateError(rejected, `${rejected.length} hook task requests were rejected`);
  }
  /** Create the tasks hooks asked for, prepared by `prepareHookTasks()`, as children of the generation. */
@@ -1198,7 +1107,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
      }
      return tasks;
  }
-@@ -1029,7 +1472,7 @@ async function roundSlots(runtime, context) {
+@@ -1029,7 +1401,7 @@ async function roundSlots(runtime, context) {
   * (`turn_limit`), end it at a queued reset, or hand it to the next generation at the `postTools` boundary, in the
   * handoff's new context when there is one (spec §8.5).
   */
@@ -1207,7 +1116,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
      const conversationId = runtime.conversationId;
      const controls = new Map();
      const outcomes = await runtime.outcomes(tools, context);
-@@ -1110,7 +1553,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+@@ -1110,7 +1482,8 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
                  delete live.nestedTools;
                  if (live.run?.taskId === runtime.taskId)
                      live.run.inputs.push(...users);
@@ -1217,7 +1126,7 @@ index e00cad40e24bde59cd9f48f983cf1744be0389b5..8bcdbe7a1954f3d0c5a6dcda07485a9b
              }
          }
          return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
-@@ -1137,8 +1581,9 @@ export async function startRun(tx, conversationId, live, run, options) {
+@@ -1137,8 +1510,9 @@ export async function startRun(tx, conversationId, live, run, options) {
          delete live.runFailure;
  }
  /** A generation owned by its conversation. */
@@ -1242,33 +1151,10 @@ index dcfa9a3dd8e0619c84b4fcb14757da38c6e36f21..1a078f46364f97f72ec5aa49da9a82e0
              settings,
              env: (id, callContext) => this.buildEnv(id, callContext),
 diff --git a/dist/harness/live.d.ts b/dist/harness/live.d.ts
-index fa7c3d4a32576459ac055554611e47b60d55b617..262f1979b4b758b943e65d7d978c6e8f809ca0d1 100644
+index fa7c3d4a32576459ac055554611e47b60d55b617..a09ca6739cb13e706982ef3b02fe1a7793f3c6a6 100644
 --- a/dist/harness/live.d.ts
 +++ b/dist/harness/live.d.ts
-@@ -1,11 +1,11 @@
- import type { Draft } from "@earendil-works/chord/delta";
- import type { JsonRepresentation, JsonValue } from "@earendil-works/chord/json";
--import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-+import type { AssistantMessage, ModelThinkingLevel, Usage } from "@earendil-works/pi-ai";
- import type { Transaction } from "../session/transaction.ts";
- import type { CommitOptions, ConversationId, EntryId, JsonObject, SubmissionId, SubmissionSettlement, TaskId, TaskRecord, Tx } from "../types.ts";
- import { type Answered } from "./generation.ts";
- import type { SchedulerOutcome } from "./scheduler.ts";
--import type { CompactionReason, CompactionResult, RunCut, RunSummary, ToolDiagnostic } from "./types.ts";
-+import type { CompactionReason, CompactionResult, ModelRef, RunCut, RunSummary, ToolDiagnostic } from "./types.ts";
- /** What a running tool call publishes, shared by model-issued and nested calls. */
- type SlotProgress = {
-     callId: string;
-@@ -119,6 +119,8 @@ export type LiveRun = {
-     inputs: SubmissionId[];
-     /** Tool rounds so far, which `AgentState.maxTurns` bounds; an `onYield` continuation starts the count over. */
-     turns: number;
-+    /** Effective model for the rest of this run after a terminal provider failure. */
-+    fallback?: { model: ModelRef; thinkingLevel: ModelThinkingLevel; primary?: { model: string; error: string } };
-     /**
-      * The run's first entry: the first one the boundary that started it placed, a continue's the failed run's it
-      * continues; otherwise its first tool-calling answer. A run started before it was recorded may lack it; `afterRun`
-@@ -163,6 +165,15 @@ export type LiveState = {
+@@ -163,6 +163,15 @@ export type LiveState = {
              at: number;
              error: string;
          };
@@ -1457,7 +1343,7 @@ index 3aef96f719170347789ea7669b5792c84c24eaa5..a4623c799f6464c17b9f4e4bd1f1752b
          structured: structured ? true : undefined,
          isError: result.isError ?? false,
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index 7bc6eb0cdfd10c612936495450a20a2c37b91c18..74766144758e5cefe6e2d0234aa2cba68978ff7c 100644
+index 7bc6eb0cdfd10c612936495450a20a2c37b91c18..e442981ecaca6d10dd1570138465058214d1ea15 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -17,6 +17,77 @@ export type ModelRef = {
@@ -1596,23 +1482,7 @@ index 7bc6eb0cdfd10c612936495450a20a2c37b91c18..74766144758e5cefe6e2d0234aa2cba6
      /** Before every request attempt, including recovery; the result is used for that request only. */
      beforeRequest(request: {
          readonly messages: readonly Message[];
-@@ -1091,6 +1179,15 @@ export interface GenerationHooks {
-     }>;
-     /** Every terminal provider message, before classification. */
-     afterResponse(message: AssistantMessage, api: HookApi, context: Context): void | Promise<void>;
-+    /** Select a different model for this run after a main request fails and any retries are exhausted. */
-+    onModelFailure(request: {
-+        readonly model: ModelRef;
-+        readonly thinkingLevel: ModelThinkingLevel;
-+        readonly message: AssistantMessage;
-+    }, api: HookApi, context: Context): HookResult<{
-+        readonly model: ModelRef;
-+        readonly thinkingLevel: ModelThinkingLevel;
-+    }>;
-     /**
-      * A final answer; the first result wins. Kind `continue` appends a user message and continues the run. `tasks` decide
-      * whether the answer stands (spec suspendable §6): the answer is appended, the run's inputs stay open
-@@ -1249,6 +1346,14 @@ export interface ToolHooks {
+@@ -1249,6 +1337,14 @@ export interface ToolHooks {
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {

@@ -31,14 +31,11 @@ export const DEFAULT_THINKING_LEVELS = [
 export type DefaultThinkingLevel = (typeof DEFAULT_THINKING_LEVELS)[number];
 
 export const DEFAULT_BROWSER_MAX_TABS = 16;
-export const DEFAULT_MAIN_THINKING_LEVEL = "medium";
 export const DEFAULT_MEMORY_REASONING = "low";
 
 export interface StoredAppOptions {
   workingHours?: WorkingHours;
   savedWorkingHours?: WorkingHours;
-  mainFallbackModel?: string;
-  mainFallbackThinkingLevel?: string;
   memoryModel?: string;
   memoryFallbackModel?: string;
   memoryFallbackReasoning?: string;
@@ -70,8 +67,6 @@ export type AppBasePath = `/${string}`;
 export interface AppOptions {
   workingHours?: WorkingHours;
   savedWorkingHours?: WorkingHours;
-  mainFallbackModel?: string;
-  mainFallbackThinkingLevel?: string;
   memoryModel: string;
   memoryFallbackModel?: string;
   memoryFallbackReasoning?: string;
@@ -223,7 +218,6 @@ function normalizeStoredModelEffort(
 function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptions {
   const workspacesRoots = normalizeWorkspacesRoots(options);
   const memoryModel = options?.memoryModel ?? "openai-codex/gpt-6-luna";
-  const mainFallbackModel = normalizeOptionalString(options?.mainFallbackModel);
   const memoryFallbackModel = normalizeOptionalString(options?.memoryFallbackModel);
 
   return {
@@ -254,12 +248,6 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     assistantWorkspaceId: normalizeOptionalString(options?.assistantWorkspaceId),
     defaultProvider: normalizeOptionalString(options?.defaultProvider),
     defaultModel: normalizeOptionalString(options?.defaultModel),
-    mainFallbackModel,
-    mainFallbackThinkingLevel: normalizeStoredModelEffort(
-      mainFallbackModel,
-      options?.mainFallbackThinkingLevel,
-      "mainFallbackThinkingLevel in options.json",
-    ),
     memoryModel,
     memoryFallbackModel,
     memoryFallbackReasoning: normalizeStoredModelEffort(
@@ -397,25 +385,6 @@ export function setWorkingHours(projectRoot: string, workingHours?: WorkingHours
     savedWorkingHours: workingHours
       ? options.savedWorkingHours
       : (options.workingHours ?? options.savedWorkingHours),
-  }));
-}
-
-export function setMainFallbackModel(
-  projectRoot: string,
-  mainFallbackModel?: string,
-  mainFallbackThinkingLevel?: string,
-) {
-  return updateAppOptions(projectRoot, (options) => ({
-    ...options,
-    mainFallbackModel,
-    mainFallbackThinkingLevel: !mainFallbackModel
-      ? undefined
-      : isAntigravityModel(mainFallbackModel)
-        ? packAntigravityEffort(mainFallbackThinkingLevel)
-        : normalizeThinkingLevel(
-            mainFallbackThinkingLevel,
-            "mainFallbackThinkingLevel in options.json",
-          ),
   }));
 }
 

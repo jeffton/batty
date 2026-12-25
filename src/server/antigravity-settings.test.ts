@@ -228,17 +228,6 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         memoryReasoning: "agy:eco",
       });
       await expect(
-        call("settings.main-fallback-model", { modelId: model, thinkingLevel: "xhigh" }),
-      ).rejects.toThrow("does not offer effort xhigh");
-      await call("settings.main-fallback-model", { modelId: model, thinkingLevel: "budget" });
-      expect(active.configuredMainFallbackEffort()).toBe("budget");
-      expect(await loadConfig(directory)).toMatchObject({
-        mainFallbackModel: model,
-        mainFallbackThinkingLevel: "agy:budget",
-      });
-      await call("settings.main-fallback-model", { modelId: null });
-      expect(active.configuredMainFallbackEffort()).toBeUndefined();
-      await expect(
         call("settings.memory-fallback-model", { modelId: model, thinkingLevel: "xhigh" }),
       ).rejects.toThrow("does not offer effort xhigh");
       await call("settings.memory-fallback-model", { modelId: model, thinkingLevel: "eco" });

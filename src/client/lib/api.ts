@@ -308,9 +308,6 @@ export function setMemoryLanguage(language: string) {
 export function setMemoryModel(modelId: string, thinkingLevel?: string) {
   return value("settings.memory-model", { modelId, thinkingLevel });
 }
-export function setMainFallbackModel(modelId: string | null, thinkingLevel?: string) {
-  return value("settings.main-fallback-model", { modelId, thinkingLevel });
-}
 export function setMemoryFallbackModel(modelId: string | null, thinkingLevel?: string) {
   return value("settings.memory-fallback-model", { modelId, thinkingLevel });
 }

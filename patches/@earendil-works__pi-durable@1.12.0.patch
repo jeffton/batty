@@ -125,9 +125,9 @@ index a3b43dff65f73927f288e84478acc4f2d7d1fb7c..eb55515e4e167258a0d195f419b009f5
              ];
 -            const { deferred: _deferred, ...forwarded } = streamOptions;
 +            const { deferred: _deferred, stallMaxAttempts: _stallMaxAttempts, stallRetryDelayMs: _stallRetryDelayMs, ...forwarded } = streamOptions;
+             // No maxTokens: the provider sizes the output from the model's limit and this request's context, as for a
+             // turn. A cap at a share of reserveTokens left too little room for thinking at high levels (#13546).
              const options = {
-                 ...forwarded,
-                 cacheRetention: "none",
 @@ -238,8 +243,11 @@ export function selectCut(view, keepRecentTokens) {
      let kept = 0;
      let cut;

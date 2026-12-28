@@ -30,6 +30,7 @@ const nativeClientTests = [
 ];
 
 const mockedServerTests = [
+  "src/server/antigravity-memory.test.ts",
   "src/server/antigravity-settings.test.ts",
   "src/server/durable-bash.test.ts",
   "src/server/native-browser-video-process.test.ts",

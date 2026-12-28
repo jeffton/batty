@@ -1,3 +1,27 @@
+# Dependency review — 2026-12-28
+
+Reviewed npm direct dependencies, catalogs, maintained-major overrides and pnpm against the December 27 09:00 UTC release-age cutoff. No release-age holds.
+
+| Package                                           | Update                                                           |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| Source Sans 3; Lucide Vue; Pierre Trees           | 5.3.2 → 6.0.1; 1.94.0 → 1.96.0; 1.4.0 → 1.5.0                    |
+| Croner; DOMPurify; Marked; TypeBox                | 11.2.0 → 11.2.1; 3.5.1 → 3.5.2; 18.4.2 → 18.4.4; 1.4.10 → 1.4.13 |
+| Vue Router; vue-tsc                               | 5.7.6 → 5.7.7; 3.4.3 → 3.4.4                                     |
+| Vite Plus and Core; pnpm                          | 1.11.1/8.4.4001 → 1.12.0/8.4.5000; 12.30.1 → 12.31.0             |
+| serialize-javascript; find-my-way 9; minimatch 11 | 7.1.5 → 7.1.6; 9.10.2 → 9.11.0; 11.0.19 → 11.0.28                |
+
+[Fontsource 6](https://fontsource.org/docs/getting-started/migrate-v6) drops WOFF, but still ships Batty's four Latin CSS imports and their WOFF2 assets. Trees' new worker and Vue Router's changed experimental parser are unused. DOMPurify and serialize-javascript improve sanitizer and serialization safety. Marked fixes Markdown parsing and pathological scan time. The `@types/jsdom` chain now shares the existing [parse5 8.1.1 security release](https://github.com/inikulin/parse5/releases/tag/v8.1.1) with jsdom; no override was necessary. The production audit is clean; development Glob and Minimatch advisories remain.
+
+[Vite Plus 1.12](https://github.com/voidzero-dev/vite-plus/releases/tag/v1.12.0) bundles Vite 8.4.5, Vitest 5.1.2 and tsrs 7.1.0, distinct from Batty's stock TypeScript 6.0.3. Stock TypeScript 7 still lacks the `typescript/lib/tsc` entry point consumed by vue-tsc. [vue-tsc 3.4.5](https://github.com/vuejs/language-tools/releases/tag/v3.4.5) moves to a Volar 2.5 alpha; the paired Vite Plus Core expects Volar 2.4, so use 3.4.4. Vue, its compiler and Workbox are unchanged. [pnpm 12.31](https://github.com/pnpm/pnpm/releases/tag/v12.31.0) hardens release-age enforcement, registry authentication, and installer shims.
+
+[Patchright and Playwright Core 1.66.1](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright/releases/tag/v1.66.1) remain current, with matching Chromium 161.0.8219.4/r1260 manifests. Installed Chrome Stable and running browser instances match the [Linux stable security release 159.0.8154.112](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01147941507.html); no package change or browser restart was needed.
+
+The standalone [Antigravity CLI](https://antigravity.google/docs/cli/commands/changelog/) moved from 1.6.1 to 1.6.4. MCP cancellation, strict schemas and permission/elicitation handling improved; the native CLI headless-session listing change does not affect Batty's ACP-created sessions. Authenticated ACP startup, catalog and usage passed without a model prompt. An isolated synthetic fixture verified complete ordered input, exact pixels and resume, including opening 1.6.1 sessions in 1.6.4. The new media-size limit does not establish native MCP image or prompt-cache parity. There is no verified replacement for Batty's image handoff, output paging or exactly-once timeout continuation.
+
+All eight direct Pi/Chord packages plus TUI and Telemetry use [1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0). [Durable](https://github.com/earendil-works/pi/blob/v1.12.0/packages/durable/CHANGELOG.md) leaves summary output sizing to the provider. SQLite format, queue, retry and session lifecycle are unchanged. Durable's native shell expands structured output and preserves exit status on inherited-pipe timeout. The coding-agent shell starts its existing timeout immediately after spawn. Neither change requires a Batty bridge migration. [Chord](https://github.com/earendil-works/pi/blob/v1.12.0/packages/chord/CHANGELOG.md) removes unused app and worker APIs. The existing Codex replay, search cancellation and Durable host patches are retained. A disposable SQLite fixture upgraded a script from 1.11.0 across two process kills with one shell effect, its original image receipt and one committed store update.
+
+Release validation against `6a77815` (non-review-document diff SHA-256 `786393038a2e40048c337716fecdb1e85009260a902bd03cb6990d1ea009a530`): frozen install, independent Sol review, `pnpm check`, Linux deploy regressions, build, packaged startup/offline/maintenance and Chrome isolation passed. The full suite passed in 123 seconds with four workers (1,744 passed, two existing skips). The gate exposed two test fixture bugs: a shared module cache bypassed the Antigravity Memory mock, and the browser-owner fixture polled for startup with a one-second deadline. Mock isolation and an explicit browser readiness handshake preserve the original assertions. Both files passed all 19 focused tests with the original memory cleanup hook and the typed timeout options in place.
+
 # Pi SDK — 2026-12-23
 
 All eight direct Pi and Chord packages, Pi TUI and Telemetry use [1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0).

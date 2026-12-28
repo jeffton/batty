@@ -14,6 +14,7 @@ import { cleanup, fixture } from "./memory-test-fixture";
 import { writeStoredOptions } from "./options";
 import { createOwnerRpcHandler, type OwnerRpcServices } from "./owner-rpc";
 import { Runtime } from "./runtime";
+import "./test-setup";
 import { storageRoot } from "./test-storage";
 
 let onWorkspaceCreated: (() => void) | undefined;

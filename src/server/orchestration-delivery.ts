@@ -326,7 +326,7 @@ export function createDeliveryTask(services: OrchestrationServices) {
             status: "running",
             checkpoint: {
               phase: "report",
-              text: text || "(no output)",
+              text: task.input.runId ? text : text || "(no output)",
               send,
               failed,
               ...(presentation ? { presentation } : {}),
@@ -337,9 +337,16 @@ export function createDeliveryTask(services: OrchestrationServices) {
       report: async (task, runtime, ctx) => {
         const { text, send, failed, presentation } = task.state.checkpoint;
         const state = await runtime.snapshot(OrchestrationDoc, ctx);
-        // Suppress only successful cron reports, before creating any main input or notice.
-        // Keep the task result and run history intact, including for already-checkpointed reports.
-        const silentCron = task.input.runId && !failed && text.trim() === NO_REPLY_SENTINEL;
+        const body = text.trim();
+        const hasPresentation =
+          presentation?.sentFiles?.length ||
+          presentation?.sites?.length ||
+          presentation?.fileChanges?.length ||
+          presentation?.importErrors?.length;
+        const silentCron =
+          task.input.runId &&
+          !failed &&
+          (body === NO_REPLY_SENTINEL || (!body && !hasPresentation));
         if (send && !silentCron) {
           const targetId = task.input.runId
             ? task.input.mainId

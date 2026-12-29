@@ -182,8 +182,17 @@ test.each(["truncated", "continued", "attachment-only"] as const)(
       expect(receipt?.presentation).toBeUndefined();
       expect(receipt?.directDelivered).toBeUndefined();
     } else {
-      expect(run.status).toBe("completed");
+      expect(run).toMatchObject({ status: "completed", output: "" });
       expect(receipt).toMatchObject({ directDelivered: true, presentation: { sites: [site] } });
+      const delivery = (await main.context(context)).messages
+        .flatMap((message) =>
+          message.role === "user" ? [decodeRuntimeNotice(message.content)] : [],
+        )
+        .find((notice) => notice?.kind === "cron");
+      expect(delivery?.data).toMatchObject({
+        directDelivery: { text: "" },
+        runtimePresentation: { sites: [site] },
+      });
       if (mode === "continued")
         expect(onYield).toHaveBeenCalledWith(
           expect.objectContaining({ stopReason: "length" }),

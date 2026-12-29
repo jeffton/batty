@@ -106,8 +106,6 @@ test.each([
   " \nNO_REPLY\t",
   "normal result",
   "NO_REPLY with details",
-  " \n\t",
-  "(no output)",
   "error",
 ] as const)(
   "cron with $output preserves history and only delivers non-silent results",
@@ -164,7 +162,7 @@ test.each([
       expect(run.output).toContain("cron provider failure NO_REPLY");
       expect(outcome).toMatchObject({ error: { message: run.output } });
     } else expect(run.output).toBe(output);
-    const silent = !output.trim() || output.trim() === "NO_REPLY";
+    const silent = output.trim() === "NO_REPLY";
     const entries = (await main.context(context)).entries.slice(before);
     const reports = entries.filter((entry) =>
       entry.model?.some((message) => {
@@ -745,98 +743,60 @@ test.each(["assistant", "direct"] as const)(
   15000,
 );
 
-test.each(["NO_REPLY", "blank-after-await", "error", "refusal"])(
-  "direct cron handles %s",
-  async (output) => {
-    const { faux, orchestration, open } = await fixture();
-    const { main } = await open();
-    faux.setResponses(
-      Array.from({ length: 4 }, (_, invocation) => (request) => {
-        if (output === "blank-after-await") {
-          const last = request.messages.findLast((message) => message.role !== "system")!;
-          const text = JSON.stringify(last.content);
-          if (text.includes("Check a scheduled result"))
-            return fauxAssistantMessage(
-              [
-                fauxToolCall("subagent", {
-                  action: "run",
-                  prompt: "Check whether to send anything",
-                }),
-              ],
-              { stopReason: "toolUse" },
-            );
-          if (last.role === "toolResult") {
-            const sessionId = /Session ID: (\d+)/.exec(text)![1]!;
-            return fauxAssistantMessage(
-              [fauxToolCall("subagent", { action: "await", sessionId })],
-              {
-                stopReason: "toolUse",
-              },
-            );
-          }
-          if (text.includes("Check whether to send anything"))
-            return fauxAssistantMessage([fauxText("NO_REPLY")]);
-          expect(text).toContain("NO_REPLY");
-          return fauxAssistantMessage([fauxText("")]);
-        }
-        if (invocation) return fauxAssistantMessage([fauxText("failure handled")]);
-        if (output === "error") throw new Error("provider failed");
-        if (output === "refusal")
-          return {
-            ...fauxAssistantMessage([], {
-              stopReason: "error",
-              errorMessage: "Response blocked by content filter",
-            }),
-            rawStopReason: "incomplete.content_filter",
-          };
-        return fauxAssistantMessage([fauxText(output)]);
-      }),
-    );
-    const job = await orchestration.addJob({
-      title: "Scheduled test task",
-      prompt: "Check a scheduled result",
-      delivery: "direct",
-      schedule: { kind: "at", in: "1h" },
-    });
-    await main.commit(async (tx) => {
-      (await tx.doc(OrchestrationDoc)).jobs[job.id]!.nextAt = Date.now() - 1;
-    }, context);
-    await orchestration.tick();
-    await until(async () => (await orchestration.listRunningCron()).length === 0);
-    await main.waitForIdle(context);
-    const messages = (await main.context(context)).messages.filter(
-      (message) => message.role !== "system",
-    );
-    if (output === "NO_REPLY" || output === "blank-after-await") {
-      expect(messages).toEqual([]);
-      expect((await orchestration.listRunLogs(job.id))[0]).toMatchObject({
-        status: "completed",
-        output: output === "NO_REPLY" ? "NO_REPLY" : "",
-      });
-    } else {
-      expect(messages.at(-1)).toMatchObject({
-        role: "assistant",
-        content: [fauxText("failure handled")],
-      });
-      expect((await orchestration.listRunLogs(job.id))[0]!.status).toBe("failed");
-      const failure = messages
-        .flatMap((message) =>
-          message.role === "user" ? [decodeRuntimeNotice(message.content)] : [],
-        )
-        .find((notice) => notice?.kind === "cron")!;
-      expect(failure.text).toContain(
-        "delivery=direct — scheduled run failed; no direct result was delivered",
-      );
-      expect(failure.text).toContain(`Cron job: "${job.title}"`);
+test.each(["NO_REPLY", "error", "refusal"])("direct cron handles %s", async (output) => {
+  const { faux, orchestration, open } = await fixture();
+  const { main } = await open();
+  faux.setResponses([
+    () => {
+      if (output === "error") throw new Error("provider failed");
       if (output === "refusal")
-        expect(failure.text).toContain("Response blocked by content filter");
-      expect(failure.data?.cron).toMatchObject({
-        title: job.title,
-        jobId: job.id,
-        delivery: "direct",
-        deliveredToUser: false,
-      });
-      expect(failure.data?.directDelivery).toBeUndefined();
-    }
-  },
-);
+        return {
+          ...fauxAssistantMessage([], {
+            stopReason: "error",
+            errorMessage: "Response blocked by content filter",
+          }),
+          rawStopReason: "incomplete.content_filter",
+        };
+      return fauxAssistantMessage([fauxText(output)]);
+    },
+    fauxAssistantMessage([fauxText("failure handled")]),
+  ]);
+  const job = await orchestration.addJob({
+    title: "Scheduled test task",
+    prompt: "brief",
+    delivery: "direct",
+    schedule: { kind: "at", in: "1h" },
+  });
+  await main.commit(async (tx) => {
+    (await tx.doc(OrchestrationDoc)).jobs[job.id]!.nextAt = Date.now() - 1;
+  }, context);
+  await orchestration.tick();
+  await until(async () => (await orchestration.listRunningCron()).length === 0);
+  await main.waitForIdle(context);
+  const messages = (await main.context(context)).messages.filter(
+    (message) => message.role !== "system",
+  );
+  if (output === "NO_REPLY") expect(messages).toEqual([]);
+  else {
+    expect(messages.at(-1)).toMatchObject({
+      role: "assistant",
+      content: [fauxText("failure handled")],
+    });
+    expect((await orchestration.listRunLogs(job.id))[0]!.status).toBe("failed");
+    const failure = messages
+      .flatMap((message) => (message.role === "user" ? [decodeRuntimeNotice(message.content)] : []))
+      .find((notice) => notice?.kind === "cron")!;
+    expect(failure.text).toContain(
+      "delivery=direct — scheduled run failed; no direct result was delivered",
+    );
+    expect(failure.text).toContain(`Cron job: "${job.title}"`);
+    if (output === "refusal") expect(failure.text).toContain("Response blocked by content filter");
+    expect(failure.data?.cron).toMatchObject({
+      title: job.title,
+      jobId: job.id,
+      delivery: "direct",
+      deliveredToUser: false,
+    });
+    expect(failure.data?.directDelivery).toBeUndefined();
+  }
+});

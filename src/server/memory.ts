@@ -34,12 +34,8 @@ import {
   type ViewBatch,
 } from "./memory-view";
 import { isMemoryNoise, stripNoiseClauses } from "./memory-noise";
-import {
-  createMemoryCompressor,
-  MemoryFatalError,
-  MemoryRetryStoppedError,
-  NODE_BYTES,
-} from "./memory-compression";
+import { createMemoryCompressor, MemoryFatalError, NODE_BYTES } from "./memory-compression";
+import { createMemoryBatches } from "./memory-batch";
 import { createMemoryReader } from "./memory-reader";
 import { createMemoryRequests } from "./memory-requests";
 import {
@@ -106,7 +102,6 @@ export function createMemory(
   let rootSessionId: string;
   let lastError: string | undefined;
   let lastFallback: MemoryFallback | undefined;
-  let historyChanged = new AbortController();
   const background = withCancel(BACKGROUND_CONTEXT);
   let unsubscribe = () => {};
   let unsubscribeClose = () => {};
@@ -362,14 +357,13 @@ export function createMemory(
   async function build(
     part: Part,
     context: Context,
-    generation = index.generation ?? 0,
-    operation: MemoryCall["operation"] = "incremental",
-    force = false,
-    retrySignal?: AbortSignal,
+    generation: number,
+    operation: MemoryCall["operation"],
+    force: boolean,
+    retrySignal: AbortSignal,
   ) {
     const existing = await nodeAt(part, context, generation);
     if (!force && existing !== undefined) return;
-    context = withAbortSignal(historyChanged.signal, context);
     const source = await nodeSource(part, context, (child) =>
       childText(child, context, generation),
     );
@@ -380,10 +374,13 @@ export function createMemory(
       false,
       retrySignal,
     );
-    await main.commit(async (tx) => {
-      (await tx.doc(Nodes, main.id, storedKey(part, generation), { text })).text = text;
-    }, context);
-    cache.set(`${Nodes.definition.kind}:${storedKey(part, generation)}`, { text });
+    await exclusive(async () => {
+      context.abortSignal?.throwIfAborted();
+      await main.commit(async (tx) => {
+        (await tx.doc(Nodes, main.id, storedKey(part, generation), { text })).text = text;
+      }, context);
+      cache.set(`${Nodes.definition.kind}:${storedKey(part, generation)}`, { text });
+    });
     await releaseTrackers();
   }
   async function publishPrefix(
@@ -483,54 +480,10 @@ export function createMemory(
       await releaseTrackers();
     }
   }
-  async function buildRange(
-    start: number,
-    end: number,
-    count: number,
-    context: Context,
-    generation: number,
-    operation: MemoryCall["operation"],
-    repairs?: Set<string>,
-  ) {
-    if (start + count > end) return;
-    let next = start;
-    const failures = new Map<number, unknown>();
-    const stopRetries = new AbortController();
-    try {
-      const workers = Array.from({ length: 7 }, async () => {
-        while (failures.size === 0) {
-          context.abortSignal?.throwIfAborted();
-          const id = next;
-          next += count;
-          if (id + count > end) return;
-          try {
-            await build(
-              { start: id, count },
-              context,
-              generation,
-              operation,
-              repairs?.has(key({ start: id, count })),
-              stopRetries.signal,
-            );
-            if (operation === "rebuild" && count === 1) {
-              rebuildProgress!.completed++;
-              if (isMemoryNoise(await leafAt(id, context))) rebuildProgress!.excluded++;
-            }
-          } catch (reason) {
-            if (reason instanceof MemoryRetryStoppedError) return;
-            failures.set(id, reason);
-            stopRetries.abort();
-            return;
-          }
-        }
-      });
-      await Promise.allSettled(workers);
-      context.abortSignal?.throwIfAborted();
-      if (failures.size) throw failures.get(Math.min(...failures.keys()));
-    } finally {
-      stopRetries.abort();
-    }
-  }
+  const batches = createMemoryBatches(build, async (id, context) => {
+    rebuildProgress!.completed++;
+    if (isMemoryNoise(await leafAt(id, context))) rebuildProgress!.excluded++;
+  });
   async function settleNow(context: Context, total = index.count) {
     preparationTarget = Math.max(preparationTarget, total);
     // Legacy cleanup writes into a new generation, never into a run's pinned tree.
@@ -540,9 +493,9 @@ export function createMemory(
       const start = expected.settled;
       const end = Math.min(start + 64, total);
       const generation = expected.generation;
-      await buildRange(start, end, 1, context, generation, "incremental");
+      await batches.buildRange(start, end, 1, context, generation, "incremental");
       for (let count = 2; count <= end; count *= 2)
-        await buildRange(
+        await batches.buildRange(
           Math.floor(start / count) * count,
           end,
           count,
@@ -626,7 +579,7 @@ export function createMemory(
     // Scan all levels on resume; valid durable nodes are reused, while missing
     // nodes and the persisted repair closure are rebuilt bottom-up.
     for (let count = 1; count <= job.total; count *= 2) {
-      await buildRange(0, job.total, count, context, job.generation, "rebuild", repairs);
+      await batches.buildRange(0, job.total, count, context, job.generation, "rebuild", repairs);
     }
     // Validate every node, not just the overview, before atomic publication.
     for (let count = 1; count <= job.total; count *= 2) {
@@ -772,8 +725,7 @@ export function createMemory(
         context,
       );
       (index.closedTasks ??= []).push(...closed);
-      historyChanged.abort(new MemoryFatalError("Memory source changed during rewind"));
-      historyChanged = new AbortController();
+      batches.invalidate("Memory source changed during rewind");
     });
   const applyExcludeRanges = (ranges: readonly ExcludeRangeSelection[], context: Context) =>
     exclusive(async () => {
@@ -789,8 +741,7 @@ export function createMemory(
         context,
       );
       (index.closedTasks ??= []).push(...result.excluded);
-      historyChanged.abort(new MemoryFatalError("Memory source changed during range exclusion"));
-      historyChanged = new AbortController();
+      batches.invalidate("Memory source changed during range exclusion");
       return result;
     });
   return {
@@ -890,7 +841,7 @@ export function createMemory(
     search,
     async repair(roots: Part[], generation: number, dryRun = false) {
       return writeExclusive(async () => {
-        const context = withAbortSignal(historyChanged.signal, background.context);
+        const context = withAbortSignal(batches.signal, background.context);
         await exclusive(() => load(context));
         if (generation !== (index.generation ?? 0))
           throw new RangeError("Active memory generation changed");

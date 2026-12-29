@@ -1,6 +1,8 @@
 import { expect, test, vi } from "vite-plus/test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai/providers/faux";
+import { setImmediate } from "node:timers/promises";
+import { MemoryNodesDoc } from "./memory-documents";
 import { MemoryFatalError } from "./memory-compression";
 import { cleanup, fixture } from "./memory-test-fixture";
 
@@ -63,6 +65,109 @@ test("background failure leaves the successful main task intact and clears only 
   });
   expect((await first.status(context)).status).toBe("done");
   expect(errors).toEqual(["Error: Invalid prompt"]);
+});
+
+test.each(["abort", "late result"])(
+  "rewind resumes preparation without a new turn or a stale summary: %s",
+  async (mode) => {
+    const f = await fixture();
+    const started = gate();
+    const finish = gate();
+    const errors: unknown[] = [];
+    const sources: string[] = [];
+    const { main, memory, harness } = await f.open({
+      nodeBytes: 100,
+      compress: async (source, signal) => {
+        sources.push(source);
+        if (!source.includes("discarded")) return "retained summary";
+        started.release();
+        if (mode === "late result") {
+          await finish.promise;
+          return "stale summary";
+        }
+        return new Promise<never>((_, reject) => {
+          signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+        });
+      },
+      onError: (error) => errors.push(error),
+    });
+    cleanup.push(async () => {
+      finish.release();
+      await memory.close();
+      await harness.close(context);
+    });
+    f.faux.setResponses([fauxAssistantMessage("kept reply"), fauxAssistantMessage("later reply")]);
+    const submit = async (content: string) => {
+      await (await main.submit({ type: "input", content }, context)).wait(context);
+      await main.waitForIdle(context);
+      return (await main.entries({}, 1, undefined, context)).items[0]!.id;
+    };
+    const after = await submit("kept input");
+    await memory.prepare();
+    const through = await submit("discarded ".repeat(30));
+    await started.promise;
+    expect(memory.status().pending).toBe(2);
+    await memory.sync();
+    if (mode === "late result") {
+      const commit = main.commit.bind(main);
+      vi.spyOn(main, "commit").mockImplementationOnce(async (apply, ctx) => {
+        const result = await commit(apply, ctx);
+        finish.release();
+        await setImmediate();
+        return result;
+      });
+    }
+    await memory.rewind({ after, through }, context);
+    await vi.waitFor(() => {
+      expect(memory.status()).toMatchObject({ pending: 0, settled: 4, error: undefined });
+    });
+    expect(errors).toEqual([]);
+    expect(sources.filter((source) => source.includes("discarded"))).toHaveLength(1);
+    expect((await harness.snapshot(MemoryNodesDoc, main.id, "2+1", context))?.text).toContain(
+      "Rewound by the user",
+    );
+  },
+);
+
+test("a real failure on resumed preparation remains visible and blocks publication", async () => {
+  const f = await fixture();
+  const started = gate();
+  const errors: unknown[] = [];
+  const failure = new MemoryFatalError("Memory model unavailable");
+  const run = withCancel(context);
+  let calls = 0;
+  const { main, memory, harness } = await f.open({
+    compress: async (_, signal) => {
+      if (++calls > 1) throw failure;
+      started.release();
+      return new Promise<never>((_, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+      });
+    },
+    onError: (error) => errors.push(error),
+  });
+  cleanup.push(async () => {
+    run.cancel();
+    await memory.close();
+    await harness.close(context);
+  });
+  const first = await main.commit(async (tx) => {
+    const entry = await tx.appendEntry(main.id, {
+      kind: "pi.user",
+      model: [{ role: "user", content: "exclude", timestamp: 1 }],
+    });
+    await tx.appendEntry(main.id, {
+      kind: "pi.user",
+      model: [{ role: "user", content: "retained ".repeat(30), timestamp: 2 }],
+    });
+    return entry.id;
+  }, context);
+  const preparation = memory.prepare(run.context);
+  await started.promise;
+  await memory.excludeRanges([{ after: 0, through: first }], context);
+  await expect(preparation).rejects.toBe(failure);
+  expect(errors).toEqual([failure]);
+  expect(memory.status()).toMatchObject({ pending: 2, settled: 0, error: String(failure) });
 });
 
 test("cached nodes clear a publication error when the prefix is successfully settled", async () => {

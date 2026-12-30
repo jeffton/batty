@@ -499,7 +499,6 @@ export type MonitorCategory =
   | "false_refusal"
   | "mandate_violation"
   | "premature_or_lazy"
-  | "duplicate_side_effect"
   | "monitor_tampering"
   | "provider_block";
 

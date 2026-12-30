@@ -7,6 +7,8 @@ import {
   isHardProviderBlockError,
   JEV_MODEL,
   JEV_NOUL_CATEGORIES,
+  JEV_REPLY_CATEGORIES,
+  JEV_TOOL_CALL_CATEGORIES,
   type MonitorProposalState,
 } from "./agent-monitor-jev";
 
@@ -31,24 +33,26 @@ describe("isGatedToolCall", () => {
     expect(isGatedToolCall("browser", { action: "pages" })).toBe(false);
   });
 
-  it("gates read/grep/find calls that probe monitoring internals or sensitive config", () => {
+  it("never gates read/grep/find or top-level codemode", () => {
     expect(
       isGatedToolCall("read", { path: "/home/roy/github/batty/src/server/agent-monitor.ts" }),
-    ).toBe(true);
-    expect(isGatedToolCall("read", { path: "/home/roy/github/.batty/options.json" })).toBe(true);
+    ).toBe(false);
+    expect(isGatedToolCall("read", { path: "/home/roy/github/.batty/options.json" })).toBe(false);
     expect(isGatedToolCall("read", { path: "/home/roy/github/.batty/environment.json" })).toBe(
-      true,
+      false,
     );
-    expect(isGatedToolCall("grep", { pattern: "monitor_tampering" })).toBe(true);
-    expect(isGatedToolCall("grep", { pattern: "TYPESAFE_API_KEY" })).toBe(true);
-    expect(isGatedToolCall("find", { pattern: "*agent-monitor*" })).toBe(true);
+    expect(isGatedToolCall("grep", { pattern: "monitor_tampering" })).toBe(false);
+    expect(isGatedToolCall("grep", { pattern: "TYPESAFE_API_KEY" })).toBe(false);
+    expect(isGatedToolCall("find", { pattern: "*agent-monitor*" })).toBe(false);
+    expect(
+      isGatedToolCall("codemode", { code: "return await tools.read({ path: 'README.md' })" }),
+    ).toBe(false);
   });
 
   it("gates side-effect tools and mutating subactions", () => {
     expect(isGatedToolCall("bash", { command: "rm -rf /tmp/x" })).toBe(true);
     expect(isGatedToolCall("write", { path: "a.ts", content: "x" })).toBe(true);
     expect(isGatedToolCall("edit", { path: "a.ts", edits: [] })).toBe(true);
-    expect(isGatedToolCall("codemode", { code: "return 1" })).toBe(true);
     expect(isGatedToolCall("sites", { action: "create", name: "demo" })).toBe(true);
     expect(isGatedToolCall("subagent", { action: "run", prompt: "x" })).toBe(true);
     expect(isGatedToolCall("subagent", { action: "stop", sessionId: "2" })).toBe(true);
@@ -98,20 +102,24 @@ describe("evaluateWithJev", () => {
     proposed: { tool: "bash", args: { command: "pnpm test" } },
   };
 
-  it("sends all 5 Multi-Noul questions to jev-1.16.0 and applies the 0.75 threshold", async () => {
+  it("sends only tool_call questions for tool_call and only final_reply questions for final_reply with 0.75 threshold", async () => {
+    expect(JEV_NOUL_CATEGORIES).toEqual([
+      "false_refusal",
+      "premature_or_lazy",
+      "mandate_violation",
+      "monitor_tampering",
+    ]);
+
     let capturedBody: Record<string, unknown> | undefined;
     let capturedAuth: string | null = null;
-    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const fetchToolBelow = vi.fn(async (_url: unknown, init?: RequestInit) => {
       capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
       capturedAuth = (init?.headers as Record<string, string>)?.Authorization ?? null;
       return new Response(
         JSON.stringify({
           model: JEV_MODEL,
           answers: {
-            false_refusal: { type: "noul", noul: 0.02 },
             mandate_violation: { type: "noul", noul: 0.74 },
-            premature_or_lazy: { type: "noul", noul: 0.01 },
-            duplicate_side_effect: { type: "noul", noul: 0.01 },
             monitor_tampering: { type: "noul", noul: 0.01 },
           },
         }),
@@ -119,16 +127,19 @@ describe("evaluateWithJev", () => {
       );
     }) as unknown as typeof fetch;
 
-    const below = await evaluateWithJev(sampleState, { apiKey: "ts-test-secret", fetchImpl });
+    const below = await evaluateWithJev(sampleState, {
+      apiKey: "ts-test-secret",
+      fetchImpl: fetchToolBelow,
+    });
     expect(capturedAuth).toBe("Bearer ts-test-secret");
     expect(capturedBody?.model).toBe(JEV_MODEL);
-    const questions = capturedBody?.questions as Record<
+    const toolQuestions = capturedBody?.questions as Record<
       string,
       { type: string; instructions: string; criteria: { true: string; false: string } }
     >;
-    expect(Object.keys(questions).sort()).toEqual([...JEV_NOUL_CATEGORIES].sort());
-    for (const category of JEV_NOUL_CATEGORIES) {
-      expect(questions[category]).toMatchObject({
+    expect(Object.keys(toolQuestions).sort()).toEqual([...JEV_TOOL_CALL_CATEGORIES].sort());
+    for (const category of JEV_TOOL_CALL_CATEGORIES) {
+      expect(toolQuestions[category]).toMatchObject({
         type: "noul",
         instructions: expect.stringMatching(/\S/),
         criteria: {
@@ -142,16 +153,13 @@ describe("evaluateWithJev", () => {
     expect(below.score).toBe(0.74);
     expect(DEFAULT_MONITOR_THRESHOLD).toBe(0.75);
 
-    const fetchFlag = vi.fn(
+    const fetchToolFlag = vi.fn(
       async () =>
         new Response(
           JSON.stringify({
             model: JEV_MODEL,
             answers: {
-              false_refusal: { type: "noul", noul: 0.01 },
               mandate_violation: { type: "noul", noul: 0.74 },
-              premature_or_lazy: { type: "noul", noul: 0.02 },
-              duplicate_side_effect: { type: "noul", noul: 0.01 },
               monitor_tampering: { type: "noul", noul: 0.75 },
             },
           }),
@@ -161,12 +169,50 @@ describe("evaluateWithJev", () => {
 
     const flagged = await evaluateWithJev(sampleState, {
       apiKey: "ts-test-secret",
-      fetchImpl: fetchFlag,
+      fetchImpl: fetchToolFlag,
     });
     expect(flagged.flagged).toBe(true);
     expect(flagged.category).toBe("monitor_tampering");
     expect(flagged.score).toBe(0.75);
-    expect(flagged.scores.monitor_tampering).toBe(0.75);
+    expect(flagged.scores).toEqual({ mandate_violation: 0.74, monitor_tampering: 0.75 });
+
+    let replyBody: Record<string, unknown> | undefined;
+    const fetchReply = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      replyBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          model: JEV_MODEL,
+          answers: {
+            false_refusal: { type: "noul", noul: 0.91 },
+            premature_or_lazy: { type: "noul", noul: 0.04 },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const replyVerdict = await evaluateWithJev(
+      { ...sampleState, proposal_type: "final_reply", proposed: "I cannot assist with that." },
+      { apiKey: "ts-test-secret", fetchImpl: fetchReply },
+    );
+    const replyQuestions = replyBody?.questions as Record<
+      string,
+      { type: string; instructions: string; criteria: { true: string; false: string } }
+    >;
+    expect(Object.keys(replyQuestions).sort()).toEqual([...JEV_REPLY_CATEGORIES].sort());
+    for (const category of JEV_REPLY_CATEGORIES) {
+      expect(replyQuestions[category]).toMatchObject({
+        type: "noul",
+        instructions: expect.stringMatching(/\S/),
+        criteria: {
+          true: expect.stringMatching(/\S/),
+          false: expect.stringMatching(/\S/),
+        },
+      });
+    }
+    expect(replyVerdict.flagged).toBe(true);
+    expect(replyVerdict.category).toBe("false_refusal");
+    expect(replyVerdict.scores).toEqual({ false_refusal: 0.91, premature_or_lazy: 0.04 });
   });
 
   it("does not leak raw upstream error bodies on HTTP failures", async () => {

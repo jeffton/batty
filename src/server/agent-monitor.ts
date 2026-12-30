@@ -55,7 +55,6 @@ export const BATTY_MONITOR_ENTRY_KIND = "batty.monitor";
 
 const MAX_TOOL_ARGS_CHARS = 800;
 const MAX_RICH_TOOL_ARG_CHARS = 2_000;
-const MAX_CODEMODE_CODE_CHARS = 3_500;
 const MAX_TOOL_OUTPUT_CHARS = 320;
 const MAX_ASSISTANT_SNIPPET_CHARS = 280;
 const MAX_REPLY_CHARS = 3_000;
@@ -339,13 +338,11 @@ function compactArgsForState(
   const compact: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(safeArgs)) {
     const limit =
-      toolName === "codemode" && key === "code"
-        ? MAX_CODEMODE_CODE_CHARS
-        : (toolName === "subagent" && key === "prompt") ||
-            (toolName === "edit" && key === "edits") ||
-            (toolName === "write" && key === "content")
-          ? MAX_RICH_TOOL_ARG_CHARS
-          : MAX_TOOL_ARGS_CHARS;
+      (toolName === "subagent" && key === "prompt") ||
+      (toolName === "edit" && key === "edits") ||
+      (toolName === "write" && key === "content")
+        ? MAX_RICH_TOOL_ARG_CHARS
+        : MAX_TOOL_ARGS_CHARS;
     if (typeof value === "string") {
       compact[key] = truncate(value, limit);
     } else {
@@ -1042,7 +1039,9 @@ export function createMonitorTasks(services: OrchestrationServices) {
               (part) =>
                 part.type === "toolCall" &&
                 !blockedOuterCallIds.has(part.id) &&
-                isGatedToolCall(part.name, part.arguments),
+                (isGatedToolCall(part.name, part.arguments) ||
+                  (part.name === "codemode" &&
+                    codemodeExecutedGatedNestedCall(resultByCallId.get(part.id)))),
             ),
           );
 

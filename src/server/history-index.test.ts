@@ -102,6 +102,7 @@ test("agent notice receipts recover the actual task caller and assignment metada
         [103, "batty-steer:80-other"],
         [104, "batty-deliver:82"],
         [105, "batty-report:82"],
+        [106, "batty-monitor-report:82"],
       ] as const) {
         await tx.run(
           "INSERT INTO submissions VALUES (?, 9, ?, 'done', ?)",
@@ -112,13 +113,14 @@ test("agent notice receipts recover the actual task caller and assignment metada
       }
     });
     expect(
-      await index.transferReceipts(9, ["100", "101", "102", "103", "104", "105"]),
+      await index.transferReceipts(9, ["100", "101", "102", "103", "104", "105", "106"]),
     ).toMatchObject([
       { entry: 100, callerId: 7, taskKind: "pi.tool" },
       { entry: 101, callerId: 1, taskKind: "pi.tool" },
       { entry: 103, callerId: null, taskKind: null },
       { entry: 104, callerId: 7, childId: 9, previous: 72, action: "queue" },
       { entry: 105, callerId: 7, workerId: "9" },
+      { entry: 106, callerId: 7, taskKind: "batty.delivery", workerId: "9" },
     ]);
     expect(await index.transferReceipts(10, ["100"])).toEqual([]);
   } finally {

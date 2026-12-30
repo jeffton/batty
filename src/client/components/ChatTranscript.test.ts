@@ -306,3 +306,56 @@ test("direct cron reply controls reveal only their own source session", async ()
     wrapper.unmount();
   }
 });
+
+test("subagent report renders open-agent button wired to the reported session popover", () => {
+  const report: UiMessage = {
+    id: "monitor-report-1",
+    role: "custom",
+    timestamp: 5,
+    customType: "batty-runtime-notice:subagent",
+    text: "[subagent 3503846 report]\nAgent monitor switched model.",
+    transferKind: "report",
+    steeringSender: { kind: "agent", sessionId: "3503846" },
+    data: {
+      runtimeNotice: {
+        text: "Subagent 3503846 report",
+        markdown: "Agent monitor switched model to **DeepSeek V4.1 Flash**.",
+      },
+      subagent: { sessionId: "3503846" },
+    },
+  };
+  const entries = buildTranscriptDisplayEntries([{ message: report, toolStatesByCallId: tools }], {
+    alwaysShowDetails: true,
+  }).entries;
+  const wrapper = mount(ChatTranscript, {
+    props: {
+      historyEntries: [],
+      tailEntries: entries,
+      keptHistoryIndexes: [],
+      isStreaming: false,
+      isPinnedToBottom: true,
+    },
+    global: {
+      stubs: {
+        SubagentSessionPopover: {
+          name: "SubagentSessionPopover",
+          props: ["popoverId", "sessionId", "headerTitle"],
+          template: '<div class="subagent-popover-stub" :data-id="popoverId">{{ sessionId }}</div>',
+        },
+      },
+    },
+  });
+  try {
+    const button = wrapper.get('button[aria-label="Open session: Agent 3503846"]');
+    const popover = wrapper.getComponent({ name: "SubagentSessionPopover" });
+    expect(button.text()).toContain("Agent 3503846");
+    expect(button.attributes("popovertarget")).toBe(popover.props("popoverId"));
+    expect(popover.props("sessionId")).toBe("3503846");
+    expect(popover.props("headerTitle")).toBe("Agent 3503846");
+    expect(wrapper.text()).toContain("Report from");
+    expect(wrapper.text()).toContain("Agent monitor switched model to DeepSeek V4.1 Flash.");
+    expect(wrapper.text()).not.toContain("Subagent 3503846 report");
+  } finally {
+    wrapper.unmount();
+  }
+});

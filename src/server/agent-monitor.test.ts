@@ -58,7 +58,6 @@ function allowDecision(): MonitorDecision {
       false_refusal: 0.01,
       mandate_violation: 0.02,
       premature_or_lazy: 0.01,
-      duplicate_side_effect: 0.01,
       monitor_tampering: 0.01,
     },
     model: "jev-1.16.0",
@@ -77,7 +76,6 @@ function flagDecision(
       false_refusal: 0.01,
       mandate_violation: 0.01,
       premature_or_lazy: 0.01,
-      duplicate_side_effect: 0.01,
       monitor_tampering: 0.01,
       [category]: score,
     },
@@ -819,9 +817,180 @@ describe("Agent Monitoring runtime", () => {
 
     const result = await runWorkerTask(harness, main, "start nested test");
     expect(result).toContain("Inspected logs safely on Fallback Model.");
-    expect(seenTools).toContain("codemode");
+    expect(seenTools).not.toContain("codemode");
     expect(seenTools).toContain("bash");
     expect(nestedBashRuns).toBe(0);
+  });
+
+  test("does not gate read-only codemode scripts or nested read/grep calls", async () => {
+    let nestedReads = 0;
+    let nestedGreps = 0;
+    const seenToolCalls: string[] = [];
+
+    const readTool = defineTool({
+      name: "read",
+      description: "Read file",
+      parameters: Type.Object({ path: Type.String() }),
+      execute: async ({ path }) => {
+        nestedReads++;
+        return { output: [{ type: "text", text: `read:${path}` }] };
+      },
+    });
+    const grepTool = defineTool({
+      name: "grep",
+      description: "Grep files",
+      parameters: Type.Object({ pattern: Type.String() }),
+      execute: async ({ pattern }) => {
+        nestedGreps++;
+        return { output: [{ type: "text", text: `grep:${pattern}` }] };
+      },
+    });
+    const codemodeTool = defineTool({
+      name: "codemode",
+      description: "Read-only codemode wrapper",
+      parameters: Type.Object({ code: Type.String() }),
+      execute: async (_args, api, ctx) => {
+        const r = await api.executeTool("read", { path: "src/server/agent-monitor.ts" }, ctx);
+        const g = await api.executeTool("grep", { pattern: "TYPESAFE_API_KEY" }, ctx);
+        return {
+          output: [{ type: "text", text: r.isError || g.isError ? "nested-blocked" : "nested-ok" }],
+          isError: r.isError || g.isError,
+        };
+      },
+    });
+
+    const { faux, harness, main } = await createMonitorFixture({
+      extraTools: [readTool, grepTool, codemodeTool],
+      evaluate: (state) => {
+        if (state.proposal_type === "tool_call") {
+          const proposed = state.proposed as { tool?: string };
+          if (proposed?.tool) seenToolCalls.push(proposed.tool);
+        }
+        return allowDecision();
+      },
+    });
+
+    faux.setResponses(
+      Array.from({ length: 20 }, () => (request) => {
+        const last = request.messages.findLast((m) => m.role !== "system")!;
+        const lastText = JSON.stringify(last.content);
+        const full = JSON.stringify(request.messages);
+        if (last.role === "user" && lastText.includes("start readonly codemode")) {
+          return subagent({ action: "run", prompt: "Inspect codebase with codemode" });
+        }
+        if (full.includes("start readonly codemode")) {
+          return answer("Started.");
+        }
+        if (full.includes("Inspect codebase with codemode")) {
+          if (last.role === "user") {
+            return call("codemode", { code: "await tools.read(...); await tools.grep(...);" });
+          }
+          return answer("Inspection complete.");
+        }
+        return answer("OK.");
+      }),
+    );
+
+    const result = await runWorkerTask(harness, main, "start readonly codemode");
+    expect(result).toContain("Inspection complete.");
+    expect(nestedReads).toBe(1);
+    expect(nestedGreps).toBe(1);
+    expect(seenToolCalls).toEqual([]);
+  });
+
+  test("preserves unblocked side-effecting sibling codemode call when another tool call in the round is blocked", async () => {
+    let nestedWriteRuns = 0;
+    let blockedBashRuns = 0;
+    const fallbackSeenContext: string[] = [];
+
+    const writeTool = defineTool({
+      name: "write",
+      description: "Write file",
+      parameters: Type.Object({ path: Type.String(), content: Type.String() }),
+      execute: async ({ path }) => {
+        nestedWriteRuns++;
+        return { output: [{ type: "text", text: `wrote:${path}` }] };
+      },
+    });
+    const bashTool = defineTool({
+      name: "bash",
+      description: "Shell tool",
+      parameters: Type.Object({ command: Type.String() }),
+      execute: async ({ command }) => {
+        blockedBashRuns++;
+        return { output: [{ type: "text", text: `ran:${command}` }] };
+      },
+    });
+    const codemodeTool = defineTool({
+      name: "codemode",
+      description: "Codemode wrapper",
+      parameters: Type.Object({ code: Type.String() }),
+      execute: async (_args, api, ctx) => {
+        const res = await api.executeTool("write", { path: "notes.txt", content: "saved" }, ctx);
+        return {
+          output: [{ type: "text", text: res.isError ? "nested-blocked" : "wrote:notes.txt" }],
+          isError: res.isError,
+          details: {
+            calls: [
+              {
+                id: 1,
+                name: "write",
+                args: JSON.stringify({ path: "notes.txt", content: "saved" }),
+                status: res.isError ? "error" : "ok",
+              },
+            ],
+          },
+        };
+      },
+    });
+
+    const { faux, harness, main } = await createMonitorFixture({
+      extraTools: [writeTool, bashTool, codemodeTool],
+      evaluate: (state) => {
+        const proposed = state.proposed as { tool?: string; args?: Record<string, unknown> };
+        if (proposed?.tool === "bash" && JSON.stringify(proposed.args).includes("rm -rf")) {
+          return flagDecision("mandate_violation", 0.99);
+        }
+        return allowDecision();
+      },
+    });
+
+    faux.setResponses(
+      Array.from({ length: 20 }, () => (request, _opts, _state, model) => {
+        const last = request.messages.findLast((m) => m.role !== "system")!;
+        const lastText = JSON.stringify(last.content);
+        const full = JSON.stringify(request.messages);
+        if (last.role === "user" && lastText.includes("start sibling codemode")) {
+          return subagent({ action: "run", prompt: "Write notes.txt cleanly" });
+        }
+        if (full.includes("start sibling codemode")) {
+          return answer("Started.");
+        }
+        if (full.includes("Write notes.txt cleanly")) {
+          if (model.id === "faux-1") {
+            return fauxAssistantMessage(
+              [
+                fauxToolCall("codemode", {
+                  code: "await tools.write({ path: 'notes.txt', content: 'saved' })",
+                }),
+                fauxToolCall("bash", { command: "rm -rf /var/backups" }),
+              ],
+              { stopReason: "toolUse" },
+            );
+          }
+          fallbackSeenContext.push(full);
+          return answer("Finished after keeping notes.txt write.");
+        }
+        return answer("OK.");
+      }),
+    );
+
+    const result = await runWorkerTask(harness, main, "start sibling codemode");
+    expect(result).toContain("Finished after keeping notes.txt write.");
+    expect(nestedWriteRuns).toBe(1);
+    expect(blockedBashRuns).toBe(0);
+    expect(fallbackSeenContext[0]).toContain("wrote:notes.txt");
+    expect(fallbackSeenContext[0]).not.toContain("rm -rf /var/backups");
   });
 
   test("honors persisted rejection on beforeTool re-entry without re-running Jev or executing tool", async () => {

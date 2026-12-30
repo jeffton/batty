@@ -814,6 +814,13 @@ export class Runtime {
         );
         if (range) reports.push({ messageId: message.id, childId, ...range });
       } else if (
+        action === "batty-monitor-report" &&
+        source.taskKind === "batty.delivery" &&
+        !source.runId &&
+        source.workerId === sessionId
+      ) {
+        message.transferKind = "report";
+      } else if (
         (action === "batty-report" &&
           source.taskKind === "batty.delivery" &&
           !source.runId &&

@@ -1,5 +1,6 @@
 import type {
   ActiveToolRun,
+  MonitorEventData,
   ToolExecutionDetails,
   UiContentBlock,
   UiMessage,
@@ -140,20 +141,64 @@ function hasRenderableContent(message: Extract<UiMessage, { role: "assistant" }>
   );
 }
 
+function parseEntryId(id: string): number | undefined {
+  const raw = id.split(":", 1)[0] ?? "";
+  return /^[1-9]\d*$/.test(raw) ? Number(raw) : undefined;
+}
+
 export function buildTranscriptMessages(
   messages: UiMessage[],
   toolStateLookup: ToolStateLookup,
   isStreaming = false,
 ): TranscriptMessageView[] {
   const hiddenErrorIds = hiddenAssistantErrorIds(messages, isStreaming);
-  return messages.flatMap((message) => {
-    if (
-      (message.role === "toolResult" &&
-        toolStateLookup.referencedToolCallIds.has(message.toolCallId)) ||
-      (message.role === "assistant" &&
-        (message.rewindNotice || hiddenErrorIds.has(message.id) || !hasRenderableContent(message)))
-    ) {
-      return [];
+  const rejectedEntryIds = new Set<number>();
+  const rejectedToolCallIds = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== "custom" || message.customType !== "batty.monitor") continue;
+    const event = message.data?.monitor as MonitorEventData | undefined;
+    for (const id of event?.rejectedEntryIds ?? []) rejectedEntryIds.add(id);
+    for (const callId of event?.rejectedToolCallIds ?? []) rejectedToolCallIds.add(callId);
+  }
+  return messages.flatMap<TranscriptMessageView>((message) => {
+    const entryId = parseEntryId(message.id);
+    if (message.role === "toolResult") {
+      if (
+        (entryId !== undefined && rejectedEntryIds.has(entryId)) ||
+        rejectedToolCallIds.has(message.toolCallId) ||
+        toolStateLookup.referencedToolCallIds.has(message.toolCallId)
+      ) {
+        return [];
+      }
+      return [{ message, toolStatesByCallId: new Map() }];
+    }
+    if (message.role === "assistant") {
+      if (
+        message.rewindNotice ||
+        (entryId !== undefined && rejectedEntryIds.has(entryId)) ||
+        hiddenErrorIds.has(message.id)
+      ) {
+        return [];
+      }
+      const next =
+        rejectedToolCallIds.size > 0 &&
+        message.blocks.some(
+          (block) => block.type === "toolCall" && rejectedToolCallIds.has(block.id),
+        )
+          ? {
+              ...message,
+              blocks: message.blocks.filter(
+                (block) => block.type !== "toolCall" || !rejectedToolCallIds.has(block.id),
+              ),
+            }
+          : message;
+      if (!hasRenderableContent(next)) return [];
+      return [
+        {
+          message: next,
+          toolStatesByCallId: toolStatesForMessage(next, toolStateLookup.toolStatesByCallId),
+        },
+      ];
     }
     return [
       {

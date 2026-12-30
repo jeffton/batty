@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ChevronRight, ShieldAlert } from "@lucide/vue";
 import { computed } from "vue";
+import MarkdownBlock from "@/client/components/MarkdownBlock.vue";
 import type { MonitorEventData } from "@/shared/types";
 
 const props = defineProps<{
@@ -21,62 +22,128 @@ const scoreEntries = computed(() =>
     .map(([key, value]) => `${key}: ${Math.round(value * 100)}%`),
 );
 
-const toolCallSummary = computed(() => {
-  if (!props.event.toolName) return undefined;
-  return props.event.toolArgs
-    ? `${props.event.toolName}(${props.event.toolArgs})`
-    : props.event.toolName;
+const toolCallSummaries = computed(() => {
+  if (props.event.toolCalls?.length) {
+    return props.event.toolCalls.map((call) =>
+      call.args ? `${call.name}(${call.args})` : call.name,
+    );
+  }
+  if (!props.event.toolName) return [];
+  return [
+    props.event.toolArgs
+      ? `${props.event.toolName}(${props.event.toolArgs})`
+      : props.event.toolName,
+  ];
 });
+
+const bodyKind = computed<"tool_call" | "reply" | "detail" | undefined>(() => {
+  if (toolCallSummaries.value.length > 0) return "tool_call";
+  if (props.event.preview) return "reply";
+  if (props.event.detail) return "detail";
+  return undefined;
+});
+
+const extraDetail = computed(() => (bodyKind.value !== "detail" ? props.event.detail : undefined));
 </script>
 
 <template>
-  <details
-    class="monitor-block"
-    :class="{ 'monitor-block--failed': props.event.outcome === 'failed' }"
-  >
-    <summary class="monitor-block__summary">
-      <ChevronRight class="monitor-block__chevron" :size="14" aria-hidden="true" />
-      <ShieldAlert class="monitor-block__icon" :size="14" aria-hidden="true" />
-      <span class="monitor-block__label">{{ props.text }}</span>
-    </summary>
-    <div class="monitor-block__details">
-      <div class="monitor-block__meta">
-        <span class="monitor-block__category">{{ categoryLabel }}</span>
-        <span v-if="scorePercent" class="monitor-block__score">{{ scorePercent }}</span>
-        <span v-if="props.event.model" class="monitor-block__model">{{ props.event.model }}</span>
-      </div>
-      <div v-if="scoreEntries.length" class="monitor-block__scores">
-        {{ scoreEntries.join(" · ") }}
-      </div>
-      <div v-if="props.event.detail" class="monitor-block__preview">
+  <div class="monitor-block" :class="{ 'monitor-block--failed': props.event.outcome === 'failed' }">
+    <div v-if="bodyKind" class="monitor-block__content">
+      <template v-if="bodyKind === 'tool_call'">
+        <pre v-for="(call, index) in toolCallSummaries" :key="index" class="monitor-block__code">{{
+          call
+        }}</pre>
+      </template>
+      <MarkdownBlock
+        v-else-if="bodyKind === 'reply' && props.event.preview"
+        class="monitor-block__reply"
+        :text="props.event.preview"
+      />
+      <div v-else-if="props.event.detail" class="monitor-block__detail-text">
         {{ props.event.detail }}
       </div>
-      <pre v-if="toolCallSummary" class="monitor-block__code">{{ toolCallSummary }}</pre>
-      <div v-else-if="props.event.preview" class="monitor-block__preview">
-        {{ props.event.preview }}
-      </div>
     </div>
-  </details>
+
+    <details
+      class="monitor-block__disclosure"
+      :class="{ 'monitor-block__disclosure--attached': Boolean(bodyKind) }"
+    >
+      <summary class="monitor-block__summary">
+        <ChevronRight class="monitor-block__chevron" :size="14" aria-hidden="true" />
+        <ShieldAlert class="monitor-block__icon" :size="14" aria-hidden="true" />
+        <span class="monitor-block__label">{{ props.text }}</span>
+      </summary>
+      <div class="monitor-block__details">
+        <div class="monitor-block__meta">
+          <span class="monitor-block__category">{{ categoryLabel }}</span>
+          <span v-if="scorePercent" class="monitor-block__score">{{ scorePercent }}</span>
+          <span v-if="props.event.model" class="monitor-block__model">{{ props.event.model }}</span>
+        </div>
+        <div v-if="scoreEntries.length" class="monitor-block__scores">
+          {{ scoreEntries.join(" · ") }}
+        </div>
+        <div v-if="extraDetail" class="monitor-block__extra-detail">
+          {{ extraDetail }}
+        </div>
+      </div>
+    </details>
+  </div>
 </template>
 
 <style scoped>
 .monitor-block {
-  border: 1px dashed var(--color-border-soft);
-  border-radius: 0.6rem;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: 0.55rem;
   background: color-mix(in oklch, var(--color-bg-panel) 55%, transparent);
   color: var(--color-text-muted);
-  font-size: 0.84rem;
+  overflow: hidden;
 }
 
 .monitor-block--failed {
-  border-color: color-mix(in oklch, var(--color-error) 55%, var(--color-border-soft));
+  border-color: color-mix(in oklch, var(--color-error) 55%, var(--color-border-strong));
+}
+
+.monitor-block__content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.55rem 0.7rem;
+  color: color-mix(in oklch, var(--color-text) 78%, var(--color-text-muted));
+}
+
+.monitor-block__reply {
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+
+.monitor-block__code,
+.monitor-block__detail-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.monitor-block__code {
+  font-family: var(--font-family-mono);
+  font-size: 0.8rem;
+}
+
+.monitor-block__detail-text {
+  font-size: 0.86rem;
+}
+
+.monitor-block__disclosure--attached {
+  border-top: 1px dashed color-mix(in oklch, var(--color-border-strong) 75%, transparent);
 }
 
 .monitor-block__summary {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  padding: 0.45rem 0.7rem;
+  padding: 0.42rem 0.7rem;
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -91,7 +158,7 @@ const toolCallSummary = computed(() => {
   transition: transform 0.14s ease;
 }
 
-.monitor-block[open] .monitor-block__chevron {
+.monitor-block__disclosure[open] .monitor-block__chevron {
   transform: rotate(90deg);
 }
 
@@ -113,8 +180,8 @@ const toolCallSummary = computed(() => {
 .monitor-block__details {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
-  padding: 0.1rem 0.7rem 0.65rem 1.85rem;
+  gap: 0.35rem;
+  padding: 0.05rem 0.7rem 0.6rem 1.85rem;
 }
 
 .monitor-block__meta {
@@ -137,19 +204,13 @@ const toolCallSummary = computed(() => {
   color: var(--color-text-subtle);
 }
 
-.monitor-block__code,
-.monitor-block__preview {
-  margin: 0;
-  padding: 0.45rem 0.6rem;
+.monitor-block__extra-detail {
+  padding: 0.4rem 0.55rem;
   border-radius: 0.4rem;
   background: var(--color-bg-panel-strong);
   color: var(--color-text);
   font-size: 0.78rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.monitor-block__code {
-  font-family: var(--font-family-mono);
 }
 </style>

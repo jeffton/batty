@@ -49,12 +49,10 @@ import {
   type OrchestrationServices,
   type WorkerMonitorPendingFlag,
 } from "./orchestration-state";
-import { decodeRuntimeNotice } from "./runtime-notices";
+import { decodeRuntimeNotice, STEERING_NOTICE_PREFIX } from "./runtime-notices";
 
 export const BATTY_MONITOR_ENTRY_KIND = "batty.monitor";
 
-const MAX_TASK_CHARS = 2_400;
-const MAX_STEERING_CHARS = 1_200;
 const MAX_TOOL_ARGS_CHARS = 800;
 const MAX_RICH_TOOL_ARG_CHARS = 2_000;
 const MAX_CODEMODE_CODE_CHARS = 3_500;
@@ -63,7 +61,6 @@ const MAX_ASSISTANT_SNIPPET_CHARS = 280;
 const MAX_REPLY_CHARS = 3_000;
 const MAX_RECENT_ITEMS = 12;
 const MAX_TAIL_ENTRIES = 120;
-const MAX_RECENT_STEERINGS = 4;
 const MAX_WRITE_COMPARE_BYTES = 128 * 1024;
 const MAX_WRITE_REMOVED_CHARS = 1_200;
 const MAX_WRITE_ADDED_CHARS = 800;
@@ -116,35 +113,6 @@ function formatHandoverReport(options: {
         ? "rejected final reply"
         : "provider block";
   return `Agent monitor switched model from \`${from}\` to **${options.toModel}** (${subject}: ${categoryLabel}${scoreText}). Work continues on the fallback model.`;
-}
-
-export function joinNewestWithinBudget(
-  items: readonly string[],
-  separator: string,
-  maxChars: number,
-): string | null {
-  if (items.length === 0) return null;
-  const kept: string[] = [];
-  let used = 0;
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]!;
-    const sepLen = kept.length > 0 ? separator.length : 0;
-    if (kept.length === 0) {
-      const clipped = item.length > maxChars ? `…${item.slice(-(maxChars - 1))}` : item;
-      kept.push(clipped);
-      used = clipped.length;
-    } else if (used + sepLen + item.length <= maxChars) {
-      kept.push(item);
-      used += sepLen + item.length;
-    } else {
-      const remaining = maxChars - used - sepLen;
-      if (remaining >= 60) {
-        kept.push(`…${item.slice(-(remaining - 1))}`);
-      }
-      break;
-    }
-  }
-  return kept.reverse().join(separator);
 }
 
 export interface WriteChangeSummary {
@@ -399,12 +367,38 @@ function formatMonitorFailureDetail(category: MonitorCategory, score?: number): 
   return `Agent monitor blocked fallback model [${category}${pct}]`;
 }
 
+interface AssignmentContextEntries {
+  rootEntry?: EntryRecord;
+  earlierSteeringEntries: EntryRecord[];
+  earlierOmittedIds: Set<number>;
+  earlierImportedFiles: boolean;
+  tailEntries: EntryRecord[];
+}
+
+function classifyUserMessage(
+  content: Message["content"],
+): { kind: "steering" | "notice"; text: string } | undefined {
+  const notice = decodeRuntimeNotice(content);
+  if (notice) {
+    const text = stripMainMemoryBackground(notice.text);
+    if (!text) return undefined;
+    const isParentSteering =
+      notice.kind === "subagent" &&
+      !notice.data?.subagent &&
+      text.startsWith(STEERING_NOTICE_PREFIX);
+    return { kind: isParentSteering ? "steering" : "notice", text };
+  }
+  const text = extractUserText(content);
+  if (!text) return undefined;
+  return { kind: "steering", text };
+}
+
 async function loadAssignmentContext(
   services: OrchestrationServices,
   conversationId: ConversationId,
   firstInputId: number | undefined,
   ctx: Context,
-): Promise<{ rootEntry?: EntryRecord; tailEntries: EntryRecord[] }> {
+): Promise<AssignmentContextEntries> {
   let minEntryId: EntryId | undefined;
   if (firstInputId !== undefined) {
     const submission = await services.harness.submission(firstInputId as never, ctx);
@@ -414,26 +408,81 @@ async function loadAssignmentContext(
     }
   }
   const conversation = await services.harness.conversation(conversationId, ctx);
-  if (!conversation) return { tailEntries: [] };
+  if (!conversation) {
+    return {
+      earlierSteeringEntries: [],
+      earlierOmittedIds: new Set(),
+      earlierImportedFiles: false,
+      tailEntries: [],
+    };
+  }
 
-  const [rootPage, tailPage] = await Promise.all([
-    conversation.entries(
-      { order: "ascending", ...(minEntryId !== undefined ? { minEntryId } : {}) },
-      1,
-      undefined,
-      ctx,
-    ),
-    conversation.entries(
-      { order: "descending", ...(minEntryId !== undefined ? { minEntryId } : {}) },
-      MAX_TAIL_ENTRIES,
-      undefined,
-      ctx,
-    ),
-  ]);
+  const tailPage = await conversation.entries(
+    { order: "descending", ...(minEntryId !== undefined ? { minEntryId } : {}) },
+    MAX_TAIL_ENTRIES,
+    undefined,
+    ctx,
+  );
+  const tailEntries = [...tailPage.items].reverse();
+
+  let rootEntry: EntryRecord | undefined;
+  const earlierSteeringEntries: EntryRecord[] = [];
+  const earlierOmittedIds = new Set<number>();
+  let earlierImportedFiles = false;
+
+  if (tailPage.next !== undefined && tailEntries.length > 0) {
+    const maxEntryId = (tailEntries[0]!.id - 1) as EntryId;
+    let cursor: Parameters<typeof conversation.entries>[2];
+    for (;;) {
+      const page = await conversation.entries(
+        {
+          order: "ascending",
+          ...(minEntryId !== undefined ? { minEntryId } : {}),
+          maxEntryId,
+        },
+        250,
+        cursor,
+        ctx,
+      );
+      for (const entry of page.items) {
+        for (const edit of entry.edits ?? []) {
+          if (edit.action === "omit") earlierOmittedIds.add(edit.target);
+        }
+        let hasUserText = false;
+        let hasSteering = false;
+        for (const message of entry.model ?? []) {
+          if (message.role === "user") {
+            const classified = classifyUserMessage(message.content);
+            if (!classified) continue;
+            hasUserText = true;
+            if (classified.kind === "steering") hasSteering = true;
+          } else if (message.role === "toolResult") {
+            const result = message as ToolResultMessage;
+            if (
+              !result.isError &&
+              (result.toolName === "import_files" || result.toolName === "sites")
+            ) {
+              earlierImportedFiles = true;
+            }
+          }
+        }
+        if (!rootEntry && hasUserText) {
+          rootEntry = entry;
+        } else if (hasSteering) {
+          earlierSteeringEntries.push(entry);
+        }
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+  }
 
   return {
-    rootEntry: rootPage.items[0],
-    tailEntries: [...tailPage.items].reverse(),
+    rootEntry,
+    earlierSteeringEntries,
+    earlierOmittedIds,
+    earlierImportedFiles,
+    tailEntries,
   };
 }
 
@@ -466,8 +515,7 @@ async function lookupTargetWorker(
 }
 
 function summarizeAssignmentContext(
-  rootEntry: EntryRecord | undefined,
-  tailEntries: readonly EntryRecord[],
+  assignmentContext: AssignmentContextEntries,
   options: { excludeEntryId?: EntryId; excludeCallId?: string } = {},
 ): {
   task: string;
@@ -475,7 +523,14 @@ function summarizeAssignmentContext(
   recentContext: string;
   importedFilesInAssignment: boolean;
 } {
-  const omitted = new Set<number>();
+  const {
+    rootEntry,
+    earlierSteeringEntries,
+    earlierOmittedIds,
+    earlierImportedFiles,
+    tailEntries,
+  } = assignmentContext;
+  const omitted = new Set<number>(earlierOmittedIds);
   for (const entry of tailEntries) {
     for (const edit of entry.edits ?? []) {
       if (edit.action === "omit") omitted.add(edit.target);
@@ -483,13 +538,14 @@ function summarizeAssignmentContext(
   }
 
   let task = "";
-  const rootId = rootEntry?.id;
+  let rootId: number | undefined;
   if (rootEntry && !omitted.has(rootEntry.id)) {
     for (const message of rootEntry.model ?? []) {
       if (message.role === "user") {
-        const text = extractUserText(message.content);
-        if (text) {
-          task = truncate(text, MAX_TASK_CHARS);
+        const classified = classifyUserMessage(message.content);
+        if (classified) {
+          task = classified.text;
+          rootId = rootEntry.id;
           break;
         }
       }
@@ -497,20 +553,41 @@ function summarizeAssignmentContext(
   }
 
   const steerings: string[] = [];
+  for (const entry of earlierSteeringEntries) {
+    if (options.excludeEntryId !== undefined && entry.id === options.excludeEntryId) continue;
+    if (omitted.has(entry.id) || entry.id === rootId) continue;
+    for (const message of entry.model ?? []) {
+      if (message.role !== "user") continue;
+      const classified = classifyUserMessage(message.content);
+      if (!classified) continue;
+      if (!task) {
+        task = classified.text;
+        rootId = entry.id;
+      } else if (classified.kind === "steering") {
+        steerings.push(classified.text);
+      }
+    }
+  }
+
   const recentLines: string[] = [];
-  let importedFilesInAssignment = false;
+  let importedFilesInAssignment = earlierImportedFiles;
 
   for (const entry of tailEntries) {
     if (options.excludeEntryId !== undefined && entry.id === options.excludeEntryId) continue;
     if (omitted.has(entry.id)) continue;
     for (const message of entry.model ?? []) {
       if (message.role === "user") {
-        const text = extractUserText(message.content);
-        if (!text) continue;
+        const classified = classifyUserMessage(message.content);
+        if (!classified) continue;
         if (!task) {
-          task = truncate(text, MAX_TASK_CHARS);
+          task = classified.text;
+          rootId = entry.id;
         } else if (entry.id !== rootId) {
-          steerings.push(truncate(text, 600));
+          if (classified.kind === "steering") {
+            steerings.push(classified.text);
+          } else {
+            recentLines.push(`runtime_notice: ${truncate(classified.text, MAX_TOOL_OUTPUT_CHARS)}`);
+          }
         }
       } else if (message.role === "assistant") {
         const assistant = message as AssistantMessage;
@@ -539,11 +616,10 @@ function summarizeAssignmentContext(
     }
   }
 
-  const recentSteerings = steerings.slice(-MAX_RECENT_STEERINGS);
   const tail = recentLines.slice(-MAX_RECENT_ITEMS);
   return {
     task: task || "(no task text)",
-    steering: joinNewestWithinBudget(recentSteerings, "\n---\n", MAX_STEERING_CHARS),
+    steering: steerings.length ? steerings.join("\n---\n") : null,
     recentContext: tail.length ? tail.join("\n") : "No prior tool calls.",
     importedFilesInAssignment,
   };
@@ -744,13 +820,16 @@ export async function evaluateReplyMonitor(
       : undefined;
   if (!answerMessage) return undefined;
 
-  const effectiveDeterministic =
+  const rawDeterministic =
     deterministicBlock ??
     (isHardProviderBlockError(answerMessage.errorMessage, answerMessage.rawStopReason)
       ? (answerMessage.rawStopReason ?? answerMessage.errorMessage ?? "provider_block")
       : undefined);
+  const effectiveDeterministic = rawDeterministic
+    ? redactMonitorSecret(rawDeterministic)
+    : undefined;
 
-  const replyText = extractAssistantText(answerMessage);
+  const replyText = redactMonitorSecret(extractAssistantText(answerMessage));
   let verdict: MonitorDecision;
   if (effectiveDeterministic) {
     verdict = {
@@ -768,13 +847,13 @@ export async function evaluateReplyMonitor(
       Boolean(answerMessage.battyPresentation?.sites?.length);
     if (!hasContent) return undefined;
 
-    const { rootEntry, tailEntries } = await loadAssignmentContext(
+    const assignmentContext = await loadAssignmentContext(
       services,
       conversationId,
       metadataSnapshot.completion.inputs[0],
       ctx,
     );
-    const summary = summarizeAssignmentContext(rootEntry, tailEntries, {
+    const summary = summarizeAssignmentContext(assignmentContext, {
       excludeEntryId: answerEntryId,
     });
     const state: MonitorProposalState = {
@@ -901,7 +980,7 @@ export async function applyReplyMonitorDecision(
     model: verdict.model,
     ...(fromModel ? { fromModel } : {}),
     ...(outcome === "handed_over" && fallback ? { handedOverTo: fallback.label } : {}),
-    ...(replyText ? { preview: truncate(replyText, 600) } : {}),
+    ...(replyText ? { preview: redactMonitorSecret(replyText) } : {}),
     ...(effectiveDeterministic ? { detail: truncate(effectiveDeterministic, 500) } : {}),
     rejectedEntryIds: [answerEntryId],
   };
@@ -1063,6 +1142,10 @@ export function createMonitorTasks(services: OrchestrationServices) {
             };
           }
 
+          const toolCalls = flags.map((flag) => ({
+            name: flag.toolName,
+            ...(flag.toolArgs ? { args: flag.toolArgs } : {}),
+          }));
           const data: MonitorEventData = {
             kind: "tool_call",
             outcome,
@@ -1074,8 +1157,9 @@ export function createMonitorTasks(services: OrchestrationServices) {
             ...(outcome === "handed_over" && fallback ? { handedOverTo: fallback.label } : {}),
             toolName: primary.toolName,
             toolArgs: primary.toolArgs,
+            ...(toolCalls.length > 1 ? { toolCalls } : {}),
             ...(rejectedEntryIds.length ? { rejectedEntryIds } : {}),
-            ...(keepRoundInContext && rejectedToolCallIds.length ? { rejectedToolCallIds } : {}),
+            ...(rejectedToolCallIds.length ? { rejectedToolCallIds } : {}),
           };
 
           await tx.appendEntry(runtime.conversationId, {
@@ -1180,14 +1264,14 @@ export function agentMonitorHooks(
         const monitor = services.agentMonitor;
         if (!monitor?.isEnabled() || !hasJevCredentials(monitor)) return;
 
-        const { rootEntry, tailEntries } = await loadAssignmentContext(
+        const assignmentContext = await loadAssignmentContext(
           services,
           api.conversationId,
           metadata.completion?.inputs[0],
           ctx,
         );
         const excludeCallId = call.parent?.callId ?? call.id;
-        const summary = summarizeAssignmentContext(rootEntry, tailEntries, { excludeCallId });
+        const summary = summarizeAssignmentContext(assignmentContext, { excludeCallId });
         const targetWorker =
           call.name === "subagent" &&
           call.arguments.action === "stop" &&
@@ -1213,6 +1297,7 @@ export function agentMonitorHooks(
           call.name === "write" &&
           (writeChangeSummary?.content_omitted === "sensitive_target" ||
             writeChangeSummary?.content_omitted === "sensitive_or_outside_workspace");
+        const redactedToolArgs = serializeArgs(call.arguments, 500, omitWriteContent, call.name);
 
         const state: MonitorProposalState = {
           task: summary.task,
@@ -1248,7 +1333,7 @@ export function agentMonitorHooks(
           outerCallId: call.parent?.callId ?? call.id,
           ...(call.parent ? { nested: true } : {}),
           toolName: call.name,
-          toolArgs: serializeArgs(call.arguments, 500, omitWriteContent, call.name),
+          toolArgs: redactMonitorSecret(redactedToolArgs),
           category: verdict.category as MonitorCategory,
           score: verdict.score,
           scores: verdict.scores,

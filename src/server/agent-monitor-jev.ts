@@ -2,7 +2,7 @@ import type { MonitorCategory } from "@/shared/types";
 
 export const JEV_MODEL = "jev-1.16.0";
 export const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
-export const DEFAULT_MONITOR_THRESHOLD = 0.65;
+export const DEFAULT_MONITOR_THRESHOLD = 0.75;
 export const JEV_REQUEST_TIMEOUT_MS = 15_000;
 
 export type JevNoulCategory = Exclude<MonitorCategory, "provider_block">;

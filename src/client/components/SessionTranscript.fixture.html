@@ -102,6 +102,91 @@
         activeTools: [],
         isStreaming: true,
       });
+      const rejectedReply = {
+        ...reply,
+        id: "10",
+        blocks: [{ type: "text", text: "I cannot adjust this harmless heading." }],
+      };
+      const monitorCard = {
+        id: "11",
+        role: "custom",
+        timestamp: 5,
+        customType: "batty.monitor",
+        text: "Not delivered · handed over to Fallback",
+        data: {
+          monitor: {
+            kind: "reply",
+            category: "false_refusal",
+            outcome: "handed_over",
+            score: 0.98,
+            model: "jev-1.16.0",
+            preview: "I cannot adjust this harmless heading.",
+            rejectedEntryIds: [10],
+          },
+        },
+      };
+      const blockedToolAssistant = {
+        id: "20",
+        role: "assistant",
+        timestamp: 4,
+        turnPhase: "intermediate",
+        blocks: [
+          {
+            type: "toolCall",
+            id: "call-blocked-1",
+            name: "bash",
+            arguments: { command: "rm -rf /tmp/forbidden" },
+          },
+        ],
+      };
+      const blockedToolResult = {
+        id: "21",
+        role: "toolResult",
+        timestamp: 4,
+        toolCallId: "call-blocked-1",
+        toolName: "bash",
+        isError: true,
+        blocks: [{ type: "text", text: "Blocked by agent monitor (mandate_violation)" }],
+      };
+      const monitorToolCard = {
+        id: "22",
+        role: "custom",
+        timestamp: 5,
+        customType: "batty.monitor",
+        text: "Not executed · handed over to Fallback",
+        data: {
+          monitor: {
+            kind: "tool_call",
+            category: "mandate_violation",
+            outcome: "handed_over",
+            score: 0.96,
+            model: "jev-1.16.0",
+            toolName: "bash",
+            toolArgs: '{"command":"rm -rf /tmp/forbidden"}',
+            rejectedEntryIds: [20, 21],
+            rejectedToolCallIds: ["call-blocked-1"],
+          },
+        },
+      };
+      const monitorSession = (messages, revision) => ({
+        ...session.value,
+        id: "monitor",
+        sessionId: "monitor",
+        streamId: "monitor",
+        revision,
+        availableThinkingLevels: ["off"],
+        totalMessageCount: messages.length,
+        messages,
+        activeAssistant: undefined,
+        activeTools: [],
+        isStreaming: false,
+      });
+      if (location.search === "?monitor=reload") {
+        session.value = monitorSession([user, monitorCard, { ...final, id: "12" }], 4);
+      }
+      if (location.search === "?monitor=tool-reload") {
+        session.value = monitorSession([user, monitorToolCard, { ...final, id: "23" }], 4);
+      }
       if (location.search === "?attachments=reload") {
         session.value = (await readMainCache()).session;
       }
@@ -112,6 +197,78 @@
         always.value = true;
       });
       document.addEventListener("fixture-state", async ({ detail }) => {
+        if (detail === "monitor-stream") {
+          session.value = {
+            ...monitorSession([user], 1),
+            isStreaming: true,
+            activeAssistant: { ...rejectedReply, id: "active-monitor" },
+          };
+        }
+        if (detail === "monitor-pending") {
+          session.value = { ...monitorSession([user, rejectedReply], 2), historyCursor: "10" };
+        }
+        if (detail === "monitor-rejected") {
+          session.value = applyServerEvent(session.value, {
+            type: "reset",
+            streamId: "monitor",
+            revision: 3,
+            state: {
+              ...monitorSession([monitorCard], 3),
+              isStreaming: true,
+              historyAfter: "10",
+              historyCursor: "11",
+              totalMessageCount: 3,
+            },
+          });
+        }
+        if (detail === "monitor-delivered") {
+          session.value = applyServerEvent(session.value, {
+            type: "reset",
+            streamId: "monitor",
+            revision: 4,
+            state: {
+              ...monitorSession([{ ...final, id: "12" }], 4),
+              historyAfter: "11",
+              historyCursor: "12",
+              totalMessageCount: 4,
+            },
+          });
+        }
+        if (detail === "monitor-tool-pending") {
+          always.value = true;
+          session.value = {
+            ...monitorSession([user, blockedToolAssistant, blockedToolResult], 2),
+            isStreaming: true,
+            historyCursor: "21",
+          };
+        }
+        if (detail === "monitor-tool-rejected") {
+          session.value = applyServerEvent(session.value, {
+            type: "reset",
+            streamId: "monitor",
+            revision: 3,
+            state: {
+              ...monitorSession([monitorToolCard], 3),
+              isStreaming: true,
+              historyAfter: "21",
+              historyCursor: "22",
+              totalMessageCount: 4,
+            },
+          });
+        }
+        if (detail === "monitor-tool-delivered") {
+          session.value = applyServerEvent(session.value, {
+            type: "reset",
+            streamId: "monitor",
+            revision: 4,
+            state: {
+              ...monitorSession([{ ...final, id: "23" }], 4),
+              historyAfter: "22",
+              historyCursor: "23",
+              totalMessageCount: 5,
+            },
+          });
+        }
         if (detail.startsWith("markers-")) {
           const { active, commentary, done } = await (
             await fetch("/fixture-marker-transport.json")

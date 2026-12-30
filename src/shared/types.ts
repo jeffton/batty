@@ -514,6 +514,7 @@ export interface MonitorEventData {
   handedOverTo?: string;
   toolName?: string;
   toolArgs?: string;
+  toolCalls?: Array<{ name: string; args?: string }>;
   preview?: string;
   detail?: string;
   rejectedEntryIds?: number[];

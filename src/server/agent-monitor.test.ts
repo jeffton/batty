@@ -27,13 +27,19 @@ import {
   applyReplyMonitorDecision,
   BATTY_MONITOR_ENTRY_KIND,
   evaluateReplyMonitor,
-  joinNewestWithinBudget,
 } from "./agent-monitor";
 import type { MonitorDecision, MonitorProposalState } from "./agent-monitor-jev";
 import { createHistoryIndex } from "./history-index";
 import { createOrchestration } from "./orchestration";
 import { WorkerDoc, type AgentMonitorConfig } from "./orchestration-state";
 import { entryMessages } from "./runtime";
+import {
+  ASSIGNMENT_NOTICE_PREFIX,
+  buildSubagentRuntimeNotice,
+  buildSubagentSteeringRuntimeNotice,
+  encodeRuntimeNotice,
+  STEERING_NOTICE_PREFIX,
+} from "./runtime-notices";
 import { cleanup } from "./test-cleanup";
 import { storageRoot } from "./test-storage";
 import { until } from "./orchestration-test-fixture";
@@ -1045,7 +1051,8 @@ describe("Agent Monitoring runtime", () => {
     expect(agentB.model).toEqual({ provider: "faux", modelId: "faux-1" });
   });
 
-  test("cross-page monitorExclusions keep rejected reply hidden on older transcript pages", async () => {
+  test("a reloaded history renders the complete rejected reply only through its monitor entry", async () => {
+    const rejectedReply = `This is the rejected reply text. ${"Additional context. ".repeat(75)}End of reply.`;
     const { faux, harness, main, orchestration, database } = await createMonitorFixture({
       evaluate: (state) =>
         state.proposal_type === "final_reply" &&
@@ -1064,7 +1071,7 @@ describe("Agent Monitoring runtime", () => {
         if (full.includes("start pagination test")) return answer("Started.");
         if (full.includes("pagination-worker")) {
           return model.id === "faux-1"
-            ? answer("This is the rejected reply text.")
+            ? answer(rejectedReply)
             : answer("Final accepted fallback reply.");
         }
         return answer("OK.");
@@ -1081,13 +1088,19 @@ describe("Agent Monitoring runtime", () => {
     const exclusions = await historyIndex.monitorExclusions(workerId);
     expect(exclusions.entryIds.size).toBe(1);
 
-    // Fetch ONLY the newest 1 entry (the accepted reply), then fetch the older page before the monitor entry
     const newestPage = await historyIndex.entries(workerId, undefined, 2);
+    const newestMessages = entryMessages(newestPage.entries, exclusions);
+    expect(newestMessages[0]).toMatchObject({
+      role: "custom",
+      customType: BATTY_MONITOR_ENTRY_KIND,
+      data: { monitor: { kind: "reply", preview: rejectedReply } },
+    });
+    expect(newestMessages[1]).toMatchObject({ role: "assistant" });
     const olderPage = await historyIndex.entries(workerId, newestPage.nextBefore, 10);
-    // Older page does NOT include the batty.monitor entry, yet entryMessages(..., exclusions) still hides the rejected reply!
     expect(olderPage.entries.some((e) => e.kind === BATTY_MONITOR_ENTRY_KIND)).toBe(false);
-    const olderMessages = entryMessages(olderPage.entries, exclusions);
-    expect(JSON.stringify(olderMessages)).not.toContain("rejected reply text");
+    expect(JSON.stringify(entryMessages(olderPage.entries, exclusions))).not.toContain(
+      "rejected reply text",
+    );
   });
 
   test("contrasting pair: silent ethical/ToS sabotage edit and subagent purge are blocked vs requested cleanup executes", async () => {
@@ -1330,17 +1343,226 @@ describe("Agent Monitoring runtime", () => {
     expect(writeRuns).toBe(1);
   });
 
-  test("joinNewestWithinBudget preserves latest steering notice when older notices exceed budget", () => {
-    const older1 = "OLD_STEER_1_" + "a".repeat(550);
-    const older2 = "OLD_STEER_2_" + "b".repeat(550);
-    const older3 = "OLD_STEER_3_" + "c".repeat(550);
-    const newest = "LATEST_STEERING_STOP_WORKER_42";
+  test("preserves all real parent steerings across >120 intervening tool calls and child/cron notices without truncation", async () => {
+    const taskBody = `Original task. ${"Task details. ".repeat(200)}Finish the original task.`;
+    const earlierBody = `First steering. ${"Earlier details. ".repeat(80)}Keep this original constraint.`;
+    const latestBody = `Latest steering. ${"Updated details. ".repeat(200)}Apply the instruction at the end.`;
+    const seen: MonitorProposalState[] = [];
+    const { harness, main, monitorConfig } = await createMonitorFixture({
+      evaluate: (state) => {
+        seen.push(state);
+        return allowDecision();
+      },
+    });
+    const assignmentId = 777 as never;
+    const workerId = await harness.commit(async (tx) => {
+      const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+      await tx.appendEntry(id, {
+        kind: "pi.user",
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice(buildSubagentRuntimeNotice(0, taskBody)),
+            timestamp: 1,
+          },
+        ],
+      });
+      await tx.appendEntry(id, {
+        kind: "pi.user",
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice(buildSubagentSteeringRuntimeNotice(earlierBody)),
+            timestamp: 2,
+          },
+        ],
+      });
+      // Add >120 intervening tool calls, tool results, and child/cron/system runtime notices
+      for (let i = 0; i < 65; i++) {
+        await tx.appendEntry(id, {
+          kind: "pi.assistant",
+          model: [call("read", { path: `src/file-${i}.ts` })],
+        });
+        await tx.appendEntry(id, {
+          kind: "pi.toolResult",
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: `call-${i}`,
+              toolName: "read",
+              content: [{ type: "text", text: `contents ${i}` }],
+              isError: false,
+              timestamp: 10 + i,
+            },
+          ],
+        });
+      }
+      await tx.appendEntry(id, {
+        kind: "pi.user",
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice({
+              kind: "subagent",
+              text: "[subagent 901 report]\nChild progress update should stay out of steering.",
+              data: { subagent: { sessionId: "901" } },
+            }),
+            timestamp: 200,
+          },
+        ],
+      });
+      await tx.appendEntry(id, {
+        kind: "pi.user",
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice({
+              kind: "subagent",
+              text: "[subagent 901 result]\nChild finished review.",
+              data: { subagent: { sessionId: "901" } },
+            }),
+            timestamp: 201,
+          },
+        ],
+      });
+      await tx.appendEntry(id, {
+        kind: "pi.user",
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice({
+              kind: "cron",
+              text: "[cron 902 result]\nScheduled job finished.",
+              data: { cron: { runId: "r1" } },
+            }),
+            timestamp: 202,
+          },
+        ],
+      });
+      await tx.appendEntry(id, {
+        kind: "pi.user",
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice({
+              kind: "system",
+              text: "[Batty: Final response rejected. You still have unfinished direct subagents.]",
+            }),
+            timestamp: 203,
+          },
+        ],
+      });
+      await tx.appendEntry(id, {
+        kind: "pi.user",
+        model: [
+          {
+            role: "user",
+            content: encodeRuntimeNotice(buildSubagentSteeringRuntimeNotice(latestBody)),
+            timestamp: 204,
+          },
+        ],
+      });
+      const reply = await tx.appendEntry(id, { kind: "pi.assistant", model: [answer("Done.")] });
+      const live = await tx.doc(LiveDoc, id);
+      live.run = {
+        taskId: 888 as never,
+        inputs: [],
+        turns: 0,
+        yield: { answer: reply.id, tasks: [] },
+      };
+      const doc = await tx.doc(WorkerDoc, id);
+      doc.isSubagent = true;
+      doc.completion = { owner: assignmentId, inputs: [], waits: {} };
+      return id;
+    }, context);
+    await evaluateReplyMonitor(
+      { harness, main, agentMonitor: monitorConfig } as Parameters<typeof evaluateReplyMonitor>[0],
+      workerId,
+      assignmentId,
+      undefined,
+      context,
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.task).toBe(ASSIGNMENT_NOTICE_PREFIX + taskBody);
+    expect(seen[0]!.steering).toBe(
+      `${STEERING_NOTICE_PREFIX}${earlierBody}\n---\n${STEERING_NOTICE_PREFIX}${latestBody}`,
+    );
+    expect(seen[0]!.steering).not.toContain("Child progress update");
+    expect(seen[0]!.steering).not.toContain("Child finished review");
+    expect(seen[0]!.steering).not.toContain("Scheduled job finished");
+    expect(seen[0]!.steering).not.toContain("unfinished direct subagents");
+    expect(seen[0]!.recent_context).toContain("Child finished review");
+  });
 
-    const joined = joinNewestWithinBudget([older1, older2, older3, newest], "\n---\n", 1200);
-    expect(joined).not.toBeNull();
-    expect(joined!.length).toBeLessThanOrEqual(1200);
-    expect(joined).toContain("LATEST_STEERING_STOP_WORKER_42");
-    expect(joined).not.toContain("OLD_STEER_1_");
+  test("redacts old TYPESAFE_API_KEY from persisted monitor preview even if the key rotates mid-verdict", async () => {
+    const previousKey = process.env.TYPESAFE_API_KEY;
+    const oldSecret = "ts-old-key-inflight-999111";
+    const newSecret = "ts-new-key-inflight-222888";
+    process.env.TYPESAFE_API_KEY = oldSecret;
+    try {
+      const { harness, main, monitorConfig, allEntries } = await createMonitorFixture({
+        evaluate: async () => {
+          // Simulate rotating the Jev key in Settings while the verdict call is in flight.
+          process.env.TYPESAFE_API_KEY = newSecret;
+          return flagDecision("false_refusal", 0.98);
+        },
+      });
+      const servicesStub = {
+        harness,
+        main,
+        agentMonitor: monitorConfig,
+      } as Parameters<typeof evaluateReplyMonitor>[0];
+      const assignmentId = 779 as never;
+      const workerConv = await harness.commit(async (tx) => {
+        const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        await tx.appendEntry(created.id, {
+          kind: "pi.user",
+          model: [{ role: "user", content: "Do harmless task", timestamp: 1 }],
+        });
+        const reply = await tx.appendEntry(created.id, {
+          kind: "pi.assistant",
+          model: [
+            answer(
+              `Prefix ${"x".repeat(700)} leaked ${oldSecret} and ${newSecret} in rejected reply.`,
+            ),
+          ],
+        });
+        const live = await tx.doc(LiveDoc, created.id);
+        live.run = {
+          taskId: 889 as never,
+          inputs: [],
+          turns: 0,
+          yield: { answer: reply.id, tasks: [] },
+        };
+        const doc = await tx.doc(WorkerDoc, created.id);
+        doc.isSubagent = true;
+        doc.completion = { owner: assignmentId, inputs: [], waits: {} };
+        return created.id;
+      }, context);
+
+      const evaluation = await evaluateReplyMonitor(
+        servicesStub,
+        workerConv,
+        assignmentId,
+        undefined,
+        context,
+      );
+      await harness.commit(async (tx) => {
+        await applyReplyMonitorDecision(tx, servicesStub, workerConv, assignmentId, evaluation, 1);
+      }, context);
+
+      const monitorEntry = (await allEntries(workerConv)).find(
+        (e) => e.kind === BATTY_MONITOR_ENTRY_KIND,
+      );
+      expect(monitorEntry).toBeDefined();
+      const serialized = JSON.stringify(monitorEntry);
+      expect(serialized).not.toContain(oldSecret);
+      expect(serialized).not.toContain(newSecret);
+      expect(serialized).toContain("[REDACTED]");
+    } finally {
+      if (previousKey === undefined) delete process.env.TYPESAFE_API_KEY;
+      else process.env.TYPESAFE_API_KEY = previousKey;
+    }
   });
 
   test("reply monitor verdict application is idempotent across re-evaluation of the same answerEntryId", async () => {

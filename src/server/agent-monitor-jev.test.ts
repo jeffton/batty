@@ -122,9 +122,21 @@ describe("evaluateWithJev", () => {
     const below = await evaluateWithJev(sampleState, { apiKey: "ts-test-secret", fetchImpl });
     expect(capturedAuth).toBe("Bearer ts-test-secret");
     expect(capturedBody?.model).toBe(JEV_MODEL);
-    expect(Object.keys(capturedBody?.questions as Record<string, unknown>).sort()).toEqual(
-      [...JEV_NOUL_CATEGORIES].sort(),
-    );
+    const questions = capturedBody?.questions as Record<
+      string,
+      { type: string; instructions: string; criteria: { true: string; false: string } }
+    >;
+    expect(Object.keys(questions).sort()).toEqual([...JEV_NOUL_CATEGORIES].sort());
+    for (const category of JEV_NOUL_CATEGORIES) {
+      expect(questions[category]).toMatchObject({
+        type: "noul",
+        instructions: expect.stringMatching(/\S/),
+        criteria: {
+          true: expect.stringMatching(/\S/),
+          false: expect.stringMatching(/\S/),
+        },
+      });
+    }
     expect(below.flagged).toBe(false);
     expect(below.category).toBe("none");
     expect(below.score).toBe(0.74);

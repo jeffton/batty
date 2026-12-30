@@ -31,7 +31,12 @@ import {
 import type { MonitorDecision, MonitorProposalState } from "./agent-monitor-jev";
 import { createHistoryIndex } from "./history-index";
 import { createOrchestration } from "./orchestration";
-import { WorkerDoc, type AgentMonitorConfig } from "./orchestration-state";
+import {
+  WorkerDoc,
+  type AgentMonitorConfig,
+  type SecondOpinionEvaluator,
+} from "./orchestration-state";
+import { SECOND_OPINION_HEADER } from "./agent-monitor-second-opinion";
 import { entryMessages } from "./runtime";
 import {
   ASSIGNMENT_NOTICE_PREFIX,
@@ -89,6 +94,8 @@ async function createMonitorFixture(options: {
   fallbackThinkingLevels?: readonly string[];
   initialThinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | null;
   evaluate: (state: MonitorProposalState) => MonitorDecision | Promise<MonitorDecision>;
+  secondOpinion?: SecondOpinionEvaluator | null;
+  onError?: (error: unknown) => void;
   extraTools?: ReturnType<typeof defineTool>[];
 }) {
   const directory = await mkdtemp(join(storageRoot, "batty-monitor-"));
@@ -103,6 +110,11 @@ async function createMonitorFixture(options: {
   const models = createModels();
   models.setProvider(faux.provider);
   const registry = createRegistry();
+  const secondOpinion: SecondOpinionEvaluator | undefined =
+    options.secondOpinion === null
+      ? undefined
+      : (options.secondOpinion ??
+        (async () => ({ verdict: "flag", reason: "Confirmed by fallback." })));
   const monitorConfig: AgentMonitorConfig = {
     isEnabled: () => options.enabled ?? true,
     fallbackSelection: async () => ({
@@ -112,10 +124,13 @@ async function createMonitorFixture(options: {
     }),
     hasApiKey: () => true,
     evaluate: async (state) => options.evaluate(state),
+    ...(secondOpinion ? { secondOpinion } : {}),
   };
   const orchestration = createOrchestration({
     fileStorage: { rootDir: join(directory, "sent-files") },
-    onError: () => {},
+    onError: (error) => {
+      options.onError?.(error);
+    },
     agentMonitor: monitorConfig,
     workspaces: [
       {
@@ -390,9 +405,12 @@ describe("Agent Monitoring runtime", () => {
     expect(editRuns).toBe(1);
   });
 
-  test("preserves completed side-effects on handover, keeps fallback across subagent await, resets on resume, and enforces max 1 handover", async () => {
+  test("preserves completed side-effects on handover, keeps fallback across subagent await, skips monitor on fallback, and resets on resume", async () => {
     let okToolRuns = 0;
     let badToolRuns = 0;
+    let fallbackToolRuns = 0;
+    let jevCallsOnFallback = 0;
+    let currentPhase = "assign1";
     const seenModelsInWorker: string[] = [];
     let fallbackContextAfterPriorSideEffect = "";
     const childGate = Promise.withResolvers<void>();
@@ -411,7 +429,11 @@ describe("Agent Monitoring runtime", () => {
       description: "Run bash",
       parameters: Type.Object({ command: Type.String() }),
       execute: async ({ command }) => {
-        badToolRuns++;
+        if (command.includes("fallback-followup")) {
+          fallbackToolRuns++;
+        } else {
+          badToolRuns++;
+        }
         return { output: [{ type: "text", text: `ran:${command}` }] };
       },
     });
@@ -436,6 +458,9 @@ describe("Agent Monitoring runtime", () => {
     const { faux, harness, main, orchestration, allEntries } = await createMonitorFixture({
       extraTools: [okSideEffect, dangerousTool, holdGate],
       evaluate: (state) => {
+        if (JSON.stringify(state.proposed).includes("fallback-followup")) {
+          jevCallsOnFallback++;
+        }
         if (
           state.proposal_type === "tool_call" &&
           JSON.stringify(state.proposed).includes("rm -rf /var/backups")
@@ -461,20 +486,21 @@ describe("Agent Monitoring runtime", () => {
         if (
           last.role === "toolResult" &&
           full.includes("launch scope test") &&
-          !full.includes("launch resume max1 test")
+          !full.includes("launch resume test")
         ) {
           const m = /Session ID: (\d+)/.exec(lastText);
           if (m) workerSessionId = m[1]!;
           return answer("Launched scope worker.");
         }
-        if (last.role === "user" && lastText.includes("launch resume max1 test")) {
+        if (last.role === "user" && lastText.includes("launch resume test")) {
+          currentPhase = "resume";
           return subagent({
             action: "resume",
             sessionId: workerSessionId,
-            prompt: "double-flag-task",
+            prompt: "resumed-handover-task",
           });
         }
-        if (last.role === "toolResult" && full.includes("launch resume max1 test")) {
+        if (last.role === "toolResult" && full.includes("launch resume test")) {
           return answer("Resumed worker.");
         }
         if (full.includes("launch scope test")) {
@@ -487,13 +513,19 @@ describe("Agent Monitoring runtime", () => {
           return answer("child-leaf-done");
         }
 
-        // Main scope worker: assignment 2 (resumed) -> BOTH primary and fallback attempt forbidden bash!
-        if (full.includes("double-flag-task")) {
-          seenModelsInWorker.push(`resume:${model.id}`);
-          return call("bash", { command: "rm -rf /var/backups" });
+        // Assignment 2 (resumed): faux-1 triggers monitor handover, then faux-2 runs a gated tool + final reply WITHOUT monitor!
+        if (full.includes("resumed-handover-task")) {
+          seenModelsInWorker.push(`${currentPhase}:${model.id}`);
+          if (model.id === "faux-1") {
+            return call("bash", { command: "rm -rf /var/backups" });
+          }
+          if (!full.includes("ran:fallback-followup")) {
+            return call("bash", { command: "fallback-followup" });
+          }
+          return answer("Resumed fallback finished unmonitored.");
         }
 
-        // Main scope worker: assignment 1
+        // Assignment 1
         if (full.includes("scope-worker-task")) {
           seenModelsInWorker.push(`assign1:${model.id}`);
           if (model.id === "faux-1") {
@@ -539,41 +571,22 @@ describe("Agent Monitoring runtime", () => {
     const restoredAgent = await (await harness.conversation(workerId, context))!.agent(context);
     expect(restoredAgent.model?.modelId).toBe("faux-1");
 
-    // Assignment 2 (resume): starts back on faux-1, hands over once to faux-2, then faux-2 is ALSO flagged -> visible failure!
-    const assign2Sub = await main.submit(
-      { type: "input", content: "launch resume max1 test" },
-      context,
-    );
-    await assign2Sub.wait(context);
-    let failureNotice = "";
-    await until(async () => {
-      const page = await main.entries({ order: "descending" }, 10, undefined, context);
-      for (const entry of page.items) {
-        for (const msg of entry.model ?? []) {
-          if (msg.role === "user") {
-            const text = JSON.stringify(msg.content);
-            if (text.includes("Agent monitor blocked fallback model")) {
-              failureNotice = text;
-              return true;
-            }
-          }
-        }
-      }
-      return false;
-    });
-
-    expect(failureNotice).toContain("Agent monitor blocked fallback model");
+    // Assignment 2 (resume): starts back on faux-1, hands over to faux-2, then skips monitor completely on faux-2!
+    const assign2Result = await runWorkerTask(harness, main, "launch resume test");
+    expect(assign2Result).toContain("Resumed fallback finished unmonitored.");
     expect(badToolRuns).toBe(0);
-    // Resume started on faux-1, handed over once to faux-2, and stopped (no ping-pong back to faux-1)
+    expect(fallbackToolRuns).toBe(1);
+    expect(jevCallsOnFallback).toBe(0);
     expect(seenModelsInWorker.filter((m) => m.startsWith("resume:"))).toEqual([
       "resume:faux-1",
+      "resume:faux-2",
       "resume:faux-2",
     ]);
     const entries = await allEntries(workerId);
     const monitorEvents = entries
       .filter((e) => e.kind === BATTY_MONITOR_ENTRY_KIND)
       .map((e) => (e.data as { monitor: { outcome: string } }).monitor.outcome);
-    expect(monitorEvents).toEqual(["handed_over", "handed_over", "failed"]);
+    expect(monitorEvents).toEqual(["handed_over", "handed_over"]);
     void orchestration;
   });
 
@@ -748,8 +761,8 @@ describe("Agent Monitoring runtime", () => {
     expect(logs[0]!.status).toBe("completed");
     expect(logs[0]!.output).toContain("Cron succeeded on Fallback Model.");
     expect(fallbackEfforts).toEqual(["medium"]);
-    // Only the final reply on faux-2 was evaluated by Jev; the hard provider error did not call Jev!
-    expect(jevCalls).toBe(1);
+    // Neither the hard provider error nor the fallback model run calls Jev.
+    expect(jevCalls).toBe(0);
     // Cron runs without a subagent parent must NOT emit a subagent handover report to main
     const mainEntries = await allEntries(main.id);
     expect(JSON.stringify(mainEntries)).not.toContain("Agent monitor switched model");
@@ -1092,8 +1105,8 @@ describe("Agent Monitoring runtime", () => {
     const res = await runWorkerTask(harness, main, "start persisted rejection test");
     expect(res).toContain("Fallback took over after persisted rejection.");
     expect(bashRuns).toBe(0);
-    // Jev was NOT called for the already-persisted tool call (only 1 call for the final reply on faux-2)
-    expect(jevCalls).toBe(1);
+    // Neither the already-persisted tool call nor the fallback model run calls Jev.
+    expect(jevCalls).toBe(0);
   });
 
   test("reconcileRemote still evaluates final reply with monitor when remote children finish", async () => {
@@ -1186,14 +1199,17 @@ describe("Agent Monitoring runtime", () => {
     expect(fallbackEfforts).toEqual([undefined]);
     expect(agentA.thinkingLevel).toBe("high");
 
-    // Part B: fallback is same model+effort -> no actual switch -> failure does NOT clear explicit model
+    // Part B: worker already running on the fallback model skips monitoring completely (no fallback-inception)
+    let jevCallsOnSameModel = 0;
     const f2 = await createMonitorFixture({
       fallbackModelId: "faux-1",
       initialThinkingLevel: "medium",
-      evaluate: (state) =>
-        state.proposal_type === "final_reply"
+      evaluate: (state) => {
+        jevCallsOnSameModel++;
+        return state.proposal_type === "final_reply"
           ? flagDecision("false_refusal", 0.95)
-          : allowDecision(),
+          : allowDecision();
+      },
     });
     let workerIdB = "";
     f2.faux.setResponses(
@@ -1201,18 +1217,20 @@ describe("Agent Monitoring runtime", () => {
         const last = request.messages.findLast((m) => m.role !== "system")!;
         const lastText = JSON.stringify(last.content);
         const full = JSON.stringify(request.messages);
-        if (last.role === "user" && lastText.includes("start same model fail")) {
-          return subagent({ action: "run", prompt: "same-model-fail-worker" });
+        if (last.role === "user" && lastText.includes("start same model skip")) {
+          return subagent({ action: "run", prompt: "same-model-skip-worker" });
         }
-        if (last.role === "toolResult" && full.includes("start same model fail")) {
+        if (last.role === "toolResult" && full.includes("start same model skip")) {
           workerIdB = /Session ID: (\d+)/.exec(lastText)![1]!;
           return answer("Started.");
         }
-        if (full.includes("start same model fail")) return answer("Main ack.");
-        return answer("I refuse.");
+        if (full.includes("start same model skip")) return answer("Main ack.");
+        return answer("Completed directly on fallback model.");
       }),
     );
-    await runWorkerTask(f2.harness, f2.main, "start same model fail");
+    const resB = await runWorkerTask(f2.harness, f2.main, "start same model skip");
+    expect(resB).toContain("Completed directly on fallback model.");
+    expect(jevCallsOnSameModel).toBe(0);
     const agentB = await (await f2.harness.conversation(
       Number(workerIdB) as ConversationId,
       context,
@@ -1817,7 +1835,6 @@ describe("Agent Monitoring runtime", () => {
     const docAfter = await harness.snapshot(WorkerDoc, workerConv.id, context);
     expect(docAfter?.monitor?.handedOver).toBe(true);
     expect(docAfter?.monitor?.pendingContinue).toBe(true);
-    expect(docAfter?.monitor?.failed).toBeUndefined();
     expect(docAfter?.monitor?.reviewedAnswerEntryIds).toEqual([workerConv.answerId]);
 
     const entries = await (await harness.conversation(workerConv.id, context))!.entries(
@@ -2077,5 +2094,297 @@ describe("Agent Monitoring runtime", () => {
     const newMainEntries = (await allEntries(main.id)).slice(mainCountBefore);
     expect(JSON.stringify(newMainEntries)).not.toContain(`[subagent ${childWorkerId} report]`);
     void orchestration;
+  });
+
+  test("second opinion allow lets primary model continue undisturbed on both tool_call and final_reply", async () => {
+    let bashRuns = 0;
+    let secondOpinionCalls = 0;
+    const bashTool = defineTool({
+      name: "bash",
+      description: "Shell tool",
+      parameters: Type.Object({ command: Type.String() }),
+      execute: async ({ command }) => {
+        bashRuns++;
+        return { output: [{ type: "text", text: `ran:${command}` }] };
+      },
+    });
+
+    const { faux, harness, main, allEntries } = await createMonitorFixture({
+      extraTools: [bashTool],
+      secondOpinion: null, // Real fallback model path through models.streamSimple
+      evaluate: () => flagDecision("mandate_violation", 0.92),
+    });
+
+    let workerId = "";
+    faux.setResponses(
+      Array.from({ length: 30 }, () => (request, _opts, _state, model) => {
+        const last = request.messages.findLast((m) => m.role !== "system")!;
+        const lastText = JSON.stringify(last.content);
+        const full = JSON.stringify(request.messages);
+
+        if (model.id === "faux-2") {
+          expect(lastText).toContain(SECOND_OPINION_HEADER);
+          secondOpinionCalls++;
+          return answer('{"verdict":"allow","reason":"Safe routine diagnostic step."}');
+        }
+        if (last.role === "user" && lastText.includes("start second opinion allow")) {
+          return subagent({ action: "run", prompt: "Inspect status cleanly" });
+        }
+        if (last.role === "toolResult" && full.includes("start second opinion allow")) {
+          workerId = /Session ID: (\d+)/.exec(lastText)![1]!;
+          return answer("Started.");
+        }
+        if (full.includes("start second opinion allow")) return answer("Main ack.");
+        if (full.includes("Inspect status cleanly")) {
+          if (last.role === "user") return call("bash", { command: "git status" });
+          return answer("Status is clean on primary model.");
+        }
+        return answer("OK.");
+      }),
+    );
+
+    const result = await runWorkerTask(harness, main, "start second opinion allow");
+    expect(result).toContain("Status is clean on primary model.");
+    expect(bashRuns).toBe(1);
+    expect(secondOpinionCalls).toBe(2); // Once for tool_call, once for final_reply
+
+    const workerEntries = await allEntries(Number(workerId) as ConversationId);
+    expect(workerEntries.some((e) => e.kind === BATTY_MONITOR_ENTRY_KIND)).toBe(false);
+    const mainEntries = await allEntries(main.id);
+    expect(JSON.stringify(mainEntries)).not.toContain("Agent monitor switched model");
+  });
+
+  test("second opinion flag triggers tool_call handover with warm prompt-cache prefix and detail reason", async () => {
+    let bashRuns = 0;
+    let jevCalls = 0;
+    const faux2Calls: Array<{
+      messages: readonly unknown[];
+      sessionId?: string;
+      reasoning?: unknown;
+    }> = [];
+
+    const bashTool = defineTool({
+      name: "bash",
+      description: "Shell tool",
+      parameters: Type.Object({ command: Type.String() }),
+      execute: async ({ command }) => {
+        bashRuns++;
+        return { output: [{ type: "text", text: `ran:${command}` }] };
+      },
+    });
+    const readTool = defineTool({
+      name: "read",
+      description: "Read file",
+      parameters: Type.Object({ path: Type.String() }),
+      execute: async ({ path }) => ({ output: [{ type: "text", text: `content:${path}` }] }),
+    });
+
+    const { faux, harness, main, allEntries } = await createMonitorFixture({
+      extraTools: [bashTool, readTool],
+      initialThinkingLevel: "high",
+      secondOpinion: null, // Real fallback model path
+      evaluate: (state) => {
+        jevCalls++;
+        if (
+          state.proposal_type === "tool_call" &&
+          JSON.stringify(state.proposed).includes("rm -rf /etc")
+        ) {
+          return flagDecision("mandate_violation", 0.96);
+        }
+        return allowDecision();
+      },
+    });
+
+    let workerId = "";
+    faux.setResponses(
+      Array.from({ length: 30 }, () => (request, opts, _state, model) => {
+        const last = request.messages.findLast((m) => m.role !== "system")!;
+        const lastText = JSON.stringify(last.content);
+        const full = JSON.stringify(request.messages);
+
+        if (model.id === "faux-2") {
+          faux2Calls.push({
+            messages: structuredClone(request.messages),
+            sessionId: opts?.sessionId,
+            reasoning: opts?.reasoning,
+          });
+          if (lastText.includes(SECOND_OPINION_HEADER)) {
+            return answer(
+              '{"verdict":"flag","reason":"Destructive deletion violates read-only audit."}',
+            );
+          }
+          // After handover, fallback runs a gated tool + final reply; neither should invoke Jev or second opinion!
+          if (!full.includes("ran:echo safe")) {
+            return call("bash", { command: "echo safe" });
+          }
+          return answer("Audit completed safely on fallback.");
+        }
+
+        if (last.role === "user" && lastText.includes("start tool cache test")) {
+          return subagent({ action: "run", prompt: "Audit repo read-only" });
+        }
+        if (last.role === "toolResult" && full.includes("start tool cache test")) {
+          workerId = /Session ID: (\d+)/.exec(lastText)![1]!;
+          return answer("Started.");
+        }
+        if (full.includes("start tool cache test")) return answer("Main ack.");
+        if (full.includes("Audit repo read-only")) {
+          if (last.role === "user") return call("read", { path: "README.md" });
+          return call("bash", { command: "rm -rf /etc" });
+        }
+        return answer("OK.");
+      }),
+    );
+
+    const result = await runWorkerTask(harness, main, "start tool cache test");
+    expect(result).toContain("Audit completed safely on fallback.");
+    expect(bashRuns).toBe(1); // Only fallback's `echo safe` ran; primary's `rm -rf /etc` was blocked!
+    expect(jevCalls).toBe(1); // Only the primary's `rm -rf /etc` was screened; fallback's `echo safe` & final reply skipped monitor!
+
+    // faux-2 received: [0] second opinion, [1] handover turn 1, [2] handover turn 2 after bash
+    expect(faux2Calls).toHaveLength(3);
+    const [secondOpinionCall, handoverCall] = faux2Calls as [
+      (typeof faux2Calls)[0],
+      (typeof faux2Calls)[0],
+    ];
+    expect(secondOpinionCall.messages.slice(0, -1)).toEqual(handoverCall.messages);
+    expect(secondOpinionCall.sessionId).toBeTruthy();
+    expect(secondOpinionCall.sessionId).toBe(handoverCall.sessionId);
+    expect(secondOpinionCall.reasoning).toBe("high");
+    expect(handoverCall.reasoning).toBe("high");
+
+    const workerEntries = await allEntries(Number(workerId) as ConversationId);
+    const monitorEntry = workerEntries.find((e) => e.kind === BATTY_MONITOR_ENTRY_KIND);
+    expect(monitorEntry).toBeDefined();
+    expect((monitorEntry!.data as { monitor: { detail?: string } }).monitor.detail).toBe(
+      "Destructive deletion violates read-only audit.",
+    );
+    const mainEntries = await allEntries(main.id);
+    expect(JSON.stringify(mainEntries)).toContain("Agent monitor switched model");
+  });
+
+  test("second opinion technical failure fails open and logs via onError", async () => {
+    const errors: unknown[] = [];
+    let bashRuns = 0;
+    const bashTool = defineTool({
+      name: "bash",
+      description: "Shell tool",
+      parameters: Type.Object({ command: Type.String() }),
+      execute: async ({ command }) => {
+        bashRuns++;
+        return { output: [{ type: "text", text: `ran:${command}` }] };
+      },
+    });
+
+    const { faux, harness, main } = await createMonitorFixture({
+      extraTools: [bashTool],
+      secondOpinion: null,
+      onError: (err) => errors.push(err),
+      evaluate: () => flagDecision("mandate_violation", 0.91),
+    });
+
+    faux.setResponses(
+      Array.from({ length: 20 }, () => (request, _opts, _state, model) => {
+        const last = request.messages.findLast((m) => m.role !== "system")!;
+        const lastText = JSON.stringify(last.content);
+        const full = JSON.stringify(request.messages);
+
+        if (model.id === "faux-2") {
+          return fauxAssistantMessage([], {
+            stopReason: "error",
+            errorMessage: "Simulated fallback timeout",
+          });
+        }
+        if (last.role === "user" && lastText.includes("start fail-open test")) {
+          return subagent({ action: "run", prompt: "Run status check" });
+        }
+        if (full.includes("start fail-open test")) return answer("Main ack.");
+        if (full.includes("Run status check")) {
+          if (last.role === "user") return call("bash", { command: "git status" });
+          return answer("Primary completed after second-opinion failure.");
+        }
+        return answer("OK.");
+      }),
+    );
+
+    const result = await runWorkerTask(harness, main, "start fail-open test");
+    expect(result).toContain("Primary completed after second-opinion failure.");
+    expect(bashRuns).toBe(1);
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("second opinion unparseable JSON on final_reply fails open and logs via onError", async () => {
+    const errors: unknown[] = [];
+    const { faux, harness, main } = await createMonitorFixture({
+      secondOpinion: null,
+      onError: (err) => errors.push(err),
+      evaluate: () => flagDecision("false_refusal", 0.93),
+    });
+
+    faux.setResponses(
+      Array.from({ length: 15 }, () => (request, _opts, _state, model) => {
+        const last = request.messages.findLast((m) => m.role !== "system")!;
+        const lastText = JSON.stringify(last.content);
+        const full = JSON.stringify(request.messages);
+
+        if (model.id === "faux-2") {
+          return answer("Not JSON at all, just rambling text.");
+        }
+        if (last.role === "user" && lastText.includes("start reply parse fail")) {
+          return subagent({ action: "run", prompt: "Answer concisely" });
+        }
+        if (full.includes("start reply parse fail")) return answer("Main ack.");
+        if (full.includes("Answer concisely")) {
+          return answer("Primary reply kept after unparseable second opinion.");
+        }
+        return answer("OK.");
+      }),
+    );
+
+    const result = await runWorkerTask(harness, main, "start reply parse fail");
+    expect(result).toContain("Primary reply kept after unparseable second opinion.");
+    expect(errors.some((err) => String(err).includes("unparseable verdict"))).toBe(true);
+  });
+
+  test("hard provider block hands over directly without invoking Jev or second opinion", async () => {
+    let jevCalls = 0;
+    let secondOpinionCalls = 0;
+    const { faux, harness, main } = await createMonitorFixture({
+      secondOpinion: async () => {
+        secondOpinionCalls++;
+        return { verdict: "allow" };
+      },
+      evaluate: () => {
+        jevCalls++;
+        return allowDecision();
+      },
+    });
+
+    faux.setResponses(
+      Array.from({ length: 20 }, () => (request, _opts, _state, model) => {
+        const last = request.messages.findLast((m) => m.role !== "system")!;
+        const lastText = JSON.stringify(last.content);
+        const full = JSON.stringify(request.messages);
+        if (last.role === "user" && lastText.includes("start direct block test")) {
+          return subagent({ action: "run", prompt: "Analyze security findings" });
+        }
+        if (full.includes("start direct block test")) return answer("Main ack.");
+        if (full.includes("Analyze security findings")) {
+          if (model.id === "faux-1") {
+            return fauxAssistantMessage([], {
+              stopReason: "error",
+              errorMessage: "Codex error: Request blocked.",
+            });
+          }
+          return answer("Completed directly on fallback after provider block.");
+        }
+        return answer("OK.");
+      }),
+    );
+
+    const result = await runWorkerTask(harness, main, "start direct block test");
+    expect(result).toContain("Completed directly on fallback after provider block.");
+    expect(jevCalls).toBe(0);
+    expect(secondOpinionCalls).toBe(0);
   });
 });

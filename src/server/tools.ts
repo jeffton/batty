@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { Message } from "@earendil-works/pi-ai";
 import { createMutationTool } from "./mutation-tools";
 import {
   createBashToolDefinition,
@@ -59,6 +60,19 @@ async function toolCwd(api: ToolExecutionApi, ctx: Context): Promise<string> {
   const cwd = api.env?.cwd ?? (await api.agent(ctx)).cwd;
   if (!cwd) throw new Error("Tool requires a conversation working directory");
   return cwd;
+}
+
+export function stripHiddenRequestTools(messages: readonly Message[]): Message[] {
+  return messages.map((message) =>
+    message.role === "system"
+      ? {
+          ...message,
+          toolsAdded: message.toolsAdded?.filter(
+            (tool) => tool.name !== "tool_search" && !tool.name.startsWith("mcp__"),
+          ),
+        }
+      : message,
+  );
 }
 
 export async function createTools(config: AppConfig) {
@@ -263,16 +277,7 @@ export async function createTools(config: AppConfig) {
       }),
       hook(GenerationTask, {
         beforeRequest: (request) => ({
-          messages: request.messages.map((message) =>
-            message.role === "system"
-              ? {
-                  ...message,
-                  toolsAdded: message.toolsAdded?.filter(
-                    (tool) => tool.name !== "tool_search" && !tool.name.startsWith("mcp__"),
-                  ),
-                }
-              : message,
-          ),
+          messages: stripHiddenRequestTools(request.messages),
         }),
       }),
     ],

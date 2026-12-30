@@ -8,7 +8,7 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import { applyReplyMonitorDecision, evaluateReplyMonitor } from "./agent-monitor.js";
-import { decodeRuntimeNotice, encodeRuntimeNotice } from "./runtime-notices.js";
+import { encodeRuntimeNotice, unwrapRuntimeNoticeMessages } from "./runtime-notices.js";
 import { unfinishedChildren } from "./orchestration-await-group";
 import type { PresentedAssistant } from "./message-presentation";
 import { OrchestrationDoc, WorkerDoc, type OrchestrationServices } from "./orchestration-state.js";
@@ -48,7 +48,7 @@ export function createReconcileRemoteTask(services: OrchestrationServices) {
           return unfinishedChildren(tx, parentId);
         }, ctx);
         const evaluation = !sessionIds.length
-          ? await evaluateReplyMonitor(services, parentId, owner, signal, ctx)
+          ? await evaluateReplyMonitor(services, parentId, owner, signal, ctx, runtime.models)
           : undefined;
         await runtime.commit(async (tx) => {
           if (evaluation) {
@@ -84,17 +84,7 @@ export function orchestrationHooks(
   return [
     hook(GenerationTask, {
       beforeRequest: (request) => ({
-        messages: request.messages.map((message) => {
-          const notice = message.role === "user" && decodeRuntimeNotice(message.content);
-          return notice && message.role === "user"
-            ? {
-                ...message,
-                content: Array.isArray(message.content)
-                  ? [{ type: "text" as const, text: notice.text }, ...message.content.slice(1)]
-                  : notice.text,
-              }
-            : message;
-        }),
+        messages: unwrapRuntimeNoticeMessages(request.messages),
       }),
     }),
     hook(GenerationTask, {

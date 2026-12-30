@@ -86,6 +86,20 @@ function modelNoticeText(text: string): string {
   return result + text.slice(offset);
 }
 
+export function unwrapRuntimeNoticeMessages(messages: readonly Message[]): Message[] {
+  return messages.map((message) => {
+    const notice = message.role === "user" && decodeRuntimeNotice(message.content);
+    return notice && message.role === "user"
+      ? {
+          ...message,
+          content: Array.isArray(message.content)
+            ? [{ type: "text" as const, text: notice.text }, ...message.content.slice(1)]
+            : notice.text,
+        }
+      : message;
+  });
+}
+
 export function projectRuntimeNoticeMessage(message: Message): Message {
   if (message.role === "assistant") {
     const { battyPresentation: _presentation, ...modelMessage } = message as PresentedAssistant;

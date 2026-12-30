@@ -445,10 +445,8 @@ export function createDeliveryTask(services: OrchestrationServices) {
           let text: string;
           let presentation: MessagePresentation | undefined;
           let send = task.input.report;
-          let failed = Boolean(monitorState?.failed) || settled.status === "unanswered";
-          if (monitorState?.failed) {
-            text = `Task ${task.input.workerId} failed: ${monitorState.failed.detail}`;
-          } else if (
+          let failed = settled.status === "unanswered";
+          if (
             settled.status === "done" &&
             (settled.type === "input" || settled.type === "continue")
           ) {

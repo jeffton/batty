@@ -129,6 +129,7 @@ export type WorkerMonitorPendingFlag = {
   score: number;
   scores: Record<string, number>;
   model: string;
+  reason?: string;
 };
 
 export type WorkerMonitorState = {
@@ -144,12 +145,6 @@ export type WorkerMonitorState = {
   handoverReportSent?: boolean;
   pendingFlags?: WorkerMonitorPendingFlag[];
   reviewedAnswerEntryIds?: EntryId[];
-  failed?: {
-    kind: import("../shared/types.js").MonitorEventKind;
-    category: import("../shared/types.js").MonitorCategory;
-    score?: number;
-    detail: string;
-  };
 };
 
 export type AgentMonitorFallback = {
@@ -158,12 +153,19 @@ export type AgentMonitorFallback = {
   label: string;
 };
 
+export type SecondOpinionEvaluator = (
+  request: import("./agent-monitor-second-opinion.js").SecondOpinionRequest,
+  signal?: AbortSignal,
+) => Promise<import("./agent-monitor-second-opinion.js").SecondOpinionVerdict>;
+
 export interface AgentMonitorConfig {
   isEnabled(): boolean;
   fallbackSelection(): Promise<AgentMonitorFallback | undefined>;
   threshold?(): number;
   hasApiKey?(): boolean;
+  antigravityEnabled?(): boolean;
   evaluate?: typeof import("./agent-monitor-jev.js").evaluateWithJev;
+  secondOpinion?: SecondOpinionEvaluator;
 }
 
 export type WorkerMetadata = {

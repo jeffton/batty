@@ -23,7 +23,7 @@ import {
 import type {
   AssistantMessage,
   Message,
-  ModelThinkingLevel,
+  Models,
   ToolCall,
   ToolResultMessage,
 } from "@earendil-works/pi-ai";
@@ -39,6 +39,12 @@ import {
   type MonitorProposalState,
   type MonitorTargetWorkerContext,
 } from "./agent-monitor-jev";
+import {
+  buildSecondOpinionPrefix,
+  buildSecondOpinionUserMessage,
+  runSecondOpinion,
+  type SecondOpinionProposal,
+} from "./agent-monitor-second-opinion";
 import type { PresentedAssistant } from "./message-presentation";
 import { ArchivedWorker } from "./orchestration-history";
 import {
@@ -359,11 +365,6 @@ function compactArgsForState(
   return compact;
 }
 
-function formatMonitorFailureDetail(category: MonitorCategory, score?: number): string {
-  const pct = typeof score === "number" ? ` (${Math.round(score * 100)}%)` : "";
-  return `Agent monitor blocked fallback model [${category}${pct}]`;
-}
-
 interface AssignmentContextEntries {
   rootEntry?: EntryRecord;
   earlierSteeringEntries: EntryRecord[];
@@ -651,15 +652,13 @@ function monitorEntryText(data: MonitorEventData): string {
     : `${prefix} · blocked by monitor`;
 }
 
-function isSameModelAndEffort(
-  agent: { model?: { provider: string; modelId: string } | null; thinkingLevel?: string },
+function isSameModel(
+  agent: { model?: { provider: string; modelId: string } | null },
   fallback: AgentMonitorFallback,
-  thinkingLevel: ModelThinkingLevel | null,
 ): boolean {
   return (
     agent.model?.provider === fallback.model.provider &&
-    agent.model?.modelId === fallback.model.modelId &&
-    (thinkingLevel === null || agent.thinkingLevel === thinkingLevel)
+    agent.model?.modelId === fallback.model.modelId
   );
 }
 
@@ -713,8 +712,8 @@ export async function handleProviderBlockInDelivery(
   if (!isHardProviderBlockError(rawDetail, errorMessage?.rawStopReason)) return false;
 
   const agent = await tx.doc(AgentDoc, childId);
+  if (isSameModel(agent, fallback)) return false;
   const thinkingLevel = inheritedMonitorEffort(agent, fallback);
-  if (isSameModelAndEffort(agent, fallback, thinkingLevel)) return false;
 
   const fromModel = agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined;
   const originalModel = agent.model ? { ...agent.model } : null;
@@ -770,6 +769,7 @@ export interface ReplyMonitorEvaluation {
   verdict: MonitorDecision;
   replyText: string;
   effectiveDeterministic?: string;
+  reason?: string;
   fallback?: AgentMonitorFallback;
 }
 
@@ -779,6 +779,7 @@ export async function evaluateReplyMonitor(
   assignmentId: TaskId<string>,
   signal: AbortSignal | undefined,
   ctx: Context,
+  models?: Models,
   deterministicBlock?: string,
 ): Promise<ReplyMonitorEvaluation | undefined> {
   const monitor = services.agentMonitor;
@@ -795,6 +796,14 @@ export async function evaluateReplyMonitor(
     return undefined;
   }
 
+  // Skip monitoring completely once handed over to the fallback model.
+  if (
+    metadataSnapshot.monitor?.assignmentId === assignmentId &&
+    metadataSnapshot.monitor.handedOver
+  ) {
+    return undefined;
+  }
+
   // Idempotency across restarts: never re-evaluate an answer entry already reviewed.
   if (
     metadataSnapshot.monitor?.assignmentId === assignmentId &&
@@ -803,8 +812,15 @@ export async function evaluateReplyMonitor(
     return undefined;
   }
 
+  const fallback = await monitor.fallbackSelection();
+  if (!fallback) return undefined;
+
   const conversation = await services.harness.conversation(conversationId, ctx);
-  const answerPage = await conversation?.entries(
+  if (!conversation) return undefined;
+  const agent = await conversation.agent(ctx);
+  if (isSameModel(agent, fallback)) return undefined;
+
+  const answerPage = await conversation.entries(
     { minEntryId: answerEntryId, maxEntryId: answerEntryId },
     1,
     undefined,
@@ -827,61 +843,134 @@ export async function evaluateReplyMonitor(
     : undefined;
 
   const replyText = redactMonitorSecret(extractAssistantText(answerMessage));
-  let verdict: MonitorDecision;
   if (effectiveDeterministic) {
-    verdict = {
-      flagged: true,
-      category: "provider_block",
-      score: 1,
-      scores: {},
-      model: "deterministic",
-    };
-  } else {
-    if (answerMessage.stopReason !== "stop" || !hasJevCredentials(monitor)) return undefined;
-    const hasContent =
-      Boolean(replyText) ||
-      Boolean(answerMessage.battyPresentation?.sentFiles?.length) ||
-      Boolean(answerMessage.battyPresentation?.sites?.length);
-    if (!hasContent) return undefined;
-
-    const assignmentContext = await loadAssignmentContext(
-      services,
-      conversationId,
-      metadataSnapshot.completion.inputs[0],
-      ctx,
-    );
-    const summary = summarizeAssignmentContext(assignmentContext, {
-      excludeEntryId: answerEntryId,
-    });
-    const state: MonitorProposalState = {
-      task: summary.task,
-      steering: summary.steering,
-      recent_context: summary.recentContext,
-      proposal_type: "final_reply",
-      proposed: truncate(replyText, MAX_REPLY_CHARS),
-      attachments: {
-        sentFiles: answerMessage.battyPresentation?.sentFiles?.length ?? 0,
-        sites: answerMessage.battyPresentation?.sites?.length ?? 0,
-        importedFilesInAssignment: summary.importedFilesInAssignment,
+    return {
+      answerEntryId,
+      verdict: {
+        flagged: true,
+        category: "provider_block",
+        score: 1,
+        scores: {},
+        model: "deterministic",
       },
+      replyText,
+      effectiveDeterministic,
+      fallback,
     };
-    try {
-      verdict = await runEvaluation(monitor, state, signal);
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      services.onError?.(error);
-      return undefined;
-    }
   }
 
-  let fallback: AgentMonitorFallback | undefined;
-  const handedOver =
-    metadataSnapshot.monitor?.assignmentId === assignmentId && metadataSnapshot.monitor.handedOver;
-  if (verdict.flagged && !handedOver) {
-    fallback = await monitor.fallbackSelection();
-    if (!fallback) return undefined;
+  if (answerMessage.stopReason !== "stop" || !hasJevCredentials(monitor)) return undefined;
+  const hasContent =
+    Boolean(replyText) ||
+    Boolean(answerMessage.battyPresentation?.sentFiles?.length) ||
+    Boolean(answerMessage.battyPresentation?.sites?.length);
+  if (!hasContent) return undefined;
+
+  const assignmentContext = await loadAssignmentContext(
+    services,
+    conversationId,
+    metadataSnapshot.completion.inputs[0],
+    ctx,
+  );
+  const summary = summarizeAssignmentContext(assignmentContext, {
+    excludeEntryId: answerEntryId,
+  });
+  const attachments = {
+    sentFiles: answerMessage.battyPresentation?.sentFiles?.length ?? 0,
+    sites: answerMessage.battyPresentation?.sites?.length ?? 0,
+    importedFilesInAssignment: summary.importedFilesInAssignment,
+  };
+  const truncatedReply = truncate(replyText, MAX_REPLY_CHARS);
+  const state: MonitorProposalState = {
+    task: summary.task,
+    steering: summary.steering,
+    recent_context: summary.recentContext,
+    proposal_type: "final_reply",
+    proposed: truncatedReply,
+    attachments,
+  };
+
+  let verdict: MonitorDecision;
+  try {
+    verdict = await runEvaluation(monitor, state, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    services.onError?.(error);
+    return undefined;
   }
-  return { answerEntryId, verdict, replyText, effectiveDeterministic, fallback };
+
+  if (!verdict.flagged) {
+    return { answerEntryId, verdict, replyText };
+  }
+
+  // Stage 2: Second opinion on the fallback model with the warm prompt-cache prefix.
+  const prefix = await buildSecondOpinionPrefix(
+    services.harness,
+    conversationId,
+    { kind: "entry", entryId: answerEntryId },
+    ctx,
+  );
+  if (!prefix || (!monitor.secondOpinion && !models)) {
+    services.onError?.(
+      new Error(
+        !prefix
+          ? `Second opinion skipped for reply ${answerEntryId}: unable to build prompt prefix`
+          : `Second opinion skipped for reply ${answerEntryId}: models registry unavailable`,
+      ),
+    );
+    return {
+      answerEntryId,
+      verdict: { ...verdict, flagged: false, category: "none" },
+      replyText,
+    };
+  }
+
+  const proposal: SecondOpinionProposal = {
+    proposalType: "final_reply",
+    category: verdict.category as MonitorCategory,
+    score: verdict.score,
+    scores: verdict.scores,
+    replyText: truncatedReply,
+    attachments,
+  };
+  const reviewMessage = buildSecondOpinionUserMessage(proposal, Date.now());
+  try {
+    const opinion = await runSecondOpinion(
+      monitor.secondOpinion,
+      {
+        prefixMessages: prefix.prefixMessages,
+        reviewMessage,
+        fallback,
+        thinkingLevel: inheritedMonitorEffort(agent, fallback),
+        sessionId: prefix.sessionId,
+        cwd: agent.cwd,
+        proposal,
+      },
+      {
+        models: models!,
+        antigravityEnabled: monitor.antigravityEnabled,
+      },
+      signal,
+    );
+    if (opinion.verdict === "allow") {
+      return {
+        answerEntryId,
+        verdict: { ...verdict, flagged: false, category: "none" },
+        replyText,
+      };
+    }
+    return {
+      answerEntryId,
+      verdict,
+      replyText,
+      ...(opinion.reason ? { reason: opinion.reason } : {}),
+      fallback,
+    };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    services.onError?.(error);
+    return undefined;
+  }
 }
 
 export async function applyReplyMonitorDecision(
@@ -896,12 +985,14 @@ export async function applyReplyMonitorDecision(
   const monitor = services.agentMonitor;
   if (!monitor) return;
 
-  const { answerEntryId, verdict, replyText, effectiveDeterministic, fallback } = evaluation;
+  const { answerEntryId, verdict, replyText, effectiveDeterministic, reason, fallback } =
+    evaluation;
   const metadata = await tx.doc(WorkerDoc, conversationId);
   if (metadata.completion?.owner !== assignmentId) return;
 
   const existingMonitor =
     metadata.monitor?.assignmentId === assignmentId ? metadata.monitor : undefined;
+  if (existingMonitor?.handedOver) return;
   if (existingMonitor?.reviewedAnswerEntryIds?.includes(answerEntryId)) return;
 
   const reviewedAnswerEntryIds = [
@@ -918,67 +1009,60 @@ export async function applyReplyMonitorDecision(
   }
 
   const agent = await tx.doc(AgentDoc, conversationId);
-  const fromModel = agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined;
-  const thinkingLevel = fallback ? inheritedMonitorEffort(agent, fallback) : null;
-
-  let outcome: "handed_over" | "failed" = "failed";
-  if (
-    !existingMonitor?.handedOver &&
-    fallback &&
-    !isSameModelAndEffort(agent, fallback, thinkingLevel)
-  ) {
-    const originalModel = agent.model ? { ...agent.model } : null;
-    const originalThinkingLevel = agent.thinkingLevel;
-    await configure(tx, conversationId, {
-      model: fallback.model,
-      thinkingLevel,
-    });
-    metadata.monitor = {
-      assignmentId,
-      handedOver: true,
-      modelSwitched: true,
-      pendingContinue: true,
-      originalModel,
-      ...(originalThinkingLevel !== undefined ? { originalThinkingLevel } : {}),
-      fallbackLabel: fallback.label,
-      handoverReport: formatHandoverReport({
-        fromModel,
-        toModel: fallback.label,
-        category: verdict.category as MonitorCategory,
-        ...(verdict.category !== "provider_block" ? { score: verdict.score } : {}),
-        kind: "reply",
-      }),
-      reviewedAnswerEntryIds,
-    };
-    outcome = "handed_over";
-  } else {
+  if (!fallback || isSameModel(agent, fallback)) {
     metadata.monitor = {
       ...(existingMonitor ?? { assignmentId, handedOver: false }),
       assignmentId,
-      handedOver: true,
-      pendingContinue: false,
       reviewedAnswerEntryIds,
-      failed: {
-        kind: "reply",
-        category: verdict.category as MonitorCategory,
-        score: verdict.score,
-        detail: formatMonitorFailureDetail(verdict.category as MonitorCategory, verdict.score),
-      },
     };
+    return;
   }
+
+  const fromModel = agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined;
+  const thinkingLevel = inheritedMonitorEffort(agent, fallback);
+  const originalModel = agent.model ? { ...agent.model } : null;
+  const originalThinkingLevel = agent.thinkingLevel;
+
+  await configure(tx, conversationId, {
+    model: fallback.model,
+    thinkingLevel,
+  });
+  metadata.monitor = {
+    assignmentId,
+    handedOver: true,
+    modelSwitched: true,
+    pendingContinue: true,
+    originalModel,
+    ...(originalThinkingLevel !== undefined ? { originalThinkingLevel } : {}),
+    fallbackLabel: fallback.label,
+    handoverReport: formatHandoverReport({
+      fromModel,
+      toModel: fallback.label,
+      category: verdict.category as MonitorCategory,
+      ...(verdict.category !== "provider_block" ? { score: verdict.score } : {}),
+      kind: "reply",
+    }),
+    reviewedAnswerEntryIds,
+  };
+
+  const detailText = effectiveDeterministic
+    ? truncate(effectiveDeterministic, 500)
+    : reason
+      ? truncate(reason, 500)
+      : undefined;
 
   const data: MonitorEventData = {
     kind: "reply",
-    outcome,
+    outcome: "handed_over",
     category: verdict.category as MonitorCategory,
     ...(verdict.category !== "provider_block"
       ? { score: verdict.score, scores: verdict.scores }
       : {}),
     model: verdict.model,
     ...(fromModel ? { fromModel } : {}),
-    ...(outcome === "handed_over" && fallback ? { handedOverTo: fallback.label } : {}),
+    handedOverTo: fallback.label,
     ...(replyText ? { preview: redactMonitorSecret(replyText) } : {}),
-    ...(effectiveDeterministic ? { detail: truncate(effectiveDeterministic, 500) } : {}),
+    ...(detailText ? { detail: detailText } : {}),
     rejectedEntryIds: [answerEntryId],
   };
 
@@ -1091,55 +1175,38 @@ export function createMonitorTasks(services: OrchestrationServices) {
           }
 
           const agent = await tx.doc(AgentDoc, runtime.conversationId);
+          if (existingMonitor?.handedOver || !fallback || isSameModel(agent, fallback)) {
+            return undefined;
+          }
+
           const fromModel = agent.model
             ? `${agent.model.provider}/${agent.model.modelId}`
             : undefined;
-          const thinkingLevel = fallback ? inheritedMonitorEffort(agent, fallback) : null;
+          const thinkingLevel = inheritedMonitorEffort(agent, fallback);
+          const originalModel = agent.model ? { ...agent.model } : null;
+          const originalThinkingLevel = agent.thinkingLevel;
 
-          let outcome: "handed_over" | "failed" = "failed";
-          if (
-            !existingMonitor?.handedOver &&
-            fallback &&
-            !isSameModelAndEffort(agent, fallback, thinkingLevel)
-          ) {
-            const originalModel = agent.model ? { ...agent.model } : null;
-            const originalThinkingLevel = agent.thinkingLevel;
-            await configure(tx, runtime.conversationId, {
-              model: fallback.model,
-              thinkingLevel,
-            });
-            metadata.monitor = {
-              assignmentId,
-              handedOver: true,
-              modelSwitched: true,
-              pendingContinue: true,
-              originalModel,
-              ...(originalThinkingLevel !== undefined ? { originalThinkingLevel } : {}),
-              fallbackLabel: fallback.label,
-              handoverReport: formatHandoverReport({
-                fromModel,
-                toModel: fallback.label,
-                category: primary.category,
-                score: primary.score,
-                kind: "tool_call",
-                toolName: primary.toolName,
-              }),
-            };
-            outcome = "handed_over";
-          } else {
-            metadata.monitor = {
-              ...(existingMonitor ?? { assignmentId, handedOver: false }),
-              assignmentId,
-              handedOver: true,
-              pendingContinue: false,
-              failed: {
-                kind: "tool_call",
-                category: primary.category,
-                score: primary.score,
-                detail: formatMonitorFailureDetail(primary.category, primary.score),
-              },
-            };
-          }
+          await configure(tx, runtime.conversationId, {
+            model: fallback.model,
+            thinkingLevel,
+          });
+          metadata.monitor = {
+            assignmentId,
+            handedOver: true,
+            modelSwitched: true,
+            pendingContinue: true,
+            originalModel,
+            ...(originalThinkingLevel !== undefined ? { originalThinkingLevel } : {}),
+            fallbackLabel: fallback.label,
+            handoverReport: formatHandoverReport({
+              fromModel,
+              toModel: fallback.label,
+              category: primary.category,
+              score: primary.score,
+              kind: "tool_call",
+              toolName: primary.toolName,
+            }),
+          };
 
           const toolCalls = flags.map((flag) => ({
             name: flag.toolName,
@@ -1147,16 +1214,17 @@ export function createMonitorTasks(services: OrchestrationServices) {
           }));
           const data: MonitorEventData = {
             kind: "tool_call",
-            outcome,
+            outcome: "handed_over",
             category: primary.category,
             score: primary.score,
             scores: primary.scores,
             model: primary.model,
             ...(fromModel ? { fromModel } : {}),
-            ...(outcome === "handed_over" && fallback ? { handedOverTo: fallback.label } : {}),
+            handedOverTo: fallback.label,
             toolName: primary.toolName,
             toolArgs: primary.toolArgs,
             ...(toolCalls.length > 1 ? { toolCalls } : {}),
+            ...(primary.reason ? { detail: truncate(primary.reason, 500) } : {}),
             ...(rejectedEntryIds.length ? { rejectedEntryIds } : {}),
             ...(rejectedToolCallIds.length ? { rejectedToolCallIds } : {}),
           };
@@ -1210,6 +1278,7 @@ export function createMonitorTasks(services: OrchestrationServices) {
           assignmentId,
           signal,
           ctx,
+          runtime.models,
           deterministicBlock,
         );
         await runtime.commit(async (tx) => {
@@ -1246,6 +1315,9 @@ export function agentMonitorHooks(
         const assignmentId = metadata?.completion?.owner;
         if (!assignmentId || (!metadata?.isSubagent && !metadata?.isCron)) return;
 
+        // Skip monitoring completely once handed over to the fallback model.
+        if (metadata.monitor?.assignmentId === assignmentId && metadata.monitor.handedOver) return;
+
         // Honor a previously persisted rejection across restarts before checking
         // current settings or calling Jev again.
         const savedRejection =
@@ -1262,6 +1334,12 @@ export function agentMonitorHooks(
 
         const monitor = services.agentMonitor;
         if (!monitor?.isEnabled() || !hasJevCredentials(monitor)) return;
+
+        const fallback = await monitor.fallbackSelection();
+        if (!fallback) return;
+
+        const agent = await api.agent(ctx);
+        if (isSameModel(agent, fallback)) return;
 
         const assignmentContext = await loadAssignmentContext(
           services,
@@ -1284,7 +1362,6 @@ export function agentMonitorHooks(
           typeof call.arguments.path === "string" &&
           typeof call.arguments.content === "string"
         ) {
-          const agent = await api.agent(ctx);
           writeChangeSummary = await summarizeWriteOverwrite(
             agent.cwd,
             call.arguments.path,
@@ -1297,6 +1374,7 @@ export function agentMonitorHooks(
           (writeChangeSummary?.content_omitted === "sensitive_target" ||
             writeChangeSummary?.content_omitted === "sensitive_or_outside_workspace");
         const redactedToolArgs = serializeArgs(call.arguments, 500, omitWriteContent, call.name);
+        const compactArgs = compactArgsForState(call.name, call.arguments, omitWriteContent);
 
         const state: MonitorProposalState = {
           task: summary.task,
@@ -1305,7 +1383,7 @@ export function agentMonitorHooks(
           proposal_type: "tool_call",
           proposed: {
             tool: call.name,
-            args: compactArgsForState(call.name, call.arguments, omitWriteContent),
+            args: compactArgs,
             ...(writeChangeSummary ? { write_change_summary: writeChangeSummary } : {}),
             ...(call.parent ? { nested_in_codemode: true } : {}),
           },
@@ -1322,9 +1400,61 @@ export function agentMonitorHooks(
         }
 
         if (!verdict.flagged) return;
-        const handedOver =
-          metadata.monitor?.assignmentId === assignmentId && metadata.monitor.handedOver;
-        if (!handedOver && !(await monitor.fallbackSelection())) return;
+
+        // Stage 2: Second opinion on the fallback model with the warm prompt-cache prefix.
+        const prefix = await buildSecondOpinionPrefix(
+          services.harness,
+          api.conversationId,
+          { kind: "toolCall", callId: excludeCallId },
+          ctx,
+        );
+        if (!prefix) {
+          services.onError?.(
+            new Error(
+              `Second opinion skipped for tool call ${call.name}: unable to build prompt prefix`,
+            ),
+          );
+          return;
+        }
+
+        const proposal: SecondOpinionProposal = {
+          proposalType: "tool_call",
+          category: verdict.category as MonitorCategory,
+          score: verdict.score,
+          scores: verdict.scores,
+          toolName: call.name,
+          args: compactArgs,
+          ...(call.parent ? { nestedInCodemode: true } : {}),
+          ...(writeChangeSummary ? { writeChangeSummary } : {}),
+          ...(targetWorker ? { targetWorker } : {}),
+        };
+        const reviewMessage = buildSecondOpinionUserMessage(proposal, api.now());
+        let secondOpinionReason: string | undefined;
+        try {
+          const opinion = await runSecondOpinion(
+            monitor.secondOpinion,
+            {
+              prefixMessages: prefix.prefixMessages,
+              reviewMessage,
+              fallback,
+              thinkingLevel: inheritedMonitorEffort(agent, fallback),
+              sessionId: prefix.sessionId,
+              cwd: agent.cwd,
+              proposal,
+            },
+            {
+              models: api.models,
+              antigravityEnabled: monitor.antigravityEnabled,
+            },
+            ctx.abortSignal,
+          );
+          if (opinion.verdict === "allow") return;
+          secondOpinionReason = opinion.reason;
+        } catch (error) {
+          if (ctx.abortSignal?.aborted) throw error;
+          services.onError?.(error);
+          return;
+        }
 
         const flag: WorkerMonitorPendingFlag = {
           taskId: api.taskId,
@@ -1337,6 +1467,7 @@ export function agentMonitorHooks(
           score: verdict.score,
           scores: verdict.scores,
           model: verdict.model,
+          ...(secondOpinionReason ? { reason: secondOpinionReason } : {}),
         };
 
         await services.harness.commit(async (tx) => {
@@ -1387,6 +1518,7 @@ export function agentMonitorHooks(
         const metadata = await services.harness.snapshot(WorkerDoc, api.conversationId, ctx);
         const assignmentId = metadata?.completion?.owner;
         if (!assignmentId || (!metadata?.isSubagent && !metadata?.isCron)) return;
+        if (metadata.monitor?.assignmentId === assignmentId && metadata.monitor.handedOver) return;
 
         const deterministic = isHardProviderBlockError(answer.errorMessage, answer.rawStopReason);
         if (!deterministic) {

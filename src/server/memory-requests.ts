@@ -95,7 +95,10 @@ export function fitMemoryRecall(text: string, fits: (text: string) => boolean): 
   return text;
 }
 
-function workerMessages(messages: readonly Message[], packet: WorkerMemoryPacket): Message[] {
+export function workerMessages(
+  messages: readonly Message[],
+  packet: WorkerMemoryPacket,
+): Message[] {
   const background: Message = {
     role: "user",
     content: [
@@ -105,7 +108,7 @@ function workerMessages(messages: readonly Message[], packet: WorkerMemoryPacket
       },
       { type: "text", text: "\n</main-memory-background>" },
     ],
-    timestamp: packet.prefix!.timestamp,
+    timestamp: packet.prefix?.timestamp ?? 0,
   };
   // Leave native system/tool changes after the measurement they extend.
   const projected = messages.filter((message) => !isMainMemoryView(message));

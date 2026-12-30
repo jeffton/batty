@@ -259,6 +259,7 @@ export class Runtime {
         return model && getSupportedThinkingLevels(model);
       },
       agentMonitor: {
+        antigravityEnabled: () => config.antigravityEnabled !== false,
         isEnabled: () => {
           const id = config.monitoringFallbackModel;
           return (

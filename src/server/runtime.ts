@@ -28,7 +28,6 @@ import { createExternalEngine } from "./external-engine";
 import { ANTIGRAVITY, AntigravityModels } from "./external-models";
 import {
   antigravityEffort,
-  antigravityThinkingLevel,
   isAntigravityModel,
   presentedThinkingLevel,
 } from "./antigravity-effort";
@@ -242,6 +241,7 @@ export class Runtime {
       undefined,
       () => config.antigravityEnabled !== false,
     );
+    const physicalModels = { getModel: models.getPhysicalModel.bind(models) };
     const orchestration = createOrchestration(config, networkAvailable, {
       workerMetadata: (id) => historyIndex.workerMetadata(id),
       resolvePresentation: resolveAttachments,
@@ -259,8 +259,19 @@ export class Runtime {
         return model && getSupportedThinkingLevels(model);
       },
       agentMonitor: {
-        isEnabled: () => config.monitoringEnabled === true,
-        fallbackSelection: () => {
+        isEnabled: () => {
+          const id = config.monitoringFallbackModel;
+          return (
+            config.monitoringEnabled === true &&
+            Boolean(
+              id &&
+              (isAntigravityModel(id)
+                ? config.antigravityEnabled !== false
+                : getMemoryModel(physicalModels, id)),
+            )
+          );
+        },
+        fallbackSelection: async () => {
           const fallbackId = config.monitoringFallbackModel;
           if (!fallbackId) return undefined;
           const slash = fallbackId.indexOf("/");
@@ -270,24 +281,19 @@ export class Runtime {
           if (!modelId) return undefined;
           if (provider === ANTIGRAVITY) {
             if (config.antigravityEnabled === false) return undefined;
-            const effort = antigravityEffort(config.monitoringFallbackReasoning);
-            const option = antigravityModels.option(fallbackId);
+            const option = await antigravityModels.find(fallbackId);
+            if (!option) return undefined;
             return {
               model: { provider, modelId },
-              thinkingLevel: antigravityThinkingLevel(effort),
-              label: option?.label.split(" · ", 1)[0] ?? modelId,
+              thinkingLevels: option.thinkingLevels,
+              label: option.label.split(" · ", 1)[0] ?? modelId,
             };
           }
           const physical = models.getPhysicalModel(provider, modelId);
           if (!physical) return undefined;
-          const preference = config.monitoringFallbackReasoning ?? "medium";
-          const thinkingLevel = clampMemoryThinkingLevel(
-            physical,
-            preference,
-          ) as ModelThinkingLevel;
           return {
             model: { provider, modelId },
-            thinkingLevel,
+            thinkingLevels: physical.reasoning ? getSupportedThinkingLevels(physical) : [],
             label: physical.name,
           };
         },
@@ -494,19 +500,6 @@ export class Runtime {
     const model = getMemoryModel(
       { getModel: this.models.getPhysicalModel.bind(this.models) },
       this.config.memoryFallbackModel,
-    );
-    return model ? clampMemoryThinkingLevel(model, preference) : preference;
-  }
-
-  configuredMonitoringFallbackEffort() {
-    if (!this.config.monitoringFallbackModel) return undefined;
-    if (isAntigravityModel(this.config.monitoringFallbackModel)) {
-      return antigravityEffort(this.config.monitoringFallbackReasoning);
-    }
-    const preference = this.config.monitoringFallbackReasoning ?? "medium";
-    const model = getMemoryModel(
-      { getModel: this.models.getPhysicalModel.bind(this.models) },
-      this.config.monitoringFallbackModel,
     );
     return model ? clampMemoryThinkingLevel(model, preference) : preference;
   }

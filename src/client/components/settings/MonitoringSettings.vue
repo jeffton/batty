@@ -72,18 +72,17 @@ async function toggle(event: Event): Promise<void> {
 
     <SettingsModelSelector
       title="Fallback model"
-      button-label="Choose monitoring fallback model and effort"
+      button-label="Choose monitoring fallback model"
       popover-id="settings-monitoring-fallback-model-popover"
       anchor-name="--settings-monitoring-fallback-model-anchor"
       :open="props.open"
       :model-id="store.settings.monitoringFallbackModel"
-      :thinking-level="store.settings.monitoringFallbackReasoning"
-      default-antigravity-effort="medium"
+      model-only
       empty-label="None"
       unavailable-antigravity-message="Antigravity is disabled. Choose a different fallback model or enable it in Auth."
       exclude-virtual
       clearable
-      :save="(id, level) => store.setMonitoringFallbackModel(id, level)"
+      :save="(id) => store.setMonitoringFallbackModel(id)"
     />
   </section>
 </template>

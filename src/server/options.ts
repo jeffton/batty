@@ -43,7 +43,6 @@ export interface StoredAppOptions {
   memoryLanguage?: string;
   monitoringEnabled?: boolean;
   monitoringFallbackModel?: string;
-  monitoringFallbackReasoning?: string;
   authSecret?: string;
   workspacesRoots?: string[];
   webPushSubject?: string;
@@ -77,7 +76,6 @@ export interface AppOptions {
   memoryLanguage: string;
   monitoringEnabled: boolean;
   monitoringFallbackModel?: string;
-  monitoringFallbackReasoning?: string;
   authSecret: string;
   workspacesRoots: string[];
   webPushSubject: string;
@@ -268,11 +266,6 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
     memoryLanguage: options?.memoryLanguage ?? "English",
     monitoringEnabled: options?.monitoringEnabled === true,
     monitoringFallbackModel,
-    monitoringFallbackReasoning: normalizeStoredModelEffort(
-      monitoringFallbackModel,
-      options?.monitoringFallbackReasoning,
-      "monitoringFallbackReasoning in options.json",
-    ),
     defaultThinkingLevel:
       options?.defaultProvider === ANTIGRAVITY
         ? packAntigravityEffort(antigravityEffort(options.defaultThinkingLevel))
@@ -429,23 +422,8 @@ export function setMonitoringEnabled(projectRoot: string, monitoringEnabled: boo
   return updateAppOptions(projectRoot, (options) => ({ ...options, monitoringEnabled }));
 }
 
-export function setMonitoringFallbackModel(
-  projectRoot: string,
-  monitoringFallbackModel?: string,
-  monitoringFallbackReasoning?: string,
-) {
-  return updateAppOptions(projectRoot, (options) => ({
-    ...options,
-    monitoringFallbackModel,
-    monitoringFallbackReasoning: !monitoringFallbackModel
-      ? undefined
-      : isAntigravityModel(monitoringFallbackModel)
-        ? packAntigravityEffort(monitoringFallbackReasoning)
-        : normalizeThinkingLevel(
-            monitoringFallbackReasoning,
-            "monitoringFallbackReasoning in options.json",
-          ),
-  }));
+export function setMonitoringFallbackModel(projectRoot: string, monitoringFallbackModel?: string) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, monitoringFallbackModel }));
 }
 
 export function setMemoryModel(projectRoot: string, memoryModel: string, memoryReasoning?: string) {

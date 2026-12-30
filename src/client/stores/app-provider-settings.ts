@@ -97,12 +97,8 @@ export const providerSettingsActions = {
     this.settings = await setMonitoringEnabledRequest(enabled);
   },
 
-  async setMonitoringFallbackModel(
-    this: AppActionContext,
-    modelId: string | null,
-    thinkingLevel?: string,
-  ): Promise<void> {
-    this.settings = await setMonitoringFallbackModelRequest(modelId, thinkingLevel);
+  async setMonitoringFallbackModel(this: AppActionContext, modelId: string | null): Promise<void> {
+    this.settings = await setMonitoringFallbackModelRequest(modelId);
   },
 
   async setDefaultModel(

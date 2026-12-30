@@ -41,7 +41,6 @@ export interface AppConfig {
   memoryLanguage: string;
   monitoringEnabled?: boolean;
   monitoringFallbackModel?: string;
-  monitoringFallbackReasoning?: string;
   defaultThinkingLevel?: string;
   baseUrl: AppBasePath;
   cookieName: string;
@@ -159,7 +158,6 @@ export async function loadConfig(battyDir: string): Promise<AppConfig> {
     memoryLanguage: options.memoryLanguage,
     monitoringEnabled: options.monitoringEnabled,
     monitoringFallbackModel: options.monitoringFallbackModel,
-    monitoringFallbackReasoning: options.monitoringFallbackReasoning,
     defaultThinkingLevel: options.defaultThinkingLevel,
     baseUrl: options.baseUrl,
     cookieName: "batty2-auth",

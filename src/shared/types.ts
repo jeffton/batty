@@ -530,7 +530,6 @@ export interface AppSettingsStatus {
   memoryReasoning: string;
   monitoringEnabled?: boolean;
   monitoringFallbackModel?: string;
-  monitoringFallbackReasoning?: string;
   typesafeKeyConfigured?: boolean;
   braveSearchConfigured: boolean;
   antigravityEnabled: boolean;

@@ -154,13 +154,13 @@ export type WorkerMonitorState = {
 
 export type AgentMonitorFallback = {
   model: ModelRef;
-  thinkingLevel?: ModelThinkingLevel;
+  thinkingLevels: readonly string[];
   label: string;
 };
 
 export interface AgentMonitorConfig {
   isEnabled(): boolean;
-  fallbackSelection(): AgentMonitorFallback | undefined;
+  fallbackSelection(): Promise<AgentMonitorFallback | undefined>;
   threshold?(): number;
   hasApiKey?(): boolean;
   evaluate?: typeof import("./agent-monitor-jev.js").evaluateWithJev;

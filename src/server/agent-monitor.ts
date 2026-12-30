@@ -20,7 +20,14 @@ import {
   type TaskId,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { AssistantMessage, Message, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
+import type {
+  AssistantMessage,
+  Message,
+  ModelThinkingLevel,
+  ToolCall,
+  ToolResultMessage,
+} from "@earendil-works/pi-ai";
+import { inheritedMonitorEffort } from "./agent-monitor-effort";
 import type { MonitorCategory, MonitorEventData, MonitorEventKind } from "@/shared/types";
 import {
   DEFAULT_MONITOR_THRESHOLD,
@@ -38,6 +45,7 @@ import {
   OrchestrationDoc,
   WorkerDoc,
   type AgentMonitorConfig,
+  type AgentMonitorFallback,
   type OrchestrationServices,
   type WorkerMonitorPendingFlag,
 } from "./orchestration-state";
@@ -541,10 +549,6 @@ function summarizeAssignmentContext(
   };
 }
 
-function monitorConfigActive(monitor: AgentMonitorConfig | undefined): boolean {
-  return Boolean(monitor && monitor.isEnabled() && monitor.fallbackSelection());
-}
-
 async function runEvaluation(
   monitor: AgentMonitorConfig,
   state: MonitorProposalState,
@@ -576,12 +580,13 @@ function monitorEntryText(data: MonitorEventData): string {
 
 function isSameModelAndEffort(
   agent: { model?: { provider: string; modelId: string } | null; thinkingLevel?: string },
-  fallback: NonNullable<ReturnType<AgentMonitorConfig["fallbackSelection"]>>,
+  fallback: AgentMonitorFallback,
+  thinkingLevel: ModelThinkingLevel | null,
 ): boolean {
   return (
     agent.model?.provider === fallback.model.provider &&
     agent.model?.modelId === fallback.model.modelId &&
-    (fallback.thinkingLevel === undefined || agent.thinkingLevel === fallback.thinkingLevel)
+    (thinkingLevel === null || agent.thinkingLevel === thinkingLevel)
   );
 }
 
@@ -614,17 +619,12 @@ function codemodeExecutedGatedNestedCall(resultEntry: EntryRecord | undefined): 
 
 export async function handleProviderBlockInDelivery(
   tx: Tx,
-  services: OrchestrationServices,
+  fallback: AgentMonitorFallback,
   childId: ConversationId,
   assignmentId: TaskId<string>,
   errorDetail: string | undefined,
   now: number,
 ): Promise<boolean> {
-  const monitor = services.agentMonitor;
-  if (!monitorConfigActive(monitor)) return false;
-  const fallback = monitor!.fallbackSelection();
-  if (!fallback) return false;
-
   const metadata = await tx.doc(WorkerDoc, childId);
   if (metadata.monitor?.assignmentId === assignmentId && metadata.monitor.handedOver) {
     return false;
@@ -640,7 +640,8 @@ export async function handleProviderBlockInDelivery(
   if (!isHardProviderBlockError(rawDetail, errorMessage?.rawStopReason)) return false;
 
   const agent = await tx.doc(AgentDoc, childId);
-  if (isSameModelAndEffort(agent, fallback)) return false;
+  const thinkingLevel = inheritedMonitorEffort(agent, fallback);
+  if (isSameModelAndEffort(agent, fallback, thinkingLevel)) return false;
 
   const fromModel = agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined;
   const originalModel = agent.model ? { ...agent.model } : null;
@@ -648,7 +649,7 @@ export async function handleProviderBlockInDelivery(
 
   await configure(tx, childId, {
     model: fallback.model,
-    ...(fallback.thinkingLevel !== undefined ? { thinkingLevel: fallback.thinkingLevel } : {}),
+    thinkingLevel,
   });
 
   metadata.monitor = {
@@ -696,6 +697,7 @@ export interface ReplyMonitorEvaluation {
   verdict: MonitorDecision;
   replyText: string;
   effectiveDeterministic?: string;
+  fallback?: AgentMonitorFallback;
 }
 
 export async function evaluateReplyMonitor(
@@ -707,7 +709,7 @@ export async function evaluateReplyMonitor(
   deterministicBlock?: string,
 ): Promise<ReplyMonitorEvaluation | undefined> {
   const monitor = services.agentMonitor;
-  if (!monitorConfigActive(monitor)) return undefined;
+  if (!monitor?.isEnabled()) return undefined;
 
   const live = await services.harness.snapshot(LiveDoc, conversationId, ctx);
   const answerEntryId = live?.run?.yield?.answer;
@@ -759,7 +761,7 @@ export async function evaluateReplyMonitor(
       model: "deterministic",
     };
   } else {
-    if (answerMessage.stopReason !== "stop" || !hasJevCredentials(monitor!)) return undefined;
+    if (answerMessage.stopReason !== "stop" || !hasJevCredentials(monitor)) return undefined;
     const hasContent =
       Boolean(replyText) ||
       Boolean(answerMessage.battyPresentation?.sentFiles?.length) ||
@@ -788,7 +790,7 @@ export async function evaluateReplyMonitor(
       },
     };
     try {
-      verdict = await runEvaluation(monitor!, state, signal);
+      verdict = await runEvaluation(monitor, state, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
       services.onError?.(error);
@@ -796,7 +798,14 @@ export async function evaluateReplyMonitor(
     }
   }
 
-  return { answerEntryId, verdict, replyText, effectiveDeterministic };
+  let fallback: AgentMonitorFallback | undefined;
+  const handedOver =
+    metadataSnapshot.monitor?.assignmentId === assignmentId && metadataSnapshot.monitor.handedOver;
+  if (verdict.flagged && !handedOver) {
+    fallback = await monitor.fallbackSelection();
+    if (!fallback) return undefined;
+  }
+  return { answerEntryId, verdict, replyText, effectiveDeterministic, fallback };
 }
 
 export async function applyReplyMonitorDecision(
@@ -811,7 +820,7 @@ export async function applyReplyMonitorDecision(
   const monitor = services.agentMonitor;
   if (!monitor) return;
 
-  const { answerEntryId, verdict, replyText, effectiveDeterministic } = evaluation;
+  const { answerEntryId, verdict, replyText, effectiveDeterministic, fallback } = evaluation;
   const metadata = await tx.doc(WorkerDoc, conversationId);
   if (metadata.completion?.owner !== assignmentId) return;
 
@@ -834,16 +843,19 @@ export async function applyReplyMonitorDecision(
 
   const agent = await tx.doc(AgentDoc, conversationId);
   const fromModel = agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined;
-  const fallback = monitor.fallbackSelection();
-  const alreadyHandedOver = Boolean(existingMonitor?.handedOver);
+  const thinkingLevel = fallback ? inheritedMonitorEffort(agent, fallback) : null;
 
   let outcome: "handed_over" | "failed" = "failed";
-  if (!alreadyHandedOver && fallback && !isSameModelAndEffort(agent, fallback)) {
+  if (
+    !existingMonitor?.handedOver &&
+    fallback &&
+    !isSameModelAndEffort(agent, fallback, thinkingLevel)
+  ) {
     const originalModel = agent.model ? { ...agent.model } : null;
     const originalThinkingLevel = agent.thinkingLevel;
     await configure(tx, conversationId, {
       model: fallback.model,
-      ...(fallback.thinkingLevel !== undefined ? { thinkingLevel: fallback.thinkingLevel } : {}),
+      thinkingLevel,
     });
     metadata.monitor = {
       assignmentId,
@@ -918,6 +930,7 @@ export function createMonitorTasks(services: OrchestrationServices) {
       handle: async (task, runtime, ctx) => {
         const { assistant, results, assignmentId } = task.input;
         const monitor = services.agentMonitor;
+        const fallback = monitor?.isEnabled() ? await monitor.fallbackSelection() : undefined;
         let terminate = false;
         await runtime.commit(async (tx) => {
           const metadata = await tx.doc(WorkerDoc, runtime.conversationId);
@@ -1003,18 +1016,19 @@ export function createMonitorTasks(services: OrchestrationServices) {
           const fromModel = agent.model
             ? `${agent.model.provider}/${agent.model.modelId}`
             : undefined;
-          const fallback = monitor?.fallbackSelection();
-          const alreadyHandedOver = Boolean(existingMonitor?.handedOver);
+          const thinkingLevel = fallback ? inheritedMonitorEffort(agent, fallback) : null;
 
           let outcome: "handed_over" | "failed" = "failed";
-          if (!alreadyHandedOver && fallback && !isSameModelAndEffort(agent, fallback)) {
+          if (
+            !existingMonitor?.handedOver &&
+            fallback &&
+            !isSameModelAndEffort(agent, fallback, thinkingLevel)
+          ) {
             const originalModel = agent.model ? { ...agent.model } : null;
             const originalThinkingLevel = agent.thinkingLevel;
             await configure(tx, runtime.conversationId, {
               model: fallback.model,
-              ...(fallback.thinkingLevel !== undefined
-                ? { thinkingLevel: fallback.thinkingLevel }
-                : {}),
+              thinkingLevel,
             });
             metadata.monitor = {
               assignmentId,
@@ -1164,7 +1178,7 @@ export function agentMonitorHooks(
         if (!isGatedToolCall(call.name, call.arguments)) return;
 
         const monitor = services.agentMonitor;
-        if (!monitorConfigActive(monitor) || !hasJevCredentials(monitor!)) return;
+        if (!monitor?.isEnabled() || !hasJevCredentials(monitor)) return;
 
         const { rootEntry, tailEntries } = await loadAssignmentContext(
           services,
@@ -1216,7 +1230,7 @@ export function agentMonitorHooks(
 
         let verdict: MonitorDecision;
         try {
-          verdict = await runEvaluation(monitor!, state, ctx.abortSignal);
+          verdict = await runEvaluation(monitor, state, ctx.abortSignal);
         } catch (error) {
           if (ctx.abortSignal?.aborted) throw error;
           services.onError?.(error);
@@ -1224,6 +1238,9 @@ export function agentMonitorHooks(
         }
 
         if (!verdict.flagged) return;
+        const handedOver =
+          metadata.monitor?.assignmentId === assignmentId && metadata.monitor.handedOver;
+        if (!handedOver && !(await monitor.fallbackSelection())) return;
 
         const flag: WorkerMonitorPendingFlag = {
           taskId: api.taskId,
@@ -1281,7 +1298,7 @@ export function agentMonitorHooks(
       onYield: async (answer: PresentedAssistant, api, ctx) => {
         if (api.conversationId === services.main.id) return;
         const monitor = services.agentMonitor;
-        if (!monitorConfigActive(monitor)) return;
+        if (!monitor?.isEnabled()) return;
 
         const metadata = await services.harness.snapshot(WorkerDoc, api.conversationId, ctx);
         const assignmentId = metadata?.completion?.owner;
@@ -1289,7 +1306,7 @@ export function agentMonitorHooks(
 
         const deterministic = isHardProviderBlockError(answer.errorMessage, answer.rawStopReason);
         if (!deterministic) {
-          if (answer.stopReason !== "stop" || !hasJevCredentials(monitor!)) return;
+          if (answer.stopReason !== "stop" || !hasJevCredentials(monitor)) return;
           const hasContent =
             answer.content.some((part) => part.type === "text" && part.text.trim()) ||
             Boolean(answer.battyPresentation?.sentFiles?.length) ||

@@ -147,7 +147,6 @@ function settingsStatus(authenticated = true) {
           memoryFallbackReasoning: runtime.configuredMemoryFallbackEffort(),
           monitoringEnabled: config.monitoringEnabled,
           monitoringFallbackModel: config.monitoringFallbackModel,
-          monitoringFallbackReasoning: runtime.configuredMonitoringFallbackEffort(),
           typesafeKeyConfigured: Boolean(process.env.TYPESAFE_API_KEY?.trim()),
         }
       : {}),

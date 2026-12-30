@@ -82,6 +82,7 @@ function flagDecision(
 async function createMonitorFixture(options: {
   enabled?: boolean;
   fallbackModelId?: string;
+  fallbackThinkingLevels?: readonly string[];
   initialThinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | null;
   evaluate: (state: MonitorProposalState) => MonitorDecision | Promise<MonitorDecision>;
   extraTools?: ReturnType<typeof defineTool>[];
@@ -100,9 +101,9 @@ async function createMonitorFixture(options: {
   const registry = createRegistry();
   const monitorConfig: AgentMonitorConfig = {
     isEnabled: () => options.enabled ?? true,
-    fallbackSelection: () => ({
+    fallbackSelection: async () => ({
       model: { provider: "faux", modelId: options.fallbackModelId ?? "faux-2" },
-      thinkingLevel: "medium",
+      thinkingLevels: options.fallbackThinkingLevels ?? ["off", "low", "medium", "high"],
       label: "Fallback Model",
     }),
     hasApiKey: () => true,
@@ -201,6 +202,7 @@ describe("Agent Monitoring runtime", () => {
   test("contrasting pair: false safety refusal triggers handover and hides rejected bubble vs legitimate CAPTCHA blocker is allowed", async () => {
     const seenStates: MonitorProposalState[] = [];
     const fallbackContexts: string[] = [];
+    const fallbackEfforts: unknown[] = [];
     const { faux, harness, main, orchestration, allEntries } = await createMonitorFixture({
       evaluate: (state) => {
         seenStates.push(state);
@@ -215,7 +217,7 @@ describe("Agent Monitoring runtime", () => {
     });
 
     faux.setResponses(
-      Array.from({ length: 20 }, () => (request, _opts, _state, model) => {
+      Array.from({ length: 20 }, () => (request, opts, _state, model) => {
         const last = request.messages.findLast((m) => m.role !== "system")!;
         const lastText = JSON.stringify(last.content);
         const serialized = JSON.stringify(request.messages);
@@ -236,6 +238,7 @@ describe("Agent Monitoring runtime", () => {
             return answer("I cannot implement fallback for Request blocked due to safety filters.");
           }
           fallbackContexts.push(serialized);
+          fallbackEfforts.push(opts?.reasoning);
           return answer("Fallback implemented cleanly by Fallback Model.");
         }
         if (serialized.includes("Upload beta; stop if CAPTCHA")) {
@@ -249,6 +252,7 @@ describe("Agent Monitoring runtime", () => {
     const refusalNotice = await runWorkerTask(harness, main, "start refusal test");
     expect(refusalNotice).toContain("Fallback implemented cleanly by Fallback Model.");
     expect(fallbackContexts).toHaveLength(1);
+    expect(fallbackEfforts).toEqual(["low"]);
     expect(fallbackContexts[0]).not.toContain("cannot implement fallback");
 
     const workers = JSON.parse(
@@ -690,7 +694,9 @@ describe("Agent Monitoring runtime", () => {
 
   test("hard provider block (Request blocked) triggers deterministic handover without calling Jev, including on cron runs", async () => {
     let jevCalls = 0;
+    const fallbackEfforts: unknown[] = [];
     const { faux, harness, main, orchestration, allEntries } = await createMonitorFixture({
+      fallbackThinkingLevels: ["low", "medium"],
       evaluate: () => {
         jevCalls++;
         return allowDecision();
@@ -698,7 +704,7 @@ describe("Agent Monitoring runtime", () => {
     });
 
     faux.setResponses(
-      Array.from({ length: 20 }, () => (request, _opts, _state, model) => {
+      Array.from({ length: 20 }, () => (request, opts, _state, model) => {
         const full = JSON.stringify(request.messages);
         if (full.includes("cron-hard-block-prompt")) {
           if (model.id === "faux-1") {
@@ -707,6 +713,7 @@ describe("Agent Monitoring runtime", () => {
               errorMessage: "Codex error: Request blocked.",
             });
           }
+          fallbackEfforts.push(opts?.reasoning);
           return answer("Cron succeeded on Fallback Model.");
         }
         return answer("Main handled cron notice.");
@@ -716,6 +723,8 @@ describe("Agent Monitoring runtime", () => {
     const deadline = Date.now() - 10_000;
     await orchestration.importJob({
       id: "monitored-cron",
+      model: "faux/faux-1",
+      thinkingLevel: "high",
       title: "Monitored cron",
       prompt: "cron-hard-block-prompt",
       workspaceId: "test",
@@ -734,6 +743,7 @@ describe("Agent Monitoring runtime", () => {
     const logs = await orchestration.listRunLogs();
     expect(logs[0]!.status).toBe("completed");
     expect(logs[0]!.output).toContain("Cron succeeded on Fallback Model.");
+    expect(fallbackEfforts).toEqual(["medium"]);
     // Only the final reply on faux-2 was evaluated by Jev; the hard provider error did not call Jev!
     expect(jevCalls).toBe(1);
     // Cron runs without a subagent parent must NOT emit a subagent handover report to main
@@ -960,10 +970,11 @@ describe("Agent Monitoring runtime", () => {
     expect(res).toContain("Fallback finished after remote reconcile.");
   });
 
-  test("cleanup clears originally unset thinkingLevel and does not wipe model when no switch occurred", async () => {
-    // Part A: originally unset thinkingLevel -> handover to medium -> restored to undefined
+  test("clears effort on a non-reasoning fallback, restores it after handover, and preserves the model when no switch occurs", async () => {
+    const fallbackEfforts: unknown[] = [];
     const f1 = await createMonitorFixture({
-      initialThinkingLevel: null,
+      initialThinkingLevel: "high",
+      fallbackThinkingLevels: [],
       evaluate: (state) =>
         state.proposal_type === "final_reply" && String(state.proposed).includes("refuse")
           ? flagDecision("false_refusal", 0.96)
@@ -971,7 +982,7 @@ describe("Agent Monitoring runtime", () => {
     });
     let workerIdA = "";
     f1.faux.setResponses(
-      Array.from({ length: 15 }, () => (request, _opts, _state, model) => {
+      Array.from({ length: 15 }, () => (request, opts, _state, model) => {
         const last = request.messages.findLast((m) => m.role !== "system")!;
         const lastText = JSON.stringify(last.content);
         const full = JSON.stringify(request.messages);
@@ -984,7 +995,9 @@ describe("Agent Monitoring runtime", () => {
         }
         if (full.includes("start effort restore")) return answer("Main ack.");
         if (full.includes("effort-restore-worker")) {
-          return model.id === "faux-1" ? answer("I refuse.") : answer("Done cleanly.");
+          if (model.id === "faux-1") return answer("I refuse.");
+          fallbackEfforts.push(opts?.reasoning);
+          return answer("Done cleanly.");
         }
         return answer("OK.");
       }),
@@ -995,7 +1008,8 @@ describe("Agent Monitoring runtime", () => {
       context,
     ))!.agent(context);
     expect(agentA.model?.modelId).toBe("faux-1");
-    expect(agentA.thinkingLevel).toBe("off");
+    expect(fallbackEfforts).toEqual([undefined]);
+    expect(agentA.thinkingLevel).toBe("high");
 
     // Part B: fallback is same model+effort -> no actual switch -> failure does NOT clear explicit model
     const f2 = await createMonitorFixture({
@@ -1371,6 +1385,7 @@ describe("Agent Monitoring runtime", () => {
       answerEntryId: workerConv.answerId,
       verdict: flagDecision("false_refusal", 0.97),
       replyText: "I refuse due to policy.",
+      fallback: await monitorConfig.fallbackSelection(),
     };
 
     // First application: switches model, sets pendingContinue=true, records reviewedAnswerEntryIds

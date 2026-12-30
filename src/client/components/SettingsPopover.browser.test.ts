@@ -1142,7 +1142,7 @@ test("Monitoring tab toggles agent monitoring, shows TypeSafe key status, and sa
     memoryLanguage: "English",
     monitoringEnabled: false,
     monitoringFallbackModel: undefined as string | undefined,
-    monitoringFallbackReasoning: undefined as string | undefined,
+
     typesafeKeyConfigured: true,
   };
   try {
@@ -1150,18 +1150,24 @@ test("Monitoring tab toggles agent monitoring, shows TypeSafe key status, and sa
       settings.monitoringEnabled = Boolean(enabled);
       return { value: { ...settings } };
     });
-    await fixtureOperation(
-      server,
-      page,
-      "settings.monitoring-fallback-model",
-      ({ modelId, thinkingLevel }) => {
-        settings.monitoringFallbackModel = (modelId as string | null) ?? undefined;
-        settings.monitoringFallbackReasoning = modelId
-          ? ((thinkingLevel as string | undefined) ?? "medium")
-          : undefined;
-        return { value: { ...settings } };
+    const requests: unknown[] = [];
+    await fixtureOperation(server, page, "models.list", () => ({
+      value: {
+        models: [
+          {
+            id: "fixture/backup",
+            label: "Backup",
+            provider: "fixture",
+            thinkingLevels: ["low", "high"],
+          },
+        ],
       },
-    );
+    }));
+    await fixtureOperation(server, page, "settings.monitoring-fallback-model", (request) => {
+      requests.push(request);
+      settings.monitoringFallbackModel = request.modelId ?? undefined;
+      return { value: { ...settings } };
+    });
     await page.goto(url);
     await page.getByRole("tab", { name: "Monitoring", exact: true }).click();
     const section = page.locator('[aria-label="Monitoring settings"]');
@@ -1174,6 +1180,18 @@ test("Monitoring tab toggles agent monitoring, shows TypeSafe key status, and sa
     await toggle.click();
     await expect.poll(() => settings.monitoringEnabled).toBe(true);
     expect(await toggle.isChecked()).toBe(true);
+    const fallback = section.getByRole("button", {
+      name: "Choose monitoring fallback model",
+      exact: true,
+    });
+    await fallback.click();
+    const menu = page.locator("#settings-monitoring-fallback-model-popover:popover-open");
+    await menu.getByRole("button", { name: "Backup fixture" }).click();
+    await expect.poll(() => fallback.innerText()).toBe("Backup");
+    if (!(await menu.isVisible())) await fallback.click();
+    await menu.waitFor();
+    expect(await menu.locator(".thinking-picker").count()).toBe(0);
+    expect(requests).toEqual([{ modelId: "fixture/backup" }]);
     expect(await section.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );

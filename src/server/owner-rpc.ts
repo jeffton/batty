@@ -288,14 +288,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     });
     return settingsStatus();
   });
-  async function fallbackModelSelection(
-    modelId: string | null,
-    thinkingLevel: string | undefined,
-    previousModel: string | undefined,
-    previousReasoning: string | undefined,
-    defaultEffort: string,
-  ): Promise<{ modelId?: string; thinkingLevel?: string }> {
-    if (modelId === null) return { modelId: undefined, thinkingLevel: undefined };
+  async function validateFallbackModel(modelId: string, thinkingLevel?: string) {
     if (typeof modelId !== "string") badInput("Model must be provider/modelId or null");
     if (thinkingLevel !== undefined && typeof thinkingLevel !== "string")
       badInput("Thinking level must be a string");
@@ -310,13 +303,27 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
       } catch (error) {
         badInput((error as Error).message);
       }
-      return { modelId, thinkingLevel };
+      return;
     }
     const model = runtime.models.getPhysicalModel(provider, modelId.slice(slash + 1));
     if (!model) badInput(`Fallback model unavailable: ${modelId}`);
-    const supported = getSupportedThinkingLevels(model).find((level) => level === thinkingLevel);
-    if (thinkingLevel !== undefined && supported === undefined)
+    if (
+      thinkingLevel !== undefined &&
+      !getSupportedThinkingLevels(model).some((level) => level === thinkingLevel)
+    )
       badInput(`Model ${modelId} does not offer effort ${thinkingLevel}`);
+    return model;
+  }
+  async function fallbackModelSelection(
+    modelId: string | null,
+    thinkingLevel: string | undefined,
+    previousModel: string | undefined,
+    previousReasoning: string | undefined,
+    defaultEffort: string,
+  ): Promise<{ modelId?: string; thinkingLevel?: string }> {
+    if (modelId === null) return {};
+    const model = await validateFallbackModel(modelId, thinkingLevel);
+    if (!model) return { modelId, thinkingLevel };
     const previous = isAntigravityModel(previousModel)
       ? antigravityEffort(previousReasoning)
       : previousReasoning;
@@ -324,7 +331,7 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
       level && DEFAULT_THINKING_LEVELS.includes(level as DefaultThinkingLevel) ? level : undefined;
     const inherited =
       validNative(previous) ?? validNative(defaultEffort) ?? DEFAULT_MEMORY_REASONING;
-    return { modelId, thinkingLevel: supported ?? clampMemoryThinkingLevel(model, inherited) };
+    return { modelId, thinkingLevel: thinkingLevel ?? clampMemoryThinkingLevel(model, inherited) };
   }
   add("settings.memory-fallback-model", async ({ modelId, thinkingLevel }) => {
     const selection = await fallbackModelSelection(
@@ -349,21 +356,10 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     config.monitoringEnabled = settings.monitoringEnabled;
     return settingsStatus();
   });
-  add("settings.monitoring-fallback-model", async ({ modelId, thinkingLevel }) => {
-    const selection = await fallbackModelSelection(
-      modelId,
-      thinkingLevel,
-      config.monitoringFallbackModel,
-      config.monitoringFallbackReasoning,
-      "medium",
-    );
-    const settings = await setMonitoringFallbackModel(
-      config.battyDir,
-      selection.modelId,
-      selection.thinkingLevel,
-    );
+  add("settings.monitoring-fallback-model", async ({ modelId }) => {
+    if (modelId !== null) await validateFallbackModel(modelId);
+    const settings = await setMonitoringFallbackModel(config.battyDir, modelId ?? undefined);
     config.monitoringFallbackModel = settings.monitoringFallbackModel;
-    config.monitoringFallbackReasoning = settings.monitoringFallbackReasoning;
     return settingsStatus();
   });
   add("settings.memory-language", async ({ language }) => {

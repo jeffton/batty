@@ -287,36 +287,26 @@ test("Memory fallback persists validated effort and can be cleared", async () =>
       settingsStatus: () => ({
         monitoringEnabled: config.monitoringEnabled,
         monitoringFallbackModel: config.monitoringFallbackModel,
-        monitoringFallbackReasoning: openedRuntime.configuredMonitoringFallbackEffort(),
       }),
     } as OwnerRpcServices);
     expect(
       (await monitorOwner("settings.monitoring-enabled", { enabled: true }, rpc)).value,
     ).toMatchObject({ monitoringEnabled: true });
     expect(
-      (
-        await monitorOwner(
-          "settings.monitoring-fallback-model",
-          { modelId: "faux/a", thinkingLevel: "medium" },
-          rpc,
-        )
-      ).value,
+      (await monitorOwner("settings.monitoring-fallback-model", { modelId: "faux/a" }, rpc)).value,
     ).toEqual({
       monitoringEnabled: true,
       monitoringFallbackModel: "faux/a",
-      monitoringFallbackReasoning: "medium",
     });
     expect(await loadConfig(directory)).toMatchObject({
       monitoringEnabled: true,
       monitoringFallbackModel: "faux/a",
-      monitoringFallbackReasoning: "medium",
     });
     expect(
       (await monitorOwner("settings.monitoring-fallback-model", { modelId: null }, rpc)).value,
     ).toEqual({
       monitoringEnabled: true,
       monitoringFallbackModel: undefined,
-      monitoringFallbackReasoning: undefined,
     });
     expect(await readStoredOptions(directory)).not.toHaveProperty("monitoringFallbackModel");
 

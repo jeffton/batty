@@ -368,6 +368,14 @@ export function createDeliveryTask(services: OrchestrationServices) {
             metadata.monitor.handoverReportSent = true;
           }, ctx);
         }
+        const monitor = services.agentMonitor;
+        const fallback =
+          settled.status === "unanswered" &&
+          settled.reason === "model_error" &&
+          !(latestWorker?.monitor?.assignmentId === task.id && latestWorker.monitor.handedOver) &&
+          monitor?.isEnabled()
+            ? await monitor.fallbackSelection()
+            : undefined;
         await runtime.commit(async (tx) => {
           const metadata = await tx.doc(WorkerDoc, task.input.childId);
           const live = await tx.doc(LiveDoc, task.input.childId);
@@ -405,11 +413,11 @@ export function createDeliveryTask(services: OrchestrationServices) {
               status: "running",
               checkpoint: { phase: "deliver", retryAt: runtime.now() + 1 },
             };
-          if (settled.status === "unanswered" && settled.reason === "model_error") {
+          if (fallback && settled.status === "unanswered" && settled.reason === "model_error") {
             const detail = typeof settled.detail === "string" ? settled.detail : undefined;
             const handedOver = await handleProviderBlockInDelivery(
               tx,
-              services,
+              fallback,
               task.input.childId,
               task.id,
               detail,

@@ -13,6 +13,7 @@ const props = defineProps<{
   open?: boolean;
   modelId?: string;
   thinkingLevel?: string;
+  modelOnly?: boolean;
   defaultAntigravityEffort?: string;
   fallbackModelName?: string;
   emptyLabel?: string;
@@ -56,7 +57,7 @@ const modelLabel = computed(() => {
 });
 const thinkingOptions = computed(() => {
   const model = selectedModel.value;
-  if (!model) return [];
+  if (!model || props.modelOnly) return [];
   if (model.provider !== "antigravity" && model.reasoning === false) return [];
   return resolveModelThinkingOptions(model);
 });
@@ -69,7 +70,7 @@ const currentThinkingLevel = computed(() => {
   return level && thinkingOptions.value.includes(level) ? level : "";
 });
 const effortLabel = computed(() => {
-  if (!resolvedModelId.value) return undefined;
+  if (!resolvedModelId.value || props.modelOnly) return undefined;
   if (currentThinkingLevel.value) return currentThinkingLevel.value;
   if (loadingModels.value && !selectedModel.value) return "Loading models…";
   return undefined;
@@ -109,6 +110,7 @@ async function runSave(modelId: string | null, thinkingLevel?: string): Promise<
 }
 
 async function selectModel(modelId: string): Promise<void> {
+  if (props.modelOnly) return runSave(modelId);
   const model = availableModels.value.find((candidate) => candidate.id === modelId);
   let thinkingLevel: string | undefined;
   if (model?.provider === "antigravity") {

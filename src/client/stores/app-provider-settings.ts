@@ -15,6 +15,7 @@ import {
   setMonitoringFallbackModel as setMonitoringFallbackModelRequest,
   setMemoryLanguage as setMemoryLanguageRequest,
   setProviderApiKey,
+  setTypesafeApiKey as setTypesafeApiKeyRequest,
   startProviderAuth,
 } from "@/client/lib/api";
 import type { SubscriptionProviderId } from "@/shared/provider-auth";
@@ -91,6 +92,10 @@ export const providerSettingsActions = {
     thinkingLevel?: string,
   ): Promise<void> {
     this.settings = await setMemoryFallbackModelRequest(modelId, thinkingLevel);
+  },
+
+  async setTypesafeApiKey(this: AppActionContext, apiKey: string | null): Promise<void> {
+    this.settings.typesafeKeyConfigured = (await setTypesafeApiKeyRequest(apiKey)).configured;
   },
 
   async setMonitoringEnabled(this: AppActionContext, enabled: boolean): Promise<void> {

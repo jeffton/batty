@@ -22,7 +22,8 @@ import {
 import type { TranscriptImages } from "./transcript-images";
 import type { WebPushService } from "./web-push";
 import type { PasskeyAuthService } from "./passkeys";
-import { readEnvironmentFile, updateEnvironmentFile } from "./config";
+import { environmentNames, readEnvironmentFile, updateEnvironmentFile } from "./config";
+import { hasTypesafeApiKey, validTypesafeApiKey } from "./agent-monitor-jev";
 import {
   DEFAULT_MEMORY_REASONING,
   DEFAULT_THINKING_LEVELS,
@@ -420,8 +421,14 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     if (value === undefined) throw new RpcError("NOT_FOUND", "Saved value not found");
     return { value };
   });
+  add("settings.typesafe-key", async ({ apiKey }) => {
+    if (apiKey !== null && (typeof apiKey !== "string" || !validTypesafeApiKey(apiKey.trim())))
+      badInput("Enter a valid TypeSafe API key.");
+    await updateEnvironmentFile(config.battyDir, "TYPESAFE_API_KEY", apiKey ?? undefined);
+    return { configured: hasTypesafeApiKey() };
+  });
   add("environment.list", async () => ({
-    names: Object.keys(await readEnvironmentFile(config.battyDir)).sort(),
+    names: environmentNames(await readEnvironmentFile(config.battyDir)),
   }));
   add("environment.set", async ({ name, value }) => ({
     names: await updateEnvironmentFile(config.battyDir, name, value),

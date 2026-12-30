@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { createOwnerRpcHandler } from "./owner-rpc";
+import { hasTypesafeApiKey } from "./agent-monitor-jev";
 import path from "node:path";
 import { createReadStream } from "node:fs";
 import fastify from "fastify";
@@ -147,7 +148,7 @@ function settingsStatus(authenticated = true) {
           memoryFallbackReasoning: runtime.configuredMemoryFallbackEffort(),
           monitoringEnabled: config.monitoringEnabled,
           monitoringFallbackModel: config.monitoringFallbackModel,
-          typesafeKeyConfigured: Boolean(process.env.TYPESAFE_API_KEY?.trim()),
+          typesafeKeyConfigured: hasTypesafeApiKey(),
         }
       : {}),
     memoryModel: config.memoryModel,

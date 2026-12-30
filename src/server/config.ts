@@ -61,20 +61,28 @@ export function environmentFilePath(battyDir: string): string {
 }
 
 export async function readEnvironmentFile(battyDir: string): Promise<Record<string, string>> {
+  let contents: string;
   try {
-    return JSON.parse(await fs.readFile(environmentFilePath(battyDir), "utf8")) as Record<
-      string,
-      string
-    >;
+    contents = await fs.readFile(environmentFilePath(battyDir), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return {};
-    }
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
+  }
+  try {
+    return JSON.parse(contents) as Record<string, string>;
+  } catch {
+    throw new Error("Cannot read environment variables: fix invalid JSON in environment.json.");
   }
 }
 
 const environmentWrites = new Map<string, Promise<void>>();
+const inheritedTypesafeKey = Boolean(process.env.TYPESAFE_API_KEY?.trim());
+
+export function environmentNames(environment: Record<string, string>): string[] {
+  return Object.keys(environment)
+    .filter((name) => name !== "TYPESAFE_API_KEY" || Boolean(environment[name]?.trim()))
+    .sort();
+}
 
 export function updateEnvironmentFile(
   battyDir: string,
@@ -84,11 +92,15 @@ export function updateEnvironmentFile(
   const previous = environmentWrites.get(battyDir) ?? Promise.resolve();
   const update = previous.then(async () => {
     const environment = await readEnvironmentFile(battyDir);
-    if (value === undefined && !Object.hasOwn(environment, name)) {
+    const isTypesafeKey = name === "TYPESAFE_API_KEY";
+    const next = isTypesafeKey ? value?.trim() || undefined : value;
+    if (next === undefined && !isTypesafeKey && !Object.hasOwn(environment, name)) {
       throw new Error("Environment variable not found");
     }
-    const updated = { ...environment, [name]: value };
-    if (value === undefined) delete updated[name];
+    const updated = { ...environment };
+    if (next !== undefined) updated[name] = next;
+    else if (isTypesafeKey && inheritedTypesafeKey) updated[name] = "";
+    else delete updated[name];
     const filePath = environmentFilePath(battyDir);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
@@ -100,9 +112,9 @@ export function updateEnvironmentFile(
     } finally {
       await fs.rm(temporaryPath, { force: true });
     }
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-    return Object.keys(updated).sort();
+    if (next === undefined) delete process.env[name];
+    else process.env[name] = next;
+    return environmentNames(updated);
   });
   const settled = update.then(
     () => {},
@@ -117,7 +129,8 @@ export function updateEnvironmentFile(
 
 export async function loadEnvironmentFile(battyDir: string): Promise<void> {
   for (const [key, value] of Object.entries(await readEnvironmentFile(battyDir))) {
-    process.env[key] = value;
+    if (key === "TYPESAFE_API_KEY" && !value.trim()) delete process.env[key];
+    else process.env[key] = value;
   }
 }
 

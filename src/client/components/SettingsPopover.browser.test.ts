@@ -1131,7 +1131,7 @@ test("copies saved keys and environment values through the real clipboard withou
   }
 });
 
-test("Monitoring tab toggles agent monitoring, shows TypeSafe key status, and saves fallback model", async () => {
+test("Monitoring tab toggles monitoring, manages the TypeSafe key, and saves the fallback model", async () => {
   const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
   const settings = {
     appearance: { ...DEFAULT_APPEARANCE },
@@ -1142,13 +1142,18 @@ test("Monitoring tab toggles agent monitoring, shows TypeSafe key status, and sa
     memoryLanguage: "English",
     monitoringEnabled: false,
     monitoringFallbackModel: undefined as string | undefined,
-
-    typesafeKeyConfigured: true,
+    typesafeKeyConfigured: false,
   };
   try {
     await fixtureOperation(server, page, "settings.monitoring-enabled", ({ enabled }) => {
       settings.monitoringEnabled = Boolean(enabled);
       return { value: { ...settings } };
+    });
+    const keyUpdates: (string | null)[] = [];
+    await fixtureOperation(server, page, "settings.typesafe-key", ({ apiKey }) => {
+      keyUpdates.push(apiKey);
+      settings.typesafeKeyConfigured = apiKey !== null;
+      return { value: { configured: settings.typesafeKeyConfigured } };
     });
     const requests: unknown[] = [];
     await fixtureOperation(server, page, "models.list", () => ({
@@ -1172,14 +1177,29 @@ test("Monitoring tab toggles agent monitoring, shows TypeSafe key status, and sa
     await page.getByRole("tab", { name: "Monitoring", exact: true }).click();
     const section = page.locator('[aria-label="Monitoring settings"]');
     await section.waitFor();
-    expect(await section.getByTestId("typesafe-key-status").innerText()).toContain(
-      "TYPESAFE_API_KEY",
-    );
+    const status = section.getByTestId("typesafe-key-status");
+    expect(await status.innerText()).toBe("No API key");
     const toggle = section.getByRole("switch", { name: "Agent monitoring" });
     expect(await toggle.isChecked()).toBe(false);
     await toggle.click();
     await expect.poll(() => settings.monitoringEnabled).toBe(true);
     expect(await toggle.isChecked()).toBe(true);
+    const keyInput = section.getByLabel("TypeSafe API key", { exact: true });
+    expect(await keyInput.getAttribute("type")).toBe("password");
+    await keyInput.fill("first-ui-sentinel");
+    await section.getByRole("button", { name: "Save key" }).click();
+    await expect.poll(() => status.innerText()).toBe("API key set");
+    expect(await keyInput.inputValue()).toBe("");
+    await keyInput.fill("second-ui-sentinel");
+    await section.getByRole("button", { name: "Replace key" }).click();
+    await expect.poll(() => keyUpdates.length).toBe(2);
+    expect(await keyInput.inputValue()).toBe("");
+    await section.getByRole("button", { name: "Remove TypeSafe API key", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Confirm: Remove TypeSafe API key", exact: true })
+      .click();
+    await expect.poll(() => status.innerText()).toBe("No API key");
+    expect(keyUpdates).toEqual(["first-ui-sentinel", "second-ui-sentinel", null]);
     const fallback = section.getByRole("button", {
       name: "Choose monitoring fallback model",
       exact: true,

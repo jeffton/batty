@@ -179,6 +179,10 @@ export function hasTypesafeApiKey(): boolean {
   return Boolean(process.env.TYPESAFE_API_KEY?.trim());
 }
 
+export function validTypesafeApiKey(key: string): boolean {
+  return /^[\x21-\x7e]+$/.test(key);
+}
+
 export async function evaluateWithJev(
   state: MonitorProposalState,
   options: EvaluateJevOptions = {},
@@ -187,6 +191,7 @@ export async function evaluateWithJev(
   if (!apiKey) {
     throw new Error("TYPESAFE_API_KEY is not configured");
   }
+  if (!validTypesafeApiKey(apiKey)) throw new Error("TYPESAFE_API_KEY is invalid");
   const threshold = options.threshold ?? DEFAULT_MONITOR_THRESHOLD;
   const timeout = AbortSignal.timeout(options.timeoutMs ?? JEV_REQUEST_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;

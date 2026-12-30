@@ -101,9 +101,7 @@ describe("Assistant settings", () => {
     await flushPromises();
 
     const section = wrapper.get('[aria-label="Monitoring settings"]');
-    expect(section.get('[data-testid="typesafe-key-status"]').text()).toContain(
-      "TYPESAFE_API_KEY set",
-    );
+    expect(section.get('[data-testid="typesafe-key-status"]').text()).toContain("API key set");
     const sw = section.get<HTMLInputElement>('input[role="switch"]');
     expect(sw.element.checked).toBe(false);
     await sw.setValue(true);
@@ -112,9 +110,7 @@ describe("Assistant settings", () => {
 
     store.settings.typesafeKeyConfigured = false;
     await flushPromises();
-    expect(section.get('[data-testid="typesafe-key-status"]').text()).toContain(
-      "TYPESAFE_API_KEY missing",
-    );
+    expect(section.get('[data-testid="typesafe-key-status"]').text()).toContain("No API key");
     expect(section.get('[data-testid="monitoring-status"]').text()).toContain(
       "Provider blocks only",
     );

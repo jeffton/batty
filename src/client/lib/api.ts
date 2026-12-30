@@ -311,6 +311,9 @@ export function setMemoryModel(modelId: string, thinkingLevel?: string) {
 export function setMemoryFallbackModel(modelId: string | null, thinkingLevel?: string) {
   return value("settings.memory-fallback-model", { modelId, thinkingLevel });
 }
+export function setTypesafeApiKey(apiKey: string | null) {
+  return value("settings.typesafe-key", { apiKey });
+}
 export function setMonitoringEnabled(enabled: boolean) {
   return value("settings.monitoring-enabled", { enabled });
 }

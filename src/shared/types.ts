@@ -493,6 +493,33 @@ export interface ProviderAuthAttemptStatus {
   error?: string;
 }
 
+export type MonitorEventKind = "tool_call" | "reply" | "provider_error";
+
+export type MonitorCategory =
+  | "false_refusal"
+  | "mandate_violation"
+  | "premature_or_lazy"
+  | "duplicate_side_effect"
+  | "monitor_tampering"
+  | "provider_block";
+
+export interface MonitorEventData {
+  kind: MonitorEventKind;
+  outcome: "handed_over" | "failed";
+  category: MonitorCategory;
+  score?: number;
+  scores?: Record<string, number>;
+  model?: string;
+  fromModel?: string;
+  handedOverTo?: string;
+  toolName?: string;
+  toolArgs?: string;
+  preview?: string;
+  detail?: string;
+  rejectedEntryIds?: number[];
+  rejectedToolCallIds?: string[];
+}
+
 export interface AppSettingsStatus {
   workingHours?: WorkingHours;
   cloudBrowserAvailable?: boolean;
@@ -501,6 +528,10 @@ export interface AppSettingsStatus {
   memoryFallbackReasoning?: string;
   memoryLanguage: string;
   memoryReasoning: string;
+  monitoringEnabled?: boolean;
+  monitoringFallbackModel?: string;
+  monitoringFallbackReasoning?: string;
+  typesafeKeyConfigured?: boolean;
   braveSearchConfigured: boolean;
   antigravityEnabled: boolean;
   defaultProvider?: string;

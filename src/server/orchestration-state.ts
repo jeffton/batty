@@ -8,6 +8,7 @@ import {
   type AgentChange,
   type Conversation,
   type ConversationId,
+  type EntryId,
   type Harness,
   type ModelRef,
   type SubmissionId,
@@ -117,6 +118,54 @@ export const OrchestrationDoc = defineDoc<{
   checkpointWhen: (_, __, info) => info.deltasSinceBase >= 31,
 });
 
+export type WorkerMonitorPendingFlag = {
+  taskId?: TaskId;
+  callId: string;
+  outerCallId?: string;
+  nested?: boolean;
+  toolName: string;
+  toolArgs: string;
+  category: import("../shared/types.js").MonitorCategory;
+  score: number;
+  scores: Record<string, number>;
+  model: string;
+};
+
+export type WorkerMonitorState = {
+  assignmentId: TaskId<string>;
+  handedOver: boolean;
+  modelSwitched?: boolean;
+  pendingContinue?: boolean;
+  continueSubmissionId?: SubmissionId;
+  originalModel?: ModelRef | null;
+  originalThinkingLevel?: ModelThinkingLevel;
+  fallbackLabel?: string;
+  handoverReport?: string;
+  handoverReportSent?: boolean;
+  pendingFlags?: WorkerMonitorPendingFlag[];
+  reviewedAnswerEntryIds?: EntryId[];
+  failed?: {
+    kind: import("../shared/types.js").MonitorEventKind;
+    category: import("../shared/types.js").MonitorCategory;
+    score?: number;
+    detail: string;
+  };
+};
+
+export type AgentMonitorFallback = {
+  model: ModelRef;
+  thinkingLevel?: ModelThinkingLevel;
+  label: string;
+};
+
+export interface AgentMonitorConfig {
+  isEnabled(): boolean;
+  fallbackSelection(): AgentMonitorFallback | undefined;
+  threshold?(): number;
+  hasApiKey?(): boolean;
+  evaluate?: typeof import("./agent-monitor-jev.js").evaluateWithJev;
+}
+
 export type WorkerMetadata = {
   workspaceId?: string;
   parentId?: ConversationId;
@@ -124,6 +173,7 @@ export type WorkerMetadata = {
   isCron: boolean;
   cronJobId?: string;
   latestResultAssignment?: TaskId<string>;
+  monitor?: WorkerMonitorState;
   completion?: {
     owner: TaskId<string>;
     retiring?: boolean;
@@ -161,6 +211,7 @@ export interface OrchestrationConfig {
   resolveFileSource?: OrchestrationServices["resolveFileSource"];
   validateAntigravityModel?: OrchestrationServices["validateAntigravityModel"];
   workerThinkingLevels?: OrchestrationServices["workerThinkingLevels"];
+  agentMonitor?: AgentMonitorConfig;
   config?: unknown;
   fileStorage?: import("./worker-files").WorkerFileStorage;
   workspaces?:
@@ -254,6 +305,8 @@ export interface OrchestrationServices {
   resolveFileSource?(ref: string): Promise<{ name: string; path: string }>;
   validateAntigravityModel?(modelId: string, effort: string | undefined): Promise<void>;
   workerThinkingLevels?(model: ModelRef): Promise<readonly string[] | undefined>;
+  readonly agentMonitor?: AgentMonitorConfig;
+  readonly onError?: (error: unknown) => void;
   readonly fileStorage?: import("./worker-files").WorkerFileStorage;
   readonly remoteWorkers?: RemoteWorkerService;
   readonly harness: Harness;

@@ -311,6 +311,12 @@ export function setMemoryModel(modelId: string, thinkingLevel?: string) {
 export function setMemoryFallbackModel(modelId: string | null, thinkingLevel?: string) {
   return value("settings.memory-fallback-model", { modelId, thinkingLevel });
 }
+export function setMonitoringEnabled(enabled: boolean) {
+  return value("settings.monitoring-enabled", { enabled });
+}
+export function setMonitoringFallbackModel(modelId: string | null, thinkingLevel?: string) {
+  return value("settings.monitoring-fallback-model", { modelId, thinkingLevel });
+}
 export function setDefaultModel(modelId: string, thinkingLevel?: string) {
   return value("settings.default-model", { modelId, thinkingLevel });
 }

@@ -41,6 +41,9 @@ export interface StoredAppOptions {
   memoryFallbackReasoning?: string;
   memoryReasoning?: string;
   memoryLanguage?: string;
+  monitoringEnabled?: boolean;
+  monitoringFallbackModel?: string;
+  monitoringFallbackReasoning?: string;
   authSecret?: string;
   workspacesRoots?: string[];
   webPushSubject?: string;
@@ -72,6 +75,9 @@ export interface AppOptions {
   memoryFallbackReasoning?: string;
   memoryReasoning?: string;
   memoryLanguage: string;
+  monitoringEnabled: boolean;
+  monitoringFallbackModel?: string;
+  monitoringFallbackReasoning?: string;
   authSecret: string;
   workspacesRoots: string[];
   webPushSubject: string;
@@ -219,6 +225,7 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
   const workspacesRoots = normalizeWorkspacesRoots(options);
   const memoryModel = options?.memoryModel ?? "openai-codex/gpt-6-luna";
   const memoryFallbackModel = normalizeOptionalString(options?.memoryFallbackModel);
+  const monitoringFallbackModel = normalizeOptionalString(options?.monitoringFallbackModel);
 
   return {
     authSecret:
@@ -259,6 +266,13 @@ function normalizeStoredOptions(options: StoredAppOptions | undefined): AppOptio
       ? packAntigravityEffort(antigravityEffort(options?.memoryReasoning))
       : normalizeThinkingLevel(options?.memoryReasoning, "memoryReasoning in options.json"),
     memoryLanguage: options?.memoryLanguage ?? "English",
+    monitoringEnabled: options?.monitoringEnabled === true,
+    monitoringFallbackModel,
+    monitoringFallbackReasoning: normalizeStoredModelEffort(
+      monitoringFallbackModel,
+      options?.monitoringFallbackReasoning,
+      "monitoringFallbackReasoning in options.json",
+    ),
     defaultThinkingLevel:
       options?.defaultProvider === ANTIGRAVITY
         ? packAntigravityEffort(antigravityEffort(options.defaultThinkingLevel))
@@ -409,6 +423,29 @@ export function setMemoryFallbackModel(
 
 export function setMemoryLanguage(projectRoot: string, memoryLanguage: string) {
   return updateAppOptions(projectRoot, (options) => ({ ...options, memoryLanguage }));
+}
+
+export function setMonitoringEnabled(projectRoot: string, monitoringEnabled: boolean) {
+  return updateAppOptions(projectRoot, (options) => ({ ...options, monitoringEnabled }));
+}
+
+export function setMonitoringFallbackModel(
+  projectRoot: string,
+  monitoringFallbackModel?: string,
+  monitoringFallbackReasoning?: string,
+) {
+  return updateAppOptions(projectRoot, (options) => ({
+    ...options,
+    monitoringFallbackModel,
+    monitoringFallbackReasoning: !monitoringFallbackModel
+      ? undefined
+      : isAntigravityModel(monitoringFallbackModel)
+        ? packAntigravityEffort(monitoringFallbackReasoning)
+        : normalizeThinkingLevel(
+            monitoringFallbackReasoning,
+            "monitoringFallbackReasoning in options.json",
+          ),
+  }));
 }
 
 export function setMemoryModel(projectRoot: string, memoryModel: string, memoryReasoning?: string) {

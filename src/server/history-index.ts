@@ -1,5 +1,6 @@
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
 import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
+import { BATTY_MONITOR_ENTRY_KIND } from "./agent-monitor";
 import { DeliveryRecord, progressReportKey } from "./orchestration-history";
 import { readWorkerMetadata } from "./worker-metadata";
 import { readReportFileChanges, type ReportRange } from "./report-file-changes";
@@ -50,6 +51,9 @@ export async function createHistoryIndex(db: SqliteDatabase) {
     );
     await tx.exec(
       "CREATE INDEX IF NOT EXISTS batty_submissions_by_answer ON submissions(conversation_id, json_extract(record, '$.answer'))",
+    );
+    await tx.exec(
+      "CREATE INDEX IF NOT EXISTS batty_monitor_entries ON entries(conversation_id, id) WHERE json_extract(record, '$.kind') = 'batty.monitor'",
     );
   });
   return {
@@ -143,6 +147,25 @@ export async function createHistoryIndex(db: SqliteDatabase) {
         hasMoreMessages: rows.length > target,
         nextBefore: entries[0] === undefined ? undefined : String(entries[0].id),
       };
+    },
+    async monitorExclusions(conversationId: number) {
+      const rows = await db.all<{ monitor: string | null }>(
+        "SELECT json_extract(record, '$.data.monitor') AS monitor FROM entries WHERE conversation_id = ? AND json_extract(record, '$.kind') = ?",
+        conversationId,
+        BATTY_MONITOR_ENTRY_KIND,
+      );
+      const entryIds = new Set<number>();
+      const toolCallIds = new Set<string>();
+      for (const row of rows) {
+        if (!row.monitor) continue;
+        const monitor = JSON.parse(row.monitor) as {
+          rejectedEntryIds?: number[];
+          rejectedToolCallIds?: string[];
+        };
+        for (const id of monitor.rejectedEntryIds ?? []) entryIds.add(id);
+        for (const callId of monitor.rejectedToolCallIds ?? []) toolCallIds.add(callId);
+      }
+      return { entryIds, toolCallIds };
     },
     workerMetadata: (id: ConversationId) => readWorkerMetadata(db, id),
     async latestEntry(conversationId: number) {

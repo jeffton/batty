@@ -11,6 +11,8 @@ import {
   setDefaultModel as setDefaultModelRequest,
   setMemoryFallbackModel as setMemoryFallbackModelRequest,
   setMemoryModel as setMemoryModelRequest,
+  setMonitoringEnabled as setMonitoringEnabledRequest,
+  setMonitoringFallbackModel as setMonitoringFallbackModelRequest,
   setMemoryLanguage as setMemoryLanguageRequest,
   setProviderApiKey,
   startProviderAuth,
@@ -89,6 +91,18 @@ export const providerSettingsActions = {
     thinkingLevel?: string,
   ): Promise<void> {
     this.settings = await setMemoryFallbackModelRequest(modelId, thinkingLevel);
+  },
+
+  async setMonitoringEnabled(this: AppActionContext, enabled: boolean): Promise<void> {
+    this.settings = await setMonitoringEnabledRequest(enabled);
+  },
+
+  async setMonitoringFallbackModel(
+    this: AppActionContext,
+    modelId: string | null,
+    thinkingLevel?: string,
+  ): Promise<void> {
+    this.settings = await setMonitoringFallbackModelRequest(modelId, thinkingLevel);
   },
 
   async setDefaultModel(

@@ -84,6 +84,8 @@ export interface OwnerInputs {
   "settings.memory-language": { language: string };
   "settings.memory-model": { modelId: string; thinkingLevel?: string };
   "settings.memory-fallback-model": { modelId: string | null; thinkingLevel?: string };
+  "settings.monitoring-enabled": { enabled: boolean };
+  "settings.monitoring-fallback-model": { modelId: string | null; thinkingLevel?: string };
   "settings.copy-value": { kind: "provider" | "environment" | "brave-search"; name: string };
   "environment.list": Record<string, never>;
   "environment.set": { name: string; value: string };
@@ -201,6 +203,8 @@ export interface OwnerOutputs {
   "settings.memory-language": Ui.AppSettingsStatus;
   "settings.memory-model": Ui.AppSettingsStatus;
   "settings.memory-fallback-model": Ui.AppSettingsStatus;
+  "settings.monitoring-enabled": Ui.AppSettingsStatus;
+  "settings.monitoring-fallback-model": Ui.AppSettingsStatus;
   "settings.copy-value": { value: string };
   "environment.list": { names: string[] };
   "environment.set": { names: string[] };

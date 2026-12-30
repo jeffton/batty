@@ -35,6 +35,8 @@ import {
   setMemoryFallbackModel,
   setMemoryLanguage,
   setMemoryModel,
+  setMonitoringEnabled,
+  setMonitoringFallbackModel,
 } from "./options";
 import { listWorkspaces } from "./workspaces";
 import { changeAssistantWorkspace } from "./assistant-settings";
@@ -286,9 +288,12 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     });
     return settingsStatus();
   });
-  async function memoryFallbackSelection(
+  async function fallbackModelSelection(
     modelId: string | null,
-    thinkingLevel?: string,
+    thinkingLevel: string | undefined,
+    previousModel: string | undefined,
+    previousReasoning: string | undefined,
+    defaultEffort: string,
   ): Promise<{ modelId?: string; thinkingLevel?: string }> {
     if (modelId === null) return { modelId: undefined, thinkingLevel: undefined };
     if (typeof modelId !== "string") badInput("Model must be provider/modelId or null");
@@ -312,19 +317,23 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     const supported = getSupportedThinkingLevels(model).find((level) => level === thinkingLevel);
     if (thinkingLevel !== undefined && supported === undefined)
       badInput(`Model ${modelId} does not offer effort ${thinkingLevel}`);
-    const previous = isAntigravityModel(config.memoryFallbackModel)
-      ? antigravityEffort(config.memoryFallbackReasoning)
-      : config.memoryFallbackReasoning;
+    const previous = isAntigravityModel(previousModel)
+      ? antigravityEffort(previousReasoning)
+      : previousReasoning;
     const validNative = (level: string | undefined) =>
       level && DEFAULT_THINKING_LEVELS.includes(level as DefaultThinkingLevel) ? level : undefined;
     const inherited =
-      validNative(previous) ??
-      validNative(runtime.configuredMemoryEffort()) ??
-      DEFAULT_MEMORY_REASONING;
+      validNative(previous) ?? validNative(defaultEffort) ?? DEFAULT_MEMORY_REASONING;
     return { modelId, thinkingLevel: supported ?? clampMemoryThinkingLevel(model, inherited) };
   }
   add("settings.memory-fallback-model", async ({ modelId, thinkingLevel }) => {
-    const selection = await memoryFallbackSelection(modelId, thinkingLevel);
+    const selection = await fallbackModelSelection(
+      modelId,
+      thinkingLevel,
+      config.memoryFallbackModel,
+      config.memoryFallbackReasoning,
+      runtime.configuredMemoryEffort(),
+    );
     const settings = await setMemoryFallbackModel(
       config.battyDir,
       selection.modelId,
@@ -332,6 +341,29 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
     );
     config.memoryFallbackModel = settings.memoryFallbackModel;
     config.memoryFallbackReasoning = settings.memoryFallbackReasoning;
+    return settingsStatus();
+  });
+  add("settings.monitoring-enabled", async ({ enabled }) => {
+    if (typeof enabled !== "boolean") badInput("Expected a boolean");
+    const settings = await setMonitoringEnabled(config.battyDir, enabled);
+    config.monitoringEnabled = settings.monitoringEnabled;
+    return settingsStatus();
+  });
+  add("settings.monitoring-fallback-model", async ({ modelId, thinkingLevel }) => {
+    const selection = await fallbackModelSelection(
+      modelId,
+      thinkingLevel,
+      config.monitoringFallbackModel,
+      config.monitoringFallbackReasoning,
+      "medium",
+    );
+    const settings = await setMonitoringFallbackModel(
+      config.battyDir,
+      selection.modelId,
+      selection.thinkingLevel,
+    );
+    config.monitoringFallbackModel = settings.monitoringFallbackModel;
+    config.monitoringFallbackReasoning = settings.monitoringFallbackReasoning;
     return settingsStatus();
   });
   add("settings.memory-language", async ({ language }) => {
@@ -378,6 +410,8 @@ export function createOwnerRpcHandler(runtime: Runtime, services: OwnerRpcServic
   add("settings.copy-value", async ({ kind, name }) => {
     if (!["provider", "environment", "brave-search"].includes(kind) || typeof name !== "string")
       badInput("Invalid setting");
+    if (kind === "environment" && name === "TYPESAFE_API_KEY")
+      badInput("TYPESAFE_API_KEY cannot be revealed from settings");
     const env = kind === "environment" ? await readEnvironmentFile(config.battyDir) : undefined;
     const value =
       kind === "provider"

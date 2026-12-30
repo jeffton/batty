@@ -282,6 +282,44 @@ test("Memory fallback persists validated effort and can be cleared", async () =>
     });
     expect(await readStoredOptions(directory)).not.toHaveProperty("memoryFallbackModel");
     expect(await readStoredOptions(directory)).not.toHaveProperty("memoryFallbackReasoning");
+
+    const monitorOwner = createOwnerRpcHandler(openedRuntime, {
+      settingsStatus: () => ({
+        monitoringEnabled: config.monitoringEnabled,
+        monitoringFallbackModel: config.monitoringFallbackModel,
+        monitoringFallbackReasoning: openedRuntime.configuredMonitoringFallbackEffort(),
+      }),
+    } as OwnerRpcServices);
+    expect(
+      (await monitorOwner("settings.monitoring-enabled", { enabled: true }, rpc)).value,
+    ).toMatchObject({ monitoringEnabled: true });
+    expect(
+      (
+        await monitorOwner(
+          "settings.monitoring-fallback-model",
+          { modelId: "faux/a", thinkingLevel: "medium" },
+          rpc,
+        )
+      ).value,
+    ).toEqual({
+      monitoringEnabled: true,
+      monitoringFallbackModel: "faux/a",
+      monitoringFallbackReasoning: "medium",
+    });
+    expect(await loadConfig(directory)).toMatchObject({
+      monitoringEnabled: true,
+      monitoringFallbackModel: "faux/a",
+      monitoringFallbackReasoning: "medium",
+    });
+    expect(
+      (await monitorOwner("settings.monitoring-fallback-model", { modelId: null }, rpc)).value,
+    ).toEqual({
+      monitoringEnabled: true,
+      monitoringFallbackModel: undefined,
+      monitoringFallbackReasoning: undefined,
+    });
+    expect(await readStoredOptions(directory)).not.toHaveProperty("monitoringFallbackModel");
+
     expect(await loadConfig(directory)).toMatchObject({
       defaultModel: "chat",
       memoryModel: "faux/summary",

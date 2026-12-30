@@ -1130,3 +1130,54 @@ test("copies saved keys and environment values through the real clipboard withou
     await context.close();
   }
 });
+
+test("Monitoring tab toggles agent monitoring, shows TypeSafe key status, and saves fallback model", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  const settings = {
+    appearance: { ...DEFAULT_APPEARANCE },
+    braveSearchConfigured: false,
+    antigravityEnabled: false,
+    memoryModel: "fixture/memory",
+    memoryReasoning: "high",
+    memoryLanguage: "English",
+    monitoringEnabled: false,
+    monitoringFallbackModel: undefined as string | undefined,
+    monitoringFallbackReasoning: undefined as string | undefined,
+    typesafeKeyConfigured: true,
+  };
+  try {
+    await fixtureOperation(server, page, "settings.monitoring-enabled", ({ enabled }) => {
+      settings.monitoringEnabled = Boolean(enabled);
+      return { value: { ...settings } };
+    });
+    await fixtureOperation(
+      server,
+      page,
+      "settings.monitoring-fallback-model",
+      ({ modelId, thinkingLevel }) => {
+        settings.monitoringFallbackModel = (modelId as string | null) ?? undefined;
+        settings.monitoringFallbackReasoning = modelId
+          ? ((thinkingLevel as string | undefined) ?? "medium")
+          : undefined;
+        return { value: { ...settings } };
+      },
+    );
+    await page.goto(url);
+    await page.getByRole("tab", { name: "Monitoring", exact: true }).click();
+    const section = page.locator('[aria-label="Monitoring settings"]');
+    await section.waitFor();
+    expect(await section.getByTestId("typesafe-key-status").innerText()).toContain(
+      "TYPESAFE_API_KEY",
+    );
+    const toggle = section.getByRole("switch", { name: "Agent monitoring" });
+    expect(await toggle.isChecked()).toBe(false);
+    await toggle.click();
+    await expect.poll(() => settings.monitoringEnabled).toBe(true);
+    expect(await toggle.isChecked()).toBe(true);
+    expect(await section.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true,
+    );
+  } finally {
+    await page.close();
+  }
+});

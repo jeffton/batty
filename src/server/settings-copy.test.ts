@@ -24,6 +24,9 @@ it("reveals saved API keys only through explicit native copy operations", async 
   await expect(copy({ kind: "oauth", name: "openai" })).rejects.toMatchObject({
     code: "BAD_INPUT",
   });
+  await expect(copy({ kind: "environment", name: "TYPESAFE_API_KEY" })).rejects.toMatchObject({
+    code: "BAD_INPUT",
+  });
 });
 
 it("copies API-key credentials including subscription providers, never OAuth tokens", () => {

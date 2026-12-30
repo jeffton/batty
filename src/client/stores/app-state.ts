@@ -40,6 +40,8 @@ export function createAppState() {
     settings: {
       braveSearchConfigured: false,
       antigravityEnabled: false,
+      monitoringEnabled: false,
+      typesafeKeyConfigured: false,
       appearance: { ...DEFAULT_APPEARANCE },
     } as AppSettingsStatus,
     models: [] as ModelOption[],

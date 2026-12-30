@@ -4,6 +4,7 @@ import SettingsField from "./SettingsField.vue";
 import CopyStoredValue from "./CopyStoredValue.vue";
 import { ref, watch } from "vue";
 import DeleteButton from "@/client/components/DeleteButton.vue";
+import { useAppStore } from "@/client/stores/app";
 import {
   listEnvironmentVariables,
   removeEnvironmentVariable,
@@ -11,6 +12,7 @@ import {
 } from "@/client/lib/api";
 
 const props = defineProps<{ open: boolean }>();
+const store = useAppStore();
 const environmentNames = ref<string[]>([]);
 const environmentName = ref("");
 const environmentValue = ref("");
@@ -29,10 +31,13 @@ async function loadEnvironmentNames(): Promise<void> {
 async function saveEnvironmentVariable(): Promise<void> {
   environmentPending.value = true;
   environmentError.value = "";
+  const trimmedName = environmentName.value.trim();
+  const nextValue = environmentValue.value;
   try {
-    environmentNames.value = (
-      await setEnvironmentVariable(environmentName.value.trim(), environmentValue.value)
-    ).names;
+    environmentNames.value = (await setEnvironmentVariable(trimmedName, nextValue)).names;
+    if (trimmedName === "TYPESAFE_API_KEY") {
+      store.settings.typesafeKeyConfigured = Boolean(nextValue.trim());
+    }
     environmentName.value = "";
     environmentValue.value = "";
   } catch (error) {
@@ -47,6 +52,9 @@ async function deleteEnvironmentVariable(name: string): Promise<void> {
   environmentError.value = "";
   try {
     environmentNames.value = (await removeEnvironmentVariable(name)).names;
+    if (name === "TYPESAFE_API_KEY") {
+      store.settings.typesafeKeyConfigured = false;
+    }
   } catch (error) {
     environmentError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -75,6 +83,7 @@ watch(
       <code>{{ name }}</code>
       <div class="settings-popover__item-top">
         <CopyStoredValue
+          v-if="name !== 'TYPESAFE_API_KEY'"
           kind="environment"
           :name="name"
           :label="name"

@@ -21,7 +21,7 @@ import {
   type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 
-import { acceptsChild } from "./rewound-delivery";
+import { acceptsChild, submitProgress } from "./rewound-delivery";
 import { NO_REPLY_SENTINEL } from "../shared/agent-notification.js";
 import { readAttachmentText } from "@/shared/message-attachments";
 import type { CronResultSource } from "@/shared/types";
@@ -41,6 +41,7 @@ import {
   type PresentedAssistant,
 } from "./message-presentation.js";
 
+import { handleProviderBlockInDelivery } from "./agent-monitor.js";
 import { DeliveryRecord } from "./orchestration-history";
 import { deliverRewoundResult, localResultKey, workerResultNotice } from "./orchestration-result";
 
@@ -66,7 +67,8 @@ function deliveryNotice(input: DeliveryInput): RuntimeNotice {
 }
 
 function submissionEnd(submission: SettledSubmissionRecord) {
-  return submission.status === "done" && submission.type === "input"
+  return submission.status === "done" &&
+    (submission.type === "input" || submission.type === "continue")
     ? submission.answer
     : (submission.entry ?? 0);
 }
@@ -125,6 +127,14 @@ export function createDeliveryTask(services: OrchestrationServices) {
     await runtime.commit(async (tx) => {
       const metadata = await tx.doc(WorkerDoc, childId);
       if (metadata.completion?.owner !== owner) return;
+      const monitorState = metadata.monitor?.assignmentId === owner ? metadata.monitor : undefined;
+      if (monitorState?.modelSwitched) {
+        await configure(tx, childId, {
+          model: monitorState.originalModel ?? null,
+          thinkingLevel: monitorState.originalThinkingLevel ?? null,
+        });
+      }
+      if (monitorState) delete metadata.monitor;
       delete metadata.completion;
       const doc = await tx.doc(OrchestrationDoc);
       if (doc.joinParents) delete doc.joinParents[String(childId)];
@@ -271,18 +281,120 @@ export function createDeliveryTask(services: OrchestrationServices) {
         // An await tool ends only the model turn, not this assignment. Join
         // receipts and every admitted continuation must settle before reporting.
         // These waits belong to Delivery, leaving the conversation steerable.
-        const completion = (await runtime.snapshot(WorkerDoc, task.input.childId, ctx))!
-          .completion!;
+        const workerSnapshot = (await runtime.snapshot(WorkerDoc, task.input.childId, ctx))!;
+        const completion = workerSnapshot.completion!;
+        const monitorContinueId =
+          workerSnapshot.monitor?.assignmentId === task.id
+            ? workerSnapshot.monitor.continueSubmissionId
+            : undefined;
         for (const wait of Object.values(completion.waits)) await runtime.waitForTask(wait, ctx);
         for (const id of completion.inputs) {
           const candidate = await (await services.harness.submission(id, ctx))!.wait(ctx);
+          if (monitorContinueId !== undefined && id < monitorContinueId) continue;
           // Registration can race steering admission. Transcript order, not
           // bookkeeping insertion order, identifies the final answer.
-          if (submissionEnd(candidate) >= submissionEnd(settled)) settled = candidate;
+          if (
+            (monitorContinueId !== undefined && settled.id < monitorContinueId) ||
+            submissionEnd(candidate) >= submissionEnd(settled)
+          ) {
+            settled = candidate;
+          }
+        }
+        const latestWorker = await runtime.snapshot(WorkerDoc, task.input.childId, ctx);
+        const pendingHandoverReport =
+          !task.input.runId &&
+          latestWorker?.isSubagent &&
+          latestWorker.parentId !== undefined &&
+          latestWorker.monitor?.assignmentId === task.id &&
+          latestWorker.monitor.handoverReport &&
+          !latestWorker.monitor.handoverReportSent
+            ? { parentId: latestWorker.parentId, text: latestWorker.monitor.handoverReport }
+            : undefined;
+        if (pendingHandoverReport) {
+          const parent = task.input.remoteAssignment
+            ? undefined
+            : await runtime.conversation(pendingHandoverReport.parentId, ctx);
+          await runtime.commit(async (tx) => {
+            const metadata = await tx.doc(WorkerDoc, task.input.childId);
+            if (
+              metadata.monitor?.assignmentId !== task.id ||
+              !metadata.monitor.handoverReport ||
+              metadata.monitor.handoverReportSent
+            ) {
+              return;
+            }
+            const reportText = metadata.monitor.handoverReport;
+            if (task.input.remoteAssignment) {
+              await tx.appendEntry(task.input.childId, {
+                kind: "batty.remote-report",
+                data: {
+                  assignmentId: String(task.id),
+                  text: reportText,
+                  presentation: {},
+                  assignment: task.input.remoteAssignment,
+                },
+              });
+            } else if (parent) {
+              const content = encodeRuntimeNotice({
+                kind: "subagent",
+                text: `[subagent ${task.input.workerId} report]\n${reportText}`,
+                data: {
+                  runtimePresentation: {},
+                  runtimeNotice: {
+                    text: `Subagent ${task.input.workerId} report`,
+                    markdown: reportText,
+                  },
+                  subagent: { sessionId: task.input.workerId },
+                },
+              });
+              await submitProgress(
+                tx,
+                parent,
+                task.id,
+                `batty-monitor-report:${task.id}`,
+                content,
+                reportText,
+                task.input.parentAssignment,
+              );
+            }
+            if (!metadata.latestReport || metadata.latestReport.assignmentId !== task.id) {
+              metadata.latestReport = {
+                taskId: task.id,
+                assignmentId: task.id,
+                text: reportText,
+                presentation: {},
+              };
+            }
+            metadata.monitor.handoverReportSent = true;
+          }, ctx);
         }
         await runtime.commit(async (tx) => {
           const metadata = await tx.doc(WorkerDoc, task.input.childId);
           const live = await tx.doc(LiveDoc, task.input.childId);
+          if (metadata.monitor?.assignmentId === task.id && metadata.monitor.pendingContinue) {
+            metadata.monitor.pendingContinue = false;
+            if (live.run) {
+              for (const id of live.run.inputs) {
+                if (!metadata.completion!.inputs.includes(id)) metadata.completion!.inputs.push(id);
+                if (metadata.monitor.continueSubmissionId === undefined) {
+                  metadata.monitor.continueSubmissionId = id;
+                }
+              }
+            } else {
+              const continueId = await child.admit(tx, {
+                type: "continue",
+                requestId: `batty-monitor-continue:${task.id}`,
+              });
+              metadata.monitor.continueSubmissionId = continueId;
+              if (!metadata.completion!.inputs.includes(continueId)) {
+                metadata.completion!.inputs.push(continueId);
+              }
+            }
+            return {
+              status: "running",
+              checkpoint: { phase: "deliver", retryAt: runtime.now() + 1 },
+            };
+          }
           // Admission and assignment completion share the mutation line. A
           // final boundary can start a queued steering run before its first
           // request hook executes; register those inputs here as well.
@@ -293,14 +405,45 @@ export function createDeliveryTask(services: OrchestrationServices) {
               status: "running",
               checkpoint: { phase: "deliver", retryAt: runtime.now() + 1 },
             };
+          if (settled.status === "unanswered" && settled.reason === "model_error") {
+            const detail = typeof settled.detail === "string" ? settled.detail : undefined;
+            const handedOver = await handleProviderBlockInDelivery(
+              tx,
+              services,
+              task.input.childId,
+              task.id,
+              detail,
+              runtime.now(),
+            );
+            if (handedOver) {
+              return {
+                status: "running",
+                checkpoint: { phase: "deliver", retryAt: runtime.now() + 1 },
+              };
+            }
+          }
+          const monitorState =
+            metadata.monitor?.assignmentId === task.id ? metadata.monitor : undefined;
+          if (monitorState?.modelSwitched) {
+            await configure(tx, task.input.childId, {
+              model: monitorState.originalModel ?? null,
+              thinkingLevel: monitorState.originalThinkingLevel ?? null,
+            });
+          }
+          if (monitorState) delete metadata.monitor;
           delete metadata.completion;
           const state = await tx.doc(OrchestrationDoc);
           const worker = state.workers[task.input.workerId];
           let text: string;
           let presentation: MessagePresentation | undefined;
           let send = task.input.report;
-          let failed = settled.status === "unanswered";
-          if (settled.status === "done" && settled.type === "input") {
+          let failed = Boolean(monitorState?.failed) || settled.status === "unanswered";
+          if (monitorState?.failed) {
+            text = `Task ${task.input.workerId} failed: ${monitorState.failed.detail}`;
+          } else if (
+            settled.status === "done" &&
+            (settled.type === "input" || settled.type === "continue")
+          ) {
             const entry = await tx.entry(AssistantEntry, settled.answer);
             const message = entry?.model?.[0] as PresentedAssistant | undefined;
             if (message?.stopReason === "length") {

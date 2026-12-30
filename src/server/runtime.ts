@@ -28,9 +28,11 @@ import { createExternalEngine } from "./external-engine";
 import { ANTIGRAVITY, AntigravityModels } from "./external-models";
 import {
   antigravityEffort,
+  antigravityThinkingLevel,
   isAntigravityModel,
   presentedThinkingLevel,
 } from "./antigravity-effort";
+import { BATTY_MONITOR_ENTRY_KIND } from "./agent-monitor";
 import { openDiffContentSqliteDatabase } from "./diff-content-sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -102,12 +104,33 @@ function defaultAgentModel(config: AppConfig) {
   };
 }
 
-export function entryMessages(entries: readonly EntryRecord[]): UiMessage[] {
+export function entryMessages(
+  entries: readonly EntryRecord[],
+  exclusions?: { entryIds?: ReadonlySet<number>; toolCallIds?: ReadonlySet<string> },
+): UiMessage[] {
+  const omittedByMonitor = new Set<number>(exclusions?.entryIds);
+  const omittedToolCallIds = new Set<string>(exclusions?.toolCallIds);
+  for (const entry of entries) {
+    if (entry.kind !== BATTY_MONITOR_ENTRY_KIND) continue;
+    const monitor = (
+      entry.data as
+        | { monitor?: { rejectedEntryIds?: number[]; rejectedToolCallIds?: string[] } }
+        | undefined
+    )?.monitor;
+    for (const id of monitor?.rejectedEntryIds ?? []) omittedByMonitor.add(id);
+    for (const callId of monitor?.rejectedToolCallIds ?? []) omittedToolCallIds.add(callId);
+  }
   return entries.flatMap((entry) => {
+    if (omittedByMonitor.has(entry.id)) return [];
     if (entry.model?.length)
       return entry.model.flatMap((message, index) => {
         const normalized = normalizeMessage(message as AgentMessage, index);
         if (!normalized) return [];
+        if (normalized.role === "assistant" && omittedToolCallIds.size > 0) {
+          normalized.blocks = normalized.blocks.filter(
+            (block) => block.type !== "toolCall" || !omittedToolCallIds.has(block.id),
+          );
+        }
         normalized.id = index ? `${entry.id}:${index}` : String(entry.id);
         if (normalized.role === "assistant") {
           if (entry.byTaskId !== undefined) normalized.runTaskId = String(entry.byTaskId);
@@ -234,6 +257,40 @@ export class Runtime {
         }
         const model = models.getModel(provider, modelId);
         return model && getSupportedThinkingLevels(model);
+      },
+      agentMonitor: {
+        isEnabled: () => config.monitoringEnabled === true,
+        fallbackSelection: () => {
+          const fallbackId = config.monitoringFallbackModel;
+          if (!fallbackId) return undefined;
+          const slash = fallbackId.indexOf("/");
+          if (slash < 1) return undefined;
+          const provider = fallbackId.slice(0, slash);
+          const modelId = fallbackId.slice(slash + 1);
+          if (!modelId) return undefined;
+          if (provider === ANTIGRAVITY) {
+            if (config.antigravityEnabled === false) return undefined;
+            const effort = antigravityEffort(config.monitoringFallbackReasoning);
+            const option = antigravityModels.option(fallbackId);
+            return {
+              model: { provider, modelId },
+              thinkingLevel: antigravityThinkingLevel(effort),
+              label: option?.label.split(" · ", 1)[0] ?? modelId,
+            };
+          }
+          const physical = models.getPhysicalModel(provider, modelId);
+          if (!physical) return undefined;
+          const preference = config.monitoringFallbackReasoning ?? "medium";
+          const thinkingLevel = clampMemoryThinkingLevel(
+            physical,
+            preference,
+          ) as ModelThinkingLevel;
+          return {
+            model: { provider, modelId },
+            thinkingLevel,
+            label: physical.name,
+          };
+        },
       },
     });
     const memory = createMemory(
@@ -437,6 +494,19 @@ export class Runtime {
     const model = getMemoryModel(
       { getModel: this.models.getPhysicalModel.bind(this.models) },
       this.config.memoryFallbackModel,
+    );
+    return model ? clampMemoryThinkingLevel(model, preference) : preference;
+  }
+
+  configuredMonitoringFallbackEffort() {
+    if (!this.config.monitoringFallbackModel) return undefined;
+    if (isAntigravityModel(this.config.monitoringFallbackModel)) {
+      return antigravityEffort(this.config.monitoringFallbackReasoning);
+    }
+    const preference = this.config.monitoringFallbackReasoning ?? "medium";
+    const model = getMemoryModel(
+      { getModel: this.models.getPhysicalModel.bind(this.models) },
+      this.config.monitoringFallbackModel,
     );
     return model ? clampMemoryThinkingLevel(model, preference) : preference;
   }
@@ -656,11 +726,14 @@ export class Runtime {
     after?: string,
     maximum?: number,
   ) {
-    const page = await this.historyIndex.entries(conversationId, before, limit, after, maximum);
+    const [page, exclusions] = await Promise.all([
+      this.historyIndex.entries(conversationId, before, limit, after, maximum),
+      this.historyIndex.monitorExclusions(conversationId),
+    ]);
     const entries = await replayEntryAttachments(page.entries, (selection) =>
       this.resolveAttachments(conversationId, selection),
     );
-    const messages = entryMessages(entries);
+    const messages = entryMessages(entries, exclusions);
     await this.attachTransferSenders(conversationId, messages);
     return { messages, hasMoreMessages: page.hasMoreMessages, nextBefore: page.nextBefore };
   }

@@ -3,6 +3,7 @@ import {
   archiveWorker,
   removeCompletedOneShot,
 } from "./orchestration-lifecycle.js";
+import { agentMonitorHooks, createMonitorTasks } from "./agent-monitor.js";
 import { createReconcileRemoteTask, orchestrationHooks } from "./orchestration-hooks.js";
 import { presentationHook } from "./presentation-hook";
 
@@ -54,6 +55,7 @@ export function createOrchestration(
     | "resolveFileSource"
     | "validateAntigravityModel"
     | "workerThinkingLevels"
+    | "agentMonitor"
   > &
     Pick<OrchestrationServices, "workerMetadata">,
 ) {
@@ -110,6 +112,8 @@ export function createOrchestration(
     validateAntigravityModel:
       hostServices?.validateAntigravityModel ?? options.validateAntigravityModel,
     workerThinkingLevels: hostServices?.workerThinkingLevels ?? options.workerThinkingLevels,
+    agentMonitor: hostServices?.agentMonitor ?? options.agentMonitor,
+    onError,
     fileStorage: options.fileStorage,
     get remoteWorkers() {
       return remoteWorkers;
@@ -131,6 +135,7 @@ export function createOrchestration(
   const nodeCommands = createRemoteCommands(workers.command, () => ({ harness, main }));
   const RemoteJoin = createRemoteJoin(services);
   const ReconcileRemote = createReconcileRemoteTask(services);
+  const monitorTasks = createMonitorTasks(services);
   const scheduler = createCronScheduler(services, Delivery, workers, onError, networkAvailable);
   const {
     cron,
@@ -158,8 +163,14 @@ export function createOrchestration(
       nodeCommands.Command,
       RemoteJoin,
       ReconcileRemote,
+      monitorTasks.MonitorAfterTools,
+      monitorTasks.MonitorReply,
     ],
-    hooks: [...orchestrationHooks(services, ReconcileRemote), presentationHook(services)],
+    hooks: [
+      ...orchestrationHooks(services, ReconcileRemote),
+      ...agentMonitorHooks(services, monitorTasks),
+      presentationHook(services),
+    ],
   });
   return {
     extension,

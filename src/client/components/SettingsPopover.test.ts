@@ -86,4 +86,43 @@ describe("Assistant settings", () => {
     expect(wrapper.get("select").attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
+
+  it("exposes a Monitoring tab with toggle, TypeSafe key status, and fallback selector", async () => {
+    const { wrapper, store } = setup();
+    store.settings.monitoringEnabled = false;
+    store.settings.typesafeKeyConfigured = true;
+    store.settings.monitoringFallbackModel = "deepseek/deepseek-flash";
+    const toggleSpy = vi.spyOn(store, "setMonitoringEnabled").mockImplementation(async (val) => {
+      store.settings.monitoringEnabled = val;
+    });
+
+    const tab = wrapper.get("#settings-test-Monitoring-tab");
+    await tab.trigger("click");
+    await flushPromises();
+
+    const section = wrapper.get('[aria-label="Monitoring settings"]');
+    expect(section.get('[data-testid="typesafe-key-status"]').text()).toContain(
+      "TYPESAFE_API_KEY set",
+    );
+    const sw = section.get<HTMLInputElement>('input[role="switch"]');
+    expect(sw.element.checked).toBe(false);
+    await sw.setValue(true);
+    await flushPromises();
+    expect(toggleSpy).toHaveBeenCalledWith(true);
+
+    store.settings.typesafeKeyConfigured = false;
+    await flushPromises();
+    expect(section.get('[data-testid="typesafe-key-status"]').text()).toContain(
+      "TYPESAFE_API_KEY missing",
+    );
+    expect(section.get('[data-testid="monitoring-status"]').text()).toContain(
+      "Provider blocks only",
+    );
+    store.settings.monitoringFallbackModel = undefined;
+    await flushPromises();
+    expect(section.get('[data-testid="monitoring-status"]').text()).toContain(
+      "Inactive — select a fallback model.",
+    );
+    wrapper.unmount();
+  });
 });

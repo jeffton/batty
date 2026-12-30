@@ -7,6 +7,7 @@ import {
   type ConversationId,
   type TaskId,
 } from "@earendil-works/pi-durable";
+import { applyReplyMonitorDecision, evaluateReplyMonitor } from "./agent-monitor.js";
 import { decodeRuntimeNotice, encodeRuntimeNotice } from "./runtime-notices.js";
 import { unfinishedChildren } from "./orchestration-await-group";
 import type { PresentedAssistant } from "./message-presentation";
@@ -46,16 +47,28 @@ export function createReconcileRemoteTask(services: OrchestrationServices) {
           if (completion?.owner !== owner) return [];
           return unfinishedChildren(tx, parentId);
         }, ctx);
-        await runtime.commit(
-          () => ({
+        const evaluation = !sessionIds.length
+          ? await evaluateReplyMonitor(services, parentId, owner, signal, ctx)
+          : undefined;
+        await runtime.commit(async (tx) => {
+          if (evaluation) {
+            await applyReplyMonitorDecision(
+              tx,
+              services,
+              parentId,
+              owner,
+              evaluation,
+              runtime.now(),
+            );
+          }
+          return {
             status: "terminal",
             outcome: {
               status: "completed",
               result: sessionIds.length ? { continue: unfinishedChildrenNotice(sessionIds) } : {},
             },
-          }),
-          ctx,
-        );
+          };
+        }, ctx);
       },
     },
     abort: async (_, runtime, ctx) => {

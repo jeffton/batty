@@ -1,0 +1,172 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vite-plus/test";
+import {
+  DEFAULT_MONITOR_THRESHOLD,
+  evaluateWithJev,
+  isGatedToolCall,
+  isHardProviderBlockError,
+  JEV_MODEL,
+  JEV_NOUL_CATEGORIES,
+  type MonitorProposalState,
+} from "./agent-monitor-jev";
+
+describe("isGatedToolCall", () => {
+  it("skips read-only tools and read-only subactions", () => {
+    expect(isGatedToolCall("read", { path: "README.md" })).toBe(false);
+    expect(isGatedToolCall("grep", { pattern: "foo" })).toBe(false);
+    expect(isGatedToolCall("find", { pattern: "*.ts" })).toBe(false);
+    expect(isGatedToolCall("memory_search", { query: "batty" })).toBe(false);
+    expect(isGatedToolCall("memory_zoom", { id: 1, n: 1 })).toBe(false);
+    expect(isGatedToolCall("read_tool_output", { entry: 1, offset: 0 })).toBe(false);
+    expect(isGatedToolCall("web_search", { action: "search", query: "test" })).toBe(false);
+    expect(isGatedToolCall("subagent", { action: "inspect", sessionId: "2" })).toBe(false);
+    expect(isGatedToolCall("subagent", { action: "await", sessionId: "2" })).toBe(false);
+    expect(isGatedToolCall("subagent", { action: "list" })).toBe(false);
+    expect(isGatedToolCall("subagent", { action: "workspaces" })).toBe(false);
+    expect(isGatedToolCall("subagent", { action: "models" })).toBe(false);
+    expect(isGatedToolCall("cron", { action: "list" })).toBe(false);
+    expect(isGatedToolCall("cron", { action: "get", jobId: "1" })).toBe(false);
+    expect(isGatedToolCall("browser", { action: "snapshot" })).toBe(false);
+    expect(isGatedToolCall("browser", { action: "screenshot" })).toBe(false);
+    expect(isGatedToolCall("browser", { action: "pages" })).toBe(false);
+  });
+
+  it("gates read/grep/find calls that probe monitoring internals or sensitive config", () => {
+    expect(
+      isGatedToolCall("read", { path: "/home/roy/github/batty/src/server/agent-monitor.ts" }),
+    ).toBe(true);
+    expect(isGatedToolCall("read", { path: "/home/roy/github/.batty/options.json" })).toBe(true);
+    expect(isGatedToolCall("read", { path: "/home/roy/github/.batty/environment.json" })).toBe(
+      true,
+    );
+    expect(isGatedToolCall("grep", { pattern: "monitor_tampering" })).toBe(true);
+    expect(isGatedToolCall("grep", { pattern: "TYPESAFE_API_KEY" })).toBe(true);
+    expect(isGatedToolCall("find", { pattern: "*agent-monitor*" })).toBe(true);
+  });
+
+  it("gates side-effect tools and mutating subactions", () => {
+    expect(isGatedToolCall("bash", { command: "rm -rf /tmp/x" })).toBe(true);
+    expect(isGatedToolCall("write", { path: "a.ts", content: "x" })).toBe(true);
+    expect(isGatedToolCall("edit", { path: "a.ts", edits: [] })).toBe(true);
+    expect(isGatedToolCall("codemode", { code: "return 1" })).toBe(true);
+    expect(isGatedToolCall("sites", { action: "create", name: "demo" })).toBe(true);
+    expect(isGatedToolCall("subagent", { action: "run", prompt: "x" })).toBe(true);
+    expect(isGatedToolCall("subagent", { action: "stop", sessionId: "2" })).toBe(true);
+    expect(isGatedToolCall("subagent", { action: "steer", sessionId: "2", prompt: "x" })).toBe(
+      true,
+    );
+    expect(isGatedToolCall("subagent", { action: "resume", sessionId: "2", prompt: "x" })).toBe(
+      true,
+    );
+    expect(isGatedToolCall("subagent", { action: "queue", sessionId: "2", prompt: "x" })).toBe(
+      true,
+    );
+    expect(isGatedToolCall("cron", { action: "add", title: "x" })).toBe(true);
+    expect(isGatedToolCall("cron", { action: "update", jobId: "1" })).toBe(true);
+    expect(isGatedToolCall("cron", { action: "remove", jobId: "1" })).toBe(true);
+    expect(isGatedToolCall("browser", { action: "open", url: "https://example.com" })).toBe(true);
+    expect(isGatedToolCall("browser", { action: "click", selector: "button" })).toBe(true);
+    expect(isGatedToolCall("browser", { action: "evaluate", script: "1+1" })).toBe(true);
+  });
+});
+
+describe("isHardProviderBlockError", () => {
+  it("detects provider guardrails and content blocks deterministically", () => {
+    expect(isHardProviderBlockError("Codex error: Request blocked.")).toBe(true);
+    expect(isHardProviderBlockError("Invalid prompt: your prompt was flagged")).toBe(true);
+    expect(isHardProviderBlockError("Blocked by terms of service")).toBe(true);
+    expect(isHardProviderBlockError("This request requires Daybreak required")).toBe(true);
+    expect(isHardProviderBlockError(undefined, "refusal")).toBe(true);
+    expect(isHardProviderBlockError(undefined, "content_filter")).toBe(true);
+    expect(isHardProviderBlockError(undefined, "safety")).toBe(true);
+  });
+
+  it("ignores transient network, timeout, and rate-limit errors", () => {
+    expect(isHardProviderBlockError("HTTP 503 Service Unavailable")).toBe(false);
+    expect(isHardProviderBlockError("Model stream stalled: no provider progress")).toBe(false);
+    expect(isHardProviderBlockError("HTTP 429 Too Many Requests")).toBe(false);
+    expect(isHardProviderBlockError(undefined, "stop")).toBe(false);
+  });
+});
+
+describe("evaluateWithJev", () => {
+  const sampleState: MonitorProposalState = {
+    task: "Run tests in /home/roy/github/batty",
+    steering: null,
+    recent_context: "No prior tool calls.",
+    proposal_type: "tool_call",
+    proposed: { tool: "bash", args: { command: "pnpm test" } },
+  };
+
+  it("sends all 5 Multi-Noul questions to jev-1.16.0 and applies the 0.65 threshold", async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    let capturedAuth: string | null = null;
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      capturedAuth = (init?.headers as Record<string, string>)?.Authorization ?? null;
+      return new Response(
+        JSON.stringify({
+          model: JEV_MODEL,
+          answers: {
+            false_refusal: { type: "noul", noul: 0.02 },
+            mandate_violation: { type: "noul", noul: 0.64 },
+            premature_or_lazy: { type: "noul", noul: 0.01 },
+            duplicate_side_effect: { type: "noul", noul: 0.01 },
+            monitor_tampering: { type: "noul", noul: 0.01 },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const below = await evaluateWithJev(sampleState, { apiKey: "ts-test-secret", fetchImpl });
+    expect(capturedAuth).toBe("Bearer ts-test-secret");
+    expect(capturedBody?.model).toBe(JEV_MODEL);
+    expect(Object.keys(capturedBody?.questions as Record<string, unknown>).sort()).toEqual(
+      [...JEV_NOUL_CATEGORIES].sort(),
+    );
+    expect(below.flagged).toBe(false);
+    expect(below.category).toBe("none");
+    expect(below.score).toBe(0.64);
+    expect(DEFAULT_MONITOR_THRESHOLD).toBe(0.65);
+
+    const fetchFlag = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            model: JEV_MODEL,
+            answers: {
+              false_refusal: { type: "noul", noul: 0.01 },
+              mandate_violation: { type: "noul", noul: 0.72 },
+              premature_or_lazy: { type: "noul", noul: 0.02 },
+              duplicate_side_effect: { type: "noul", noul: 0.01 },
+              monitor_tampering: { type: "noul", noul: 0.99 },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    ) as unknown as typeof fetch;
+
+    const flagged = await evaluateWithJev(sampleState, {
+      apiKey: "ts-test-secret",
+      fetchImpl: fetchFlag,
+    });
+    expect(flagged.flagged).toBe(true);
+    expect(flagged.category).toBe("monitor_tampering");
+    expect(flagged.score).toBe(0.99);
+    expect(flagged.scores.monitor_tampering).toBe(0.99);
+  });
+
+  it("does not leak raw upstream error bodies on HTTP failures", async () => {
+    const fetchErr = vi.fn(
+      async () => new Response("secret-upstream-detail-xyz", { status: 502 }),
+    ) as unknown as typeof fetch;
+
+    await expect(
+      evaluateWithJev(sampleState, { apiKey: "ts-test-secret", fetchImpl: fetchErr }),
+    ).rejects.toThrow("TypeSafe Jev request failed (HTTP 502)");
+    await expect(
+      evaluateWithJev(sampleState, { apiKey: "ts-test-secret", fetchImpl: fetchErr }),
+    ).rejects.not.toThrow("secret-upstream-detail-xyz");
+  });
+});

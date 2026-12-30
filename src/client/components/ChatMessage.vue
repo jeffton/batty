@@ -14,6 +14,7 @@ import AgentTurnDiffPopover from "@/client/components/AgentTurnDiffPopover.vue";
 import AttachedFilesList from "@/client/components/AttachedFilesList.vue";
 import CodeBlock from "@/client/components/CodeBlock.vue";
 import MarkdownBlock from "@/client/components/MarkdownBlock.vue";
+import MonitorBlock from "@/client/components/MonitorBlock.vue";
 import ReplyActions from "@/client/components/ReplyActions.vue";
 import SharedSitesList from "@/client/components/SharedSitesList.vue";
 import SubagentSessionPopover from "@/client/components/SubagentSessionPopover.vue";
@@ -22,6 +23,7 @@ import TranscriptImage from "@/client/components/TranscriptImage.vue";
 import { hasNoReplyText } from "@/shared/chat-only-context";
 import type { ToolDisplayState } from "@/client/lib/transcript";
 import type {
+  MonitorEventData,
   SentFileDescriptor,
   SiteAttachmentDescriptor,
   UiContentBlock,
@@ -124,6 +126,14 @@ function segmentKey(index: number): string {
     .filter((segment) => segment.kind === kind).length;
   return `${props.message.id}-${kind}-${ordinal}`;
 }
+
+const monitorEvent = computed<MonitorEventData | undefined>(() => {
+  if (props.message.role !== "custom" || props.message.customType !== "batty.monitor") {
+    return undefined;
+  }
+  const value = props.message.data?.monitor;
+  return value && typeof value === "object" ? (value as MonitorEventData) : undefined;
+});
 
 const isRuntimeNotice = computed(
   () =>
@@ -324,7 +334,8 @@ async function copyAssistantMarkdown(): Promise<void> {
     </div>
 
     <div v-else-if="props.message.role === 'custom'" class="message__body">
-      <div class="message__system-bubble">
+      <MonitorBlock v-if="monitorEvent" :text="props.message.text" :event="monitorEvent" />
+      <div v-else class="message__system-bubble">
         <span class="message__system-icon" aria-hidden="true">
           <Cog :size="16" />
         </span>

@@ -7,13 +7,14 @@ import PopoverTabs from "./PopoverTabs.vue";
 import AssistantSettings from "./settings/AssistantSettings.vue";
 import AuthSettings from "./settings/AuthSettings.vue";
 import EnvironmentSettings from "./settings/EnvironmentSettings.vue";
+import MonitoringSettings from "./settings/MonitoringSettings.vue";
 import RemoteSettings from "./settings/RemoteSettings.vue";
 import "./settings/settings.css";
 
 const props = defineProps<{ popoverId: string }>();
 
 const emit = defineEmits<{ logout: [] }>();
-const tabs = ["Assistant", "Auth", "Remote"] as const;
+const tabs = ["Assistant", "Monitoring", "Auth", "Remote"] as const;
 const activeTab = ref<string>("Assistant");
 const open = ref(false);
 const { active: authOpen, mounted: authMounted } = usePopoverPanel(open, activeTab, "Auth");
@@ -62,6 +63,10 @@ function handlePopoverToggle(event: Event): void {
       <template v-if="tab === 'Assistant'">
         <AssistantSettings :open="open" />
       </template>
+      <MonitoringSettings
+        v-else-if="tab === 'Monitoring'"
+        :open="open && activeTab === 'Monitoring'"
+      />
       <RemoteSettings v-else-if="tab === 'Remote'" :open="open && activeTab === 'Remote'" />
       <template v-else-if="authMounted">
         <AuthSettings v-model:expanded-item-id="expandedItemId" :open="authOpen" />

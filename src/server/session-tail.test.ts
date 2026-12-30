@@ -9,6 +9,8 @@ import {
   sessionBytes,
   sessionMessages,
   SESSION_IMAGE_BYTES,
+  SESSION_TAIL_BYTES,
+  SESSION_TAIL_RETAIN_BYTES,
 } from "./session-tail";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { fixture, cleanup } from "./memory-test-fixture";
@@ -67,6 +69,34 @@ test("context budget ignores transport size while retaining image and reasoning 
   expect(sessionMessages(entries)[0]).toBe(photo);
   expect(sessionMessages(entries)[1]).toBe(thinking);
   expect(rolloverBoundary(entries, 2, 5_000)).toBe(2);
+});
+
+test("default tail policy triggers above 340,000 bytes and retains 240,000 bytes", () => {
+  expect(SESSION_TAIL_BYTES).toBe(340_000);
+  expect(SESSION_TAIL_RETAIN_BYTES).toBe(240_000);
+  const makeEntries = (lastSize: number) =>
+    [
+      {
+        id: 1,
+        kind: "batty.run-head",
+        head: 1,
+        model: [{ role: "user", content: "a".repeat(110_000 - 32), timestamp: 1 }],
+      },
+      {
+        id: 2,
+        kind: "batty.run-head",
+        head: 2,
+        model: [{ role: "user", content: "b".repeat(120_000 - 32), timestamp: 2 }],
+      },
+      {
+        id: 3,
+        kind: "batty.run-head",
+        head: 3,
+        model: [{ role: "user", content: "c".repeat(lastSize - 32), timestamp: 3 }],
+      },
+    ].map((entry) => ({ conversationId: 1, ...entry })) as unknown as EntryRecord[];
+  expect(rolloverBoundary(makeEntries(110_000), 3, SESSION_TAIL_BYTES)).toBeUndefined();
+  expect(rolloverBoundary(makeEntries(110_001), 3, SESSION_TAIL_BYTES)).toBe(2);
 });
 
 function gate() {

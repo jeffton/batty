@@ -2,13 +2,15 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { decodeRuntimeNotice, MODEL_FAILURE_NOTICE } from "./runtime-notices";
 
-// One context-size policy, with 20% hysteresis: advance in batches, never
-// every turn. Count meaningful content, not transport encoding or signatures.
-export const SESSION_TAIL_BYTES = 300_000;
+// One context-size policy, with a 100 KB rollover batch (340 KB trigger /
+// 240 KB retain): advance in batches, never every turn. Count meaningful
+// content, not transport encoding or signatures.
+export const SESSION_TAIL_BYTES = 340_000;
+export const SESSION_TAIL_RETAIN_BYTES = 240_000;
 // A model-independent budget estimate (~2,000 text tokens), not an exact image
 // tokenizer. Compressed file size/base64 length does not describe image context.
 export const SESSION_IMAGE_BYTES = 8_000;
-export const SESSION_TAIL_RETAIN_RATIO = 0.8;
+export const SESSION_TAIL_RETAIN_RATIO = SESSION_TAIL_RETAIN_BYTES / SESSION_TAIL_BYTES;
 
 function contributions(entries: readonly EntryRecord[]): Message[][] {
   // Respect the ordinary session's contextual edits; originals stay archived.
@@ -125,7 +127,10 @@ export function rolloverBoundary(
     currentInput,
     ...entries.filter((entry) => entry.kind === "batty.run-head").map((entry) => entry.head!),
   ]);
-  const retain = threshold * SESSION_TAIL_RETAIN_RATIO;
+  const retain =
+    threshold === SESSION_TAIL_BYTES
+      ? SESSION_TAIL_RETAIN_BYTES
+      : threshold * SESSION_TAIL_RETAIN_RATIO;
   const total = remaining;
   let latest: number | undefined;
   for (let index = 0; index < entries.length; index++) {

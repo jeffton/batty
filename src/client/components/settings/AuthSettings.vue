@@ -44,7 +44,7 @@ const apiKeyErrors = reactive<Record<string, string>>({
 });
 
 const providerOrder = computed(() => {
-  const orderedIds = ["openai", "openai-codex", "anthropic", "google", "openrouter"];
+  const orderedIds = [...Object.keys(SUBSCRIPTION_PROVIDERS), "google", "openrouter"];
   return store.providerAuth.providers
     .filter((provider) => orderedIds.includes(provider.id))
     .sort((a, b) => orderedIds.indexOf(a.id) - orderedIds.indexOf(b.id));
@@ -286,7 +286,10 @@ watch(
           <div v-if="authInstructions" class="settings-popover__help">
             {{ authInstructions }}
           </div>
-          <div v-if="provider.id !== 'anthropic'" class="settings-popover__help">
+          <div v-if="provider.id === 'xai'" class="settings-popover__help">
+            Approve sign-in on xAI’s page. Batty connects automatically.
+          </div>
+          <div v-else-if="provider.id !== 'anthropic'" class="settings-popover__help">
             Finish sign-in in your browser. If this stays open, paste the full callback URL from the
             address bar, even if the page cannot load.
           </div>
@@ -301,7 +304,11 @@ watch(
           >
             <ExternalLink :size="14" /> Open sign-in page
           </a>
-          <form class="settings-popover__editor" @submit.prevent="completeSubscriptionAuth">
+          <form
+            v-if="provider.id !== 'xai'"
+            class="settings-popover__editor"
+            @submit.prevent="completeSubscriptionAuth"
+          >
             <SettingsField
               :label="provider.id === 'anthropic' ? 'Authorization code' : 'Callback URL'"
             >

@@ -11,6 +11,10 @@ export const SUBSCRIPTION_PROVIDERS = {
     name: "Anthropic (Claude Pro/Max)",
     connectLabel: "Connect Claude",
   },
+  xai: {
+    name: "Grok (SuperGrok / X Premium)",
+    connectLabel: "Connect Grok",
+  },
 } as const;
 
 export type SubscriptionProviderId = keyof typeof SUBSCRIPTION_PROVIDERS;

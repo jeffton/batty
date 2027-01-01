@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from "vite-plus/test";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { zstdDecompressSync } from "node:zlib";
 import path from "node:path";
@@ -113,6 +113,66 @@ it.each(["google", "openrouter"] as const)(
     await restored.dispose();
   },
 );
+
+it("connects Grok by device approval, persists its catalog and disconnects on logout", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "batty-grok-"));
+  const authPath = path.join(dir, "auth.json");
+  const options = { authPath, modelsPath: null, refreshOnCreate: false };
+  const runtime = await ModelRuntime.create(options);
+  const service = new ProviderAuthService(
+    runtime,
+    (id) => readStoredCredential(id, authPath),
+    () => "test-device",
+  );
+  const status = () => service.getStatus().providers.find(({ id }) => id === "xai");
+  const device = {
+    device_code: "private-device",
+    user_code: "ABCD",
+    verification_uri: "https://example.test/activate",
+    expires_in: 300,
+    interval: 1,
+  };
+  const fetch = vi.fn(async (url: string) => {
+    if (url === "https://auth.x.ai/oauth2/device/code") return Response.json(device);
+    expect(url).toBe("https://auth.x.ai/oauth2/token");
+    return Response.json({ access_token: "fixture-access", refresh_token: "fixture-refresh" });
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    expect(status()).toMatchObject({ connected: false });
+    vi.useFakeTimers();
+    const first = await service.start("xai");
+    const attempt = await service.start("xai");
+    expect(attempt.attemptId).not.toBe(first.attemptId);
+    expect(attempt.authUrl).toBe(device.verification_uri);
+    expect(attempt.instructions).toContain(device.user_code);
+    expect(JSON.stringify(attempt)).not.toContain(device.device_code);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    await vi.waitFor(() =>
+      expect(service.getAttemptStatus(attempt.attemptId).completed).toBe(true),
+    );
+    expect(status()).toMatchObject({ connected: true, authKind: "oauth" });
+    expect(JSON.stringify(service.getStatus())).not.toContain("fixture-");
+    const grok = (models: ModelRuntime) =>
+      models
+        .getAvailable()
+        .then((items) =>
+          items.some((model) => model.provider === "xai" && model.id.startsWith("grok-")),
+        );
+    expect(await grok(runtime)).toBe(true);
+    const restarted = await ModelRuntime.create(options);
+    expect(await grok(restarted)).toBe(true);
+    await restarted.logout("xai");
+    expect(status()).toMatchObject({ connected: false });
+    expect(await grok(restarted)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    await service.dispose();
+    vi.unstubAllGlobals();
+    await rm(dir, { recursive: true });
+  }
+});
 
 it.each(["openai-codex", "anthropic"] as const)(
   "completes %s through its real SDK flow using isolated credentials",

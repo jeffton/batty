@@ -4,7 +4,9 @@ import { flushPromises, mount } from "@vue/test-utils";
 import AuthSettings from "./AuthSettings.vue";
 import { useAppStore } from "@/client/stores/app";
 
-vi.mock("@/client/lib/provider-auth", () => ({ watchProviderAuthAttempt: vi.fn() }));
+vi.mock("@/client/lib/api", () => ({
+  getProviderAuthAttemptStatus: async () => ({ completed: false }),
+}));
 
 beforeEach(() => setActivePinia(createPinia()));
 
@@ -16,6 +18,7 @@ function setup() {
       { id: "openai-codex", name: "OpenAI Codex (legacy)", connected: false },
       { id: "anthropic", name: "Anthropic (Claude Pro/Max)", connected: false },
       { id: "google", name: "Google", connected: false },
+      { id: "xai", name: "Grok", connected: false },
     ],
   };
   const wrapper = mount(AuthSettings, {
@@ -54,6 +57,36 @@ describe("Auth settings forms", () => {
       store.providerAuth.providers[4]!.connected = true;
       await flushPromises();
       expect(labels()).toEqual(expected);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("refreshes bootstrap after Grok device approval without asking for a callback", async () => {
+    const { store, wrapper } = setup();
+    const start = vi.spyOn(store, "startProviderAuth").mockResolvedValue({
+      attemptId: "device",
+      providerId: "xai",
+      authUrl: "https://example.test/activate",
+      instructions: "Enter code: ABCD",
+      expiresAt: Date.now() + 60_000,
+    });
+    const bootstrap = vi.spyOn(store, "bootstrap").mockResolvedValue();
+    try {
+      await wrapper.get('[aria-label="Edit Grok (SuperGrok / X Premium)"]').trigger("click");
+      await wrapper
+        .findAll("button")
+        .find((button) => button.text() === "Connect Grok")!
+        .trigger("click");
+      await flushPromises();
+      expect(start).toHaveBeenCalledExactlyOnceWith("xai");
+      expect(wrapper.text()).toContain("Enter code: ABCD");
+      expect(wrapper.find("textarea").exists()).toBe(false);
+      expect(wrapper.find('a[href="https://example.test/activate"]').exists()).toBe(true);
+      store.providerAuthAttempts.device = { attemptId: "device", completed: true };
+      await flushPromises();
+      expect(bootstrap).toHaveBeenCalledOnce();
+      expect(wrapper.text()).not.toContain("ABCD");
     } finally {
       wrapper.unmount();
     }

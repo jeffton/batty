@@ -172,7 +172,6 @@ export class ProviderAuthService {
         const error = new Error("Auth attempt cancelled");
         attempt.finalError = error;
         this.emitAttempt(attemptId, attempt);
-        attempt.manualInput.reject(error);
         attempt.abort.abort(error);
       }
     }
@@ -206,7 +205,7 @@ export class ProviderAuthService {
     const attemptId = randomUUID();
     const createdAt = Date.now();
     const expiresAt = createdAt + PROVIDER_AUTH_TTL_MS;
-    const authInfo = deferred<{ url: string; instructions?: string }>();
+    const authInfo = deferred<{ url: string; instructions?: string; expiresAt?: number }>();
     const manualInput = deferred<string>();
     const abort = new AbortController();
 
@@ -219,7 +218,6 @@ export class ProviderAuthService {
       attempt.finalError = error;
       this.emitAttempt(attemptId, attempt);
       authInfo.reject(error);
-      manualInput.reject(error);
       abort.abort(error);
     }, PROVIDER_AUTH_TTL_MS);
 
@@ -230,15 +228,18 @@ export class ProviderAuthService {
         authInfo.resolve({
           url: event.verificationUri,
           instructions: `Enter code: ${event.userCode}`,
+          expiresAt: event.expiresInSeconds && Date.now() + event.expiresInSeconds * 1000,
         });
       }
     };
-    const prompt = async (request: AuthPrompt): Promise<string> =>
-      request.type === "select"
-        ? providerId === "anthropic"
-          ? "copy_code"
-          : "browser"
-        : manualInput.promise;
+    const prompt = async (request: AuthPrompt): Promise<string> => {
+      if (request.type === "select") return providerId === "anthropic" ? "copy_code" : "browser";
+      abort.signal.throwIfAborted();
+      abort.signal.addEventListener("abort", () => manualInput.reject(abort.signal.reason), {
+        once: true,
+      });
+      return manualInput.promise;
+    };
 
     const loginPromise = this.modelRuntime
       .login(
@@ -285,7 +286,7 @@ export class ProviderAuthService {
         providerId,
         authUrl: info.url,
         instructions: info.instructions,
-        expiresAt,
+        expiresAt: Math.min(expiresAt, info.expiresAt ?? expiresAt),
       };
     } catch (error) {
       this.attempts.delete(attemptId);
@@ -341,7 +342,7 @@ export class ProviderAuthService {
       const error = new Error("Auth attempt expired");
       attempt.finalError = error;
       this.emitAttempt(attemptId, attempt);
-      attempt.manualInput.reject(error);
+      attempt.abort.abort(error);
       clearTimeout(attempt.timeout);
     }
   }

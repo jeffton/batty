@@ -72,7 +72,7 @@ Paths isolate application state, not browser security origins. Same-origin JavaS
 
 ## Provider subscriptions
 
-Settings offers **ChatGPT subscription** (`openai`), **OpenAI Codex (legacy)** (`openai-codex`) and **Anthropic (Claude Pro/Max)** (`anthropic`). Credentials stay provider-scoped in the SDK store. ChatGPT and Codex use the SDK browser flow with a pasted callback URL when signing in from another machine. Anthropic uses the SDK’s copy-code flow.
+Settings offers **ChatGPT subscription** (`openai`), **OpenAI Codex (legacy)** (`openai-codex`), **Anthropic (Claude Pro/Max)** (`anthropic`) and **Grok (SuperGrok / X Premium)** (`xai`). Credentials stay provider-scoped in the SDK store. ChatGPT and Codex use the SDK browser flow with a pasted callback URL when signing in from another machine. Anthropic uses the SDK’s copy-code flow. For Grok, approve the device code on xAI’s page. Pi polls for approval and Batty refreshes the model list automatically.
 
 The ChatGPT flow can require organization approval (`3p_delegated_access_policy_denied`); Codex uses a separate authorization flow and remains subject to workspace Codex permissions. See [OpenAI authentication](https://developers.openai.com/codex/auth) and [Pi’s report](https://github.com/earendil-works/pi/issues/11033).
 
